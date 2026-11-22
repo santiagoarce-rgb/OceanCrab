@@ -4,6 +4,7 @@
 // spongebob_profile.cpp) using the reverse-engineered layouts in game/.
 
 #include <atomic>
+#include <cstdint>
 
 namespace spongebob {
 
@@ -13,6 +14,11 @@ struct CheatState {
     std::atomic<bool> infinite_lives{false};
     std::atomic<bool> moon_jump_enabled{true};   // J held = moon jump
     std::atomic<bool> turbo_enabled{true};       // Tab held = no frame pacing
+    std::atomic<std::uint32_t> move_speed_percent{100u};  // scales the player's horizontal movement
+    std::atomic<bool> one_hit_kills{false};      // enemies keep 1 health point
+    // One-shot edits from the menu (-1 = none).
+    std::atomic<std::int64_t> set_lives_request{-1};
+    std::atomic<std::int64_t> set_score_request{-1};
     // Live key state / one-shot requests (set by the window layer).
     std::atomic<bool> moon_jump_held{false};
     std::atomic<bool> turbo_held{false};

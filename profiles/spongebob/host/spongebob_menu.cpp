@@ -269,6 +269,30 @@ void cheats_menu() {
     toggle("Infinite health", c.infinite_health);
     toggle("Infinite lives", c.infinite_lives);
     toggle("Moon jump (hold J)", c.moon_jump_enabled);
+    int move_speed = static_cast<int>(c.move_speed_percent.load());
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::SliderInt("Movement speed", &move_speed, 50, 300, "%d%%"))
+        c.move_speed_percent = static_cast<std::uint32_t>(move_speed);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("1x##move")) c.move_speed_percent = 100u;
+
+    ImGui::SeparatorText("Enemies");
+    toggle("One hit defeats enemies", c.one_hit_kills);
+
+    ImGui::SeparatorText("Progress");
+    static int lives = 5, score = 0;
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::InputInt("##lives", &lives);
+    lives = std::clamp(lives, 0, 99);
+    ImGui::SameLine();
+    if (ImGui::Button("Set lives")) c.set_lives_request = lives;
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::InputInt("##score", &score, 100, 1000);
+    score = std::clamp(score, 0, 999999);
+    ImGui::SameLine();
+    if (ImGui::Button("Set score")) c.set_score_request = score;
+    ImGui::TextDisabled("Applied on the next frame while a level is loaded.");
+
     ImGui::SeparatorText("Testing");
     toggle("Turbo (hold Tab)", c.turbo_enabled);
     if (ImGui::Button("Save position (F5)")) c.save_position_request = true;

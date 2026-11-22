@@ -16,4 +16,8 @@ void install_symbols(psprecomp::Runtime &runtime);
 // "Class::Method", "Class::Method+0x1C", "sub_0888EA9C+0x8" or "" if unknown.
 [[nodiscard]] std::string symbol_for(std::uint32_t address);
 
+// Class name for a primary vtable address (analysis/symbols/classes.csv, GCC
+// RTTI), or "" if unknown.
+[[nodiscard]] std::string class_for_vtable(std::uint32_t vtable);
+
 }  // namespace spongebob

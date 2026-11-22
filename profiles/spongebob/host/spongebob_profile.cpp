@@ -12,6 +12,8 @@
 #include "game/spongebob_enemy.hpp"
 #include "spongebob_cheats.hpp"
 #include "spongebob_game_control.hpp"
+#include "spongebob_world.hpp"
+#include "game/spongebob_enemy.hpp"
 
 #include "psprecomp/common.hpp"
 #include "psprecomp/guest_memory.hpp"
@@ -2231,6 +2233,8 @@ void cheats_tick(psprecomp::Runtime &rt) {
         c.load_position_request = false;
         return;
     }
+    const auto f32 = [](std::uint32_t bits) { float f; std::memcpy(&f, &bits, 4u); return f; };
+    const auto bits32 = [](float f) { std::uint32_t b; std::memcpy(&b, &f, 4u); return b; };
     // PSPRECOMP_CHEAT_TEST=1: scripted check for headless runs (save at frame 2500,
     // load at 2800, moon jump during 2900-2950).
     static const bool scripted = std::getenv("PSPRECOMP_CHEAT_TEST") != nullptr;
@@ -2238,13 +2242,46 @@ void cheats_tick(psprecomp::Runtime &rt) {
         if (frame_present_count == 2500u) c.save_position_request = true;
         if (frame_present_count == 2800u) c.load_position_request = true;
         c.moon_jump_held = frame_present_count >= 2900u && frame_present_count <= 2950u;
+        // From frame 5100 (after PSPRECOMP_INPUT_REPLAY=hasta_nivel9.bin reaches level 9):
+        // movement x2, one-hit kills, lives 42 / score 1234, and a status line every 300 frames.
+        if (frame_present_count == 5100u) {
+            const char *speed = std::getenv("PSPRECOMP_CHEAT_TEST_SPEED");
+            c.move_speed_percent = speed != nullptr ? static_cast<std::uint32_t>(std::atoi(speed)) : 200u;
+            c.one_hit_kills = true;
+            c.set_lives_request = 42;
+            c.set_score_request = 1234;
+        }
+        if (frame_present_count >= 5100u && frame_present_count % 300u == 0u) {
+            const std::uint32_t progress = mem.load32(g::kPlayerProgressPtr);
+            std::cerr << "[cheat-test] frame " << frame_present_count << " pos=("
+                      << f32(mem.load32(player + g::player::kPosition)) << ", "
+                      << f32(mem.load32(player + g::player::kPosition + 8u)) << ")"
+                      << " lives=" << (progress ? mem.load32(progress + g::kProgressLives) : 0u)
+                      << " score=" << (progress ? mem.load32(progress + g::kProgressScore) : 0u) << " enemies:";
+            for (const EnemyRef &e : world_enemies())
+                std::cerr << " " << class_for_vtable(e.control_vtable) << "(hp="
+                          << mem.load32(e.control + g::enemy::control::kHealth) << ")";
+            std::cerr << "\n";
+        }
     }
     const std::uint32_t controller = player + g::player::kController;
     if (c.infinite_health) mem.store32(controller + g::controller::kHealth, 4u);
-    if (c.infinite_lives) {
-        if (const std::uint32_t progress = mem.load32(g::kPlayerProgressPtr); progress != 0u &&
-            mem.load32(progress + g::kProgressLives) < 9u)
-            mem.store32(progress + g::kProgressLives, 9u);
+    const std::uint32_t progress = mem.load32(g::kPlayerProgressPtr);
+    if (c.infinite_lives && progress != 0u && mem.load32(progress + g::kProgressLives) < 9u)
+        mem.store32(progress + g::kProgressLives, 9u);
+    // Lives / score editor (clamped like SetLives / SetScore in the game).
+    if (const std::int64_t lives = c.set_lives_request.exchange(-1); lives >= 0 && progress != 0u)
+        mem.store32(progress + g::kProgressLives, static_cast<std::uint32_t>(std::min<std::int64_t>(lives, 99)));
+    if (const std::int64_t score = c.set_score_request.exchange(-1); score >= 0 && progress != 0u)
+        mem.store32(progress + g::kProgressScore, static_cast<std::uint32_t>(std::min<std::int64_t>(score, 999999)));
+    // One-hit kills: real enemies (not the hub's townsfolk) stay at 1 health,
+    // so the next hit (2 -> 1 normally) defeats them.
+    if (c.one_hit_kills) {
+        for (const EnemyRef &enemy : world_enemies()) {
+            if (enemy.npc) continue;
+            const std::uint32_t health = mem.load32(enemy.control + g::enemy::control::kHealth);
+            if (health > 1u && health < 100u) mem.store32(enemy.control + g::enemy::control::kHealth, 1u);
+        }
     }
     // Writes a position to every copy the engine keeps (entity matrices, position
     // copies, physics body), so physics does not snap it back.
@@ -2260,8 +2297,6 @@ void cheats_tick(psprecomp::Runtime &rt) {
             for (const std::uint32_t copy : g::rigid_body::kPositionCopies)
                 for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(body + copy + i * 4u, xyz[i]);
     };
-    const auto f32 = [](std::uint32_t bits) { float f; std::memcpy(&f, &bits, 4u); return f; };
-    const auto bits32 = [](float f) { std::uint32_t b; std::memcpy(&b, &f, 4u); return b; };
     // Moon jump: lift the position directly (velocity is recomputed by physics,
     // and some areas such as the hub do not allow jumping at all).
     if (c.moon_jump_enabled && c.moon_jump_held) {
@@ -2270,6 +2305,29 @@ void cheats_tick(psprecomp::Runtime &rt) {
         xyz[1] = bits32(f32(xyz[1]) + 0.12f);  // ~7 units/s at 60 fps
         set_position(xyz);
         mem.store32(player + g::player::kVelocity + 4u, 0u);
+    }
+    // Movement speed: the run speed comes from a constant shared with other code
+    // (controller kMaxSpeed is rewritten every frame), so instead add (k - 1) x the
+    // horizontal distance the game itself moved the player since the last tick.
+    // Self-consistent at any frame rate; large jumps (teleports, level loads) are skipped.
+    {
+        static std::uint32_t last_player = 0u;
+        static float last_x = 0.0f, last_z = 0.0f;
+        const float x = f32(mem.load32(player + g::player::kPosition));
+        const float z = f32(mem.load32(player + g::player::kPosition + 8u));
+        const float k = static_cast<float>(c.move_speed_percent.load()) / 100.0f;
+        float new_x = x, new_z = z;
+        if (last_player == player && k != 1.0f) {
+            const float dx = x - last_x, dz = z - last_z;
+            if (dx * dx + dz * dz < 1.0f) {
+                new_x = x + dx * (k - 1.0f);
+                new_z = z + dz * (k - 1.0f);
+                set_position({bits32(new_x), mem.load32(player + g::player::kPosition + 4u), bits32(new_z)});
+            }
+        }
+        last_player = player;
+        last_x = new_x;
+        last_z = new_z;
     }
     // Save / load position (and facing).
     static std::array<std::uint32_t, 16> saved_matrix{};
@@ -2366,6 +2424,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
+        world_tick(rt, frame_present_count);
         object_dump_tick(rt);
         cheats_tick(rt);
         entity_draw_distance_tick(rt);

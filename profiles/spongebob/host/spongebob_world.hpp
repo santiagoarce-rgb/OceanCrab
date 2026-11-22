@@ -1,0 +1,34 @@
+#pragma once
+// Live view of the game world for the F1 menu tools and cheats: the runtime
+// (the menu runs on the guest thread, inside the display HLE, so it may read
+// and write guest memory directly) and the list of live enemies, refreshed
+// by scanning the heap for CStdEnemyEnt objects (game/spongebob_enemy.hpp).
+
+#include "psprecomp/runtime.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace spongebob {
+
+// Called once per VBlank wait by the profile.
+void world_tick(psprecomp::Runtime &rt, std::uint64_t frame);
+
+// The runtime, once the game is running (nullptr before).
+[[nodiscard]] psprecomp::Runtime *world_runtime() noexcept;
+
+// Presented frames so far (the profile's frame_present_count).
+[[nodiscard]] std::uint64_t world_frame() noexcept;
+
+struct EnemyRef {
+    std::uint32_t entity{};   // CStdEnemyEnt*
+    std::uint32_t control{};  // CStdEnemyControl* (or a subclass)
+    std::uint32_t control_vtable{};
+    bool npc{};               // CDummyControl: hub townsfolk, not an enemy
+};
+
+// Enemies found by the last scan whose vtable still matches (re-checked on
+// every call). The scan runs every 30 frames, or now if `rescan`.
+[[nodiscard]] const std::vector<EnemyRef> &world_enemies(bool rescan = false);
+
+}  // namespace spongebob
