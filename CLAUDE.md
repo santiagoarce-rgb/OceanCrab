@@ -191,11 +191,30 @@ que marcarlos así.
 **Menú F1** (`host/spongebob_menu.cpp`, Dear ImGui v1.91.9b vía FetchContent, backend SDL_Renderer):
 guarda en `SpongebobNative.ini` junto al ejecutable (`save_spongebob_setting`). Ojo: ese es el
 .ini que el juego lee; `config/SpongeBobNative.ini` del repo NO se carga salvo con `PSPRECOMP_CONFIG`.
-- `PSPRECOMP_MENU_OPEN=1|graphics`, `PSPRECOMP_WINDOW_SHOT=<bmp>` — probar el menú en headless.
+Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Developer.
+- Settings › Audio: volumen maestro / juego / cinemáticas (`[Audio] Volume, GameVolume, VideoVolume,
+  MuteWhenUnfocused`), aplicado en `audio_output_submit`.
+- Settings › Controls: cámara en vivo y remapeo de teclado (`host/spongebob_keymap.cpp`, `[Keyboard]
+  cross = Space, K`; teclas raras como `Scancode 51`).
+- Game: pausa (bucle en el HLE de `WaitVblank`), avanzar cuadro, velocidad 25–300 % (el pacer ancla tiempo
+  virtual a reloj real × velocidad), sin límite. `[Timing] PauseWhenMenuOpen`.
+- Developer (`host/spongebob_menu_tools.cpp`): overlay de stats, Player, Entities (enemigos vivos vía
+  `host/spongebob_world.cpp`), Game log (requiere `PSPRECOMP_GAME_LOG` o `[Diagnostics] CaptureGameLog`,
+  al reiniciar) y visor de memoria. El menú corre en el hilo del guest: puede leer memoria directo.
+- `PSPRECOMP_MENU_OPEN=1|<panel>[,<ventana>...]` (paneles: graphics, audio, controls, game, cheats;
+  ventanas: stats, player, entities, log, memory), `PSPRECOMP_WINDOW_SHOT=<bmp>`,
+  `PSPRECOMP_WINDOW_SHOT_AT=<n>` (default 600) — probar el menú en headless.
+- **Pruebas headless sin ventana: `SDL_VIDEODRIVER=offscreen`** (si no, se abre una ventana real en el
+  escritorio del usuario).
+- `PSPRECOMP_GAME_SPEED=<porcentaje>`, `PSPRECOMP_PAUSE_TEST=1` (pausa en el VBlank 100, avanza 5, sigue).
 
 **Cheats** (`host/spongebob_cheats.hpp`, aplicados en `cheats_tick`): salud/vidas infinitas, moon jump (J),
-turbo (Tab, sin pacing), guardar/cargar posición (F5/F7). La posición autoritativa está en el
-`CSPRigidBody` (`player+0x138`), no solo en la matriz del jugador. `PSPRECOMP_CHEAT_TEST=1` los prueba en headless.
+turbo (Tab, sin pacing), guardar/cargar posición (F5/F7), velocidad de movimiento (suma (k−1)× el
+desplazamiento propio del jugador: `kMaxSpeed` se reescribe cada cuadro desde una constante compartida),
+un golpe derrota (enemigos reales a 1 de vida), editor de vidas/puntos y teletransporte. La posición
+autoritativa está en el `CSPRigidBody` (`player+0x138`), no solo en la matriz del jugador.
+`PSPRECOMP_CHEAT_TEST=1` los prueba en headless (con `PSPRECOMP_INPUT_REPLAY=hasta_nivel9.bin`, desde el
+cuadro 5100: velocidad `PSPRECOMP_CHEAT_TEST_SPEED` (200), un golpe, vidas 42 / puntos 1234).
 
 **Host (`SPONGEBOB_*`)**: `SPONGEBOB_WINDOW_SCALE`, `SPONGEBOB_VULKAN_VALIDATION`,
 `SPONGEBOB_HUD_DIAG`, `SPONGEBOB_GE_NO_DEFER`.

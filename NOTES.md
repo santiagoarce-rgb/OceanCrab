@@ -731,6 +731,30 @@ Reconstruido a partir de los commits; esas sesiones no se anotaron en su momento
   precisión de `vsin/vrsq`, etc.), no instrucciones faltantes.
 - Script: `vfpu_audit.py` (scratchpad de la sesión, no rastreado).
 
+## Sesión 2026-11-22 (16) — 🎛️ menú F1 completo (estilo Harbour Masters)
+
+Pedido del usuario: completar el menú F1 con lo que tienen los menús tipo SoH. Todo probado en
+headless **sin ventana** (`SDL_VIDEODRIVER=offscreen`; antes cada prueba abría una ventana real).
+
+- **Settings › Audio**: `Audio.Volume` se leía pero nunca se aplicaba. Ahora maestro × (juego |
+  cinemáticas Bink) en `audio_output_submit`, + silencio sin foco. WAV a 50 %: pico 7300 → 3562.
+- **Settings › Controls**: remapeo de teclado (2 teclas por acción, `[Keyboard]`), cámara en vivo
+  (sensibilidad/suavizado/invertir Y dejaron de estar cacheados en `static const`). Ida y vuelta al
+  .ini probada con `;` (se guarda `Scancode 51` porque el parser corta comentarios en `;`/`#`).
+- **Game**: pausa + avanzar cuadro (pausa en VBlank 100, 5 avances → sigue en 105) y velocidad
+  (PACE_DIAG: 0.50× / 1.00× / 1.50× exactos).
+- **Cheats**: un golpe (nivel 9: 50 enemigos, 3 `CEnemyGopherControl` con 8 de vida, jefes con 5; los
+  `CDummyControl` se respetan), vidas/puntos, velocidad de movimiento (20.8 → 40.5 unidades en 180
+  cuadros a 200 %). Hallazgo: `controller+0xA4` (kMaxSpeed) **se reescribe cada cuadro** desde una
+  constante en `.rodata` (4.4), escribirlo no sirve. `0x08A7D62C/30/34` (8.4/4.4/0.5) son umbrales de
+  `CModeWarPieces::Update` (minijuego), no del jugador.
+- **Developer**: overlay de stats (mismos números que `PSPRECOMP_FRAME_PROFILE`), Player, Entities,
+  Game log (hook opt-in), visor de memoria con tooltips de vtable/símbolo.
+- Del log del motor en el nivel 9: `Saved Checkpoint Data: 68076, max: 80000` (sub_08817800+0x360) —
+  pista directa para el **guardado real** (tamaño del savedata).
+- Pendiente de verificar a mano (no se puede en headless): reasignar teclas con clics, el teletransporte
+  desde Entities/Player (usa el mismo `set_position` que F5/F7) y cómo suena el audio a velocidad ≠ 100 %.
+
 ## Próxima sesión
 0. **Guardado real** (Memory Stick a disco): hoy no persiste nada.
 1. Peces del hub (texturas raras), si vale la pena.
