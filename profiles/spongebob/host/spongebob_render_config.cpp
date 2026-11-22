@@ -642,6 +642,12 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
             apply_controls_key(config, key, value, line_number);
         else if (section == "keyboard")
             config.controls.keyboard.emplace_back(key, value);
+        else if (section == "coop") {
+            if (key == "name") config.coop.name = value.substr(0u, 15u);
+            else if (key == "address") config.coop.address = value;
+            else if (key == "port" && !parse_u32(value, 1u, 65535u, config.coop.port))
+                warning(config, line_number, "Coop.Port must be between 1 and 65535");
+        }
         else if (section == "project2dfx" || section == "project 2dfx" ||
                  section == "lodlights" || section == "lod lights" ||
                  section == "trafficlights" || section == "traffic lights" ||

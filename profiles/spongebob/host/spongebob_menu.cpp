@@ -7,6 +7,7 @@
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
 #include "spongebob_menu_tools.hpp"
+#include "spongebob_coop.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -260,6 +262,69 @@ void game_menu() {
     ImGui::TextDisabled("Hold Tab for a quick turbo (Cheats).");
 }
 
+void coop_menu() {
+    CoopConfiguration &cfg = spongebob_render_configuration_mutable().coop;
+    const CoopStatus &s = coop_status();
+    static char name[16] = "", address[128] = "";
+    static int port = 0;
+    static bool loaded = false;
+    if (!loaded) {
+        std::snprintf(name, sizeof name, "%s", cfg.name.c_str());
+        std::snprintf(address, sizeof address, "%s", cfg.address.c_str());
+        port = static_cast<int>(cfg.port);
+        loaded = true;
+    }
+    const auto save = [&] {
+        cfg.name = name;
+        cfg.address = address;
+        cfg.port = static_cast<std::uint32_t>(std::clamp(port, 1, 65535));
+        save_spongebob_setting("Coop", "Name", cfg.name);
+        save_spongebob_setting("Coop", "Address", cfg.address);
+        save_spongebob_setting("Coop", "Port", std::to_string(cfg.port));
+    };
+    ImGui::TextDisabled("Early test: the other player appears as a stand-in townsfolk.");
+    ImGui::BeginDisabled(s.role != CoopRole::Off);
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::InputText("Your name", name, sizeof name);
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::InputText("Host address", address, sizeof address);
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::InputInt("Port", &port);
+    if (ImGui::Button("Host")) { save(); coop_start(CoopRole::Host, {}, static_cast<std::uint16_t>(cfg.port), cfg.name); }
+    ImGui::SameLine();
+    if (ImGui::Button("Join")) { save(); coop_start(CoopRole::Join, cfg.address, static_cast<std::uint16_t>(cfg.port), cfg.name); }
+    ImGui::SameLine();
+    if (ImGui::Button("Loopback test")) coop_start(CoopRole::Loopback, {}, 0u, cfg.name);
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(s.role == CoopRole::Off);
+    ImGui::SameLine();
+    if (ImGui::Button("Disconnect")) coop_stop();
+    ImGui::EndDisabled();
+
+    ImGui::SeparatorText("Status");
+    if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", s.error.c_str());
+    if (s.role == CoopRole::Off) {
+        ImGui::TextDisabled("Not connected. Host shares port %d (UDP); the other player joins your IP.", port);
+        return;
+    }
+    ImGui::Text("Role: %s", coop_role_name(s.role));
+    if (s.peer_connected) {
+        ImGui::Text("Connected to %s (%s)", s.peer_name.c_str(), s.peer_address.c_str());
+        if (s.role != CoopRole::Loopback) ImGui::Text("Ping: %.0f ms", s.ping_ms);
+        if (s.remote_has_player)
+            ImGui::Text("Remote at %.1f %.1f %.1f", s.remote_position[0], s.remote_position[1], s.remote_position[2]);
+        else
+            ImGui::TextDisabled("The other player is not in a level.");
+        if (s.puppet_active) ImGui::Text("Shown by entity 0x%08X", s.puppet_entity);
+        else if (s.remote_has_player) ImGui::TextDisabled("Looking for an entity to show them...");
+    } else {
+        ImGui::TextDisabled(s.role == CoopRole::Host ? "Waiting for someone to join..." : "Waiting for the host...");
+    }
+    ImGui::TextDisabled("Packets: %llu sent, %llu received, %llu dropped",
+                        static_cast<unsigned long long>(s.packets_sent), static_cast<unsigned long long>(s.packets_received),
+                        static_cast<unsigned long long>(s.packets_dropped));
+}
+
 void cheats_menu() {
     CheatState &c = cheats();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -333,6 +398,10 @@ void draw_menu_bar() {
     }
     if (ImGui::BeginMenu("Cheats")) {
         cheats_menu();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Co-op")) {
+        coop_menu();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Developer")) {
@@ -459,6 +528,7 @@ void menu_render() {
             else if (g_debug_panel == "audio") audio_menu();
             else if (g_debug_panel == "controls") controls_menu();
             else if (g_debug_panel == "game") game_menu();
+            else if (g_debug_panel == "coop") coop_menu();
             else if (g_debug_panel == "cheats") cheats_menu();
         }
         ImGui::End();

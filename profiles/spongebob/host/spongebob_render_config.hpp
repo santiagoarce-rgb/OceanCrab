@@ -143,6 +143,12 @@ struct ControlsConfiguration {
     std::vector<std::pair<std::string, std::string>> keyboard{};
 };
 
+struct CoopConfiguration {
+    std::string name{"Player"};
+    std::string address{"127.0.0.1"};
+    std::uint32_t port{27450u};
+};
+
 struct SpongebobConfiguration {
     ControlsConfiguration controls{};
     DisplayConfiguration display{};
@@ -151,6 +157,7 @@ struct SpongebobConfiguration {
     TimingConfiguration timing{};
     DiagnosticsConfiguration diagnostics{};
     WidescreenConfiguration widescreen{};
+    CoopConfiguration coop{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};
