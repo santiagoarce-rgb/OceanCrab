@@ -3,6 +3,7 @@
 #include "spongebob_render_config.hpp"
 #include "ge_gpu_backend.hpp"
 #include "spongebob_cheats.hpp"
+#include "spongebob_audio_output.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -23,7 +24,8 @@ bool g_ready{};
 bool g_open{};
 bool g_quit{};
 bool g_restart_needed{};
-bool g_debug_graphics_window{};
+// PSPRECOMP_MENU_OPEN=<panel>: that panel is also shown as a window (headless screenshots).
+std::string g_debug_panel;
 
 // The values the running renderer was created with; changing them needs a restart.
 struct StartupRendering {
@@ -144,6 +146,28 @@ void graphics_menu() {
     }
 }
 
+// A percent slider saved to the .ini on release.
+bool percent_slider(const char *label, std::uint32_t &value, std::uint32_t max, const char *section,
+                    const char *key) {
+    int v = static_cast<int>(value);
+    ImGui::SetNextItemWidth(200.0f);
+    const bool changed = ImGui::SliderInt(label, &v, 0, static_cast<int>(max), "%d%%");
+    if (changed) value = static_cast<std::uint32_t>(v);
+    if (ImGui::IsItemDeactivatedAfterEdit()) save_spongebob_setting(section, key, std::to_string(value));
+    return changed;
+}
+
+void audio_menu() {
+    AudioConfiguration &audio = spongebob_render_configuration_mutable().audio;
+    if (!audio_output_enabled()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Audio output is off (PSPRECOMP_AUDIO=0).");
+    percent_slider("Master volume", audio.volume, 200u, "Audio", "Volume");
+    percent_slider("Game (music, effects)", audio.game_volume, 200u, "Audio", "GameVolume");
+    percent_slider("Cutscenes (videos)", audio.video_volume, 200u, "Audio", "VideoVolume");
+    if (ImGui::Checkbox("Mute when the window is in the background", &audio.mute_when_unfocused))
+        save_spongebob_setting("Audio", "MuteWhenUnfocused", audio.mute_when_unfocused ? "true" : "false");
+    ImGui::TextDisabled("Changes are heard after a short delay (queued audio).");
+}
+
 void cheats_menu() {
     CheatState &c = cheats();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -172,8 +196,15 @@ void draw_menu_bar() {
         if (ImGui::MenuItem("Quit")) g_quit = true;
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Graphics")) {
-        graphics_menu();
+    if (ImGui::BeginMenu("Settings")) {
+        if (ImGui::BeginMenu("Audio")) {
+            audio_menu();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Graphics")) {
+            graphics_menu();
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Cheats")) {
@@ -204,11 +235,11 @@ void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
     const RenderingConfiguration &r = spongebob_render_configuration().rendering;
     g_startup = {r.internal_resolution_mode, r.internal_scale, r.msaa, r.anisotropic_filtering};
     g_ready = true;
-    // PSPRECOMP_MENU_OPEN=1 starts with the menu open (=graphics also shows the
-    // Graphics panel as a window), for headless screenshots.
+    // PSPRECOMP_MENU_OPEN=1 starts with the menu open; =<panel> (graphics, audio,
+    // controls, game, cheats, ...) also shows that panel as a window, for headless screenshots.
     if (const char *open = std::getenv("PSPRECOMP_MENU_OPEN")) {
         g_open = true;
-        g_debug_graphics_window = std::string(open) == "graphics";
+        if (std::string(open) != "1") g_debug_panel = open;
     }
 }
 
@@ -251,10 +282,16 @@ void menu_render() {
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
     draw_menu_bar();
-    if (g_debug_graphics_window) {
+    if (!g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
-        if (ImGui::Begin("Graphics", &g_debug_graphics_window, ImGuiWindowFlags_AlwaysAutoResize)) graphics_menu();
+        bool keep = true;
+        if (ImGui::Begin(g_debug_panel.c_str(), &keep, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (g_debug_panel == "graphics") graphics_menu();
+            else if (g_debug_panel == "audio") audio_menu();
+            else if (g_debug_panel == "cheats") cheats_menu();
+        }
         ImGui::End();
+        if (!keep) g_debug_panel.clear();
     }
     ImGui::Render();
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), g_renderer);

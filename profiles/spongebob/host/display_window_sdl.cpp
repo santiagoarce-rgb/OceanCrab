@@ -299,6 +299,8 @@ bool display_window_profile_key_pressed() {
 
 bool display_window_closed() { return g_closed || menu_quit_requested(); }
 
+bool display_window_focused() { return g_window == nullptr || g_focused; }
+
 void display_window_pump() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     present_pending_frame();

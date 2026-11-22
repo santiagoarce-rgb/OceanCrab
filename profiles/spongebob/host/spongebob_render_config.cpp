@@ -332,6 +332,21 @@ void apply_audio_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Audio.Volume must be between 0 and 400 (percent)");
         return;
     }
+    if (key == "gamevolume") {
+        if (!parse_u32(value, 0u, 200u, config.audio.game_volume))
+            warning(config, line, "Audio.GameVolume must be between 0 and 200 (percent)");
+        return;
+    }
+    if (key == "videovolume") {
+        if (!parse_u32(value, 0u, 200u, config.audio.video_volume))
+            warning(config, line, "Audio.VideoVolume must be between 0 and 200 (percent)");
+        return;
+    }
+    if (key == "mutewhenunfocused") {
+        if (!parse_bool(value, config.audio.mute_when_unfocused))
+            warning(config, line, "Audio.MuteWhenUnfocused expects true/false");
+        return;
+    }
     if (key == "diagnostics" || key == "performancelog") {
         if (!parse_bool(value, config.audio.diagnostics))
             warning(config, line, "Audio.Diagnostics expects true/false");

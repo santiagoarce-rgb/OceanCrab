@@ -1,5 +1,7 @@
 #include "spongebob_audio_output.hpp"
 #include "spongebob_audio_mixer.hpp"
+#include "display_window.hpp"
+#include "spongebob_render_config.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -240,6 +242,15 @@ void audio_output_submit(std::span<const std::int16_t> pcm, std::uint32_t frames
                          std::uint32_t source_rate, std::uint32_t channel,
                          std::uint64_t start_time_us, std::uint64_t now_us) {
     if (!audio_output_enabled()) return;
+    // Volumes from the F1 menu / [Audio]: master x (game | video), and an
+    // optional mute while the window is in the background. Applied as the
+    // buffer is queued, so a change is heard after the ~6 prebuffered blocks.
+    const AudioConfiguration &audio = spongebob_render_configuration().audio;
+    std::uint64_t percent = static_cast<std::uint64_t>(audio.volume) *
+                            (channel == kAudioVideoChannel ? audio.video_volume : audio.game_volume);
+    if (audio.mute_when_unfocused && !display_window_focused()) percent = 0u;
+    left = static_cast<std::uint32_t>(left * percent / 10000u);
+    right = static_cast<std::uint32_t>(right * percent / 10000u);
     AudioHost &host = audio_host();
     std::lock_guard<std::mutex> guard(host.mutex);
     host.mixer.submit(pcm, frames, stereo, left, right, source_rate, channel,

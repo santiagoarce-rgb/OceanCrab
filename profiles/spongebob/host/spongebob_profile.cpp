@@ -101,7 +101,7 @@ AudioChannelState audio_output2_channel{};
 // PSPRECOMP_AUDIO_DIAG: blocks/peak submitted per Output2 reservation.
 std::uint64_t output2_blocks{};
 std::int32_t output2_peak{};
-constexpr std::uint32_t kOutput2MixerChannel = 8u;
+constexpr std::uint32_t kOutput2MixerChannel = kAudioVideoChannel;
 
 constexpr std::uint32_t kEdramBase = 0x04000000u;  // PSP VRAM base.
 constexpr std::uint32_t kEdramSize = 0x00200000u;  // 2 MB.
