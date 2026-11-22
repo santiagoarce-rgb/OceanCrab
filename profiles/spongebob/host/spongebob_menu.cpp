@@ -5,12 +5,14 @@
 #include "spongebob_cheats.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_keymap.hpp"
+#include "spongebob_game_control.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
 #include <imgui_impl_sdlrenderer2.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <string>
@@ -225,6 +227,38 @@ void controls_menu() {
     ImGui::TextDisabled("Gamepads use the standard layout (A = Cross, B = Circle, ...).");
 }
 
+void game_menu() {
+    GameControl &g = game_control();
+    const auto toggle = [](const char *label, std::atomic<bool> &flag) {
+        bool value = flag.load();
+        const bool changed = ImGui::Checkbox(label, &value);
+        if (changed) flag.store(value);
+        return changed;
+    };
+    ImGui::SeparatorText("Pause");
+    toggle("Paused", g.paused);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!g.paused.load() && !(g.pause_with_menu.load() && g_open));
+    if (ImGui::Button("Advance 1 frame")) g.advance_frames += 1u;
+    ImGui::SameLine();
+    if (ImGui::Button("+10")) g.advance_frames += 10u;
+    ImGui::EndDisabled();
+    if (toggle("Pause while this menu is open", g.pause_with_menu))
+        save_spongebob_setting("Timing", "PauseWhenMenuOpen", g.pause_with_menu ? "true" : "false");
+
+    ImGui::SeparatorText("Speed");
+    int speed = static_cast<int>(g.speed_percent.load());
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::BeginDisabled(g.unlimited.load());
+    if (ImGui::SliderInt("Game speed", &speed, 25, 300, "%d%%")) g.speed_percent = static_cast<std::uint32_t>(speed);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("1x")) g.speed_percent = 100u;
+    ImGui::EndDisabled();
+    toggle("Unlimited (no frame pacing)", g.unlimited);
+    ImGui::TextDisabled("Speeds other than 100%% are for testing: audio may crackle.");
+    ImGui::TextDisabled("Hold Tab for a quick turbo (Cheats).");
+}
+
 void cheats_menu() {
     CheatState &c = cheats();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -268,6 +302,10 @@ void draw_menu_bar() {
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Game")) {
+        game_menu();
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu("Cheats")) {
         cheats_menu();
         ImGui::EndMenu();
@@ -295,6 +333,9 @@ void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
     ImGui_ImplSDLRenderer2_Init(renderer);
     const RenderingConfiguration &r = spongebob_render_configuration().rendering;
     g_startup = {r.internal_resolution_mode, r.internal_scale, r.msaa, r.anisotropic_filtering};
+    game_control().pause_with_menu = spongebob_render_configuration().timing.pause_when_menu_open;
+    if (const char *speed = std::getenv("PSPRECOMP_GAME_SPEED"))  // percent, e.g. 50
+        game_control().speed_percent = static_cast<std::uint32_t>(std::max(10, std::atoi(speed)));
     g_ready = true;
     // PSPRECOMP_MENU_OPEN=1 starts with the menu open; =<panel> (graphics, audio,
     // controls, game, cheats, ...) also shows that panel as a window, for headless screenshots.
@@ -310,6 +351,20 @@ void menu_shutdown() {
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
     g_ready = false;
+}
+
+GameControl &game_control() {
+    static GameControl state;
+    return state;
+}
+
+bool game_should_pause() {
+    GameControl &g = game_control();
+    if (!g.paused && !(g.pause_with_menu && menu_open())) return false;
+    // One VBlank per advance step.
+    std::uint32_t steps = g.advance_frames.load();
+    while (steps > 0u && !g.advance_frames.compare_exchange_weak(steps, steps - 1u)) {}
+    return steps == 0u;
 }
 
 CheatState &cheats() {
@@ -362,6 +417,7 @@ void menu_render() {
             if (g_debug_panel == "graphics") graphics_menu();
             else if (g_debug_panel == "audio") audio_menu();
             else if (g_debug_panel == "controls") controls_menu();
+            else if (g_debug_panel == "game") game_menu();
             else if (g_debug_panel == "cheats") cheats_menu();
         }
         ImGui::End();

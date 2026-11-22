@@ -13,6 +13,9 @@ void display_window_attach_gpu_backend();
 [[nodiscard]] bool display_window_closed();
 [[nodiscard]] bool display_window_focused();
 void display_window_pump();
+// Re-show the last game image with the menu on top and handle events (used
+// while the game is paused and no new frames arrive).
+void display_window_redraw();
 void display_window_present(psprecomp::Runtime &runtime, std::uint32_t frame_buffer,
                             std::uint32_t buffer_width, std::uint32_t pixel_format,
                             std::uint32_t width, std::uint32_t height);

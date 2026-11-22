@@ -11,12 +11,14 @@
 #include "game/spongebob_player.hpp"
 #include "game/spongebob_enemy.hpp"
 #include "spongebob_cheats.hpp"
+#include "spongebob_game_control.hpp"
 
 #include "psprecomp/common.hpp"
 #include "psprecomp/guest_memory.hpp"
 #include "psprecomp/runtime.hpp"
 
 #include <algorithm>
+#include <thread>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -1070,23 +1072,28 @@ void pace_virtual_time_to_wall_clock() {
     static const bool disabled = std::getenv("PSPRECOMP_NO_FRAME_PACING") != nullptr;
     static const bool diag = std::getenv("PSPRECOMP_PACE_DIAG") != nullptr;
     constexpr std::int64_t kMaxLagUs = 100000;
-    static std::int64_t offset_us = 0;  // wall + offset == virtual when on time.
+    // Anchor: virtual time anchor_virt was on schedule at wall time anchor_wall;
+    // after it, virtual time should advance at `speed` x the wall clock
+    // (F1 > Game > Game speed; 1.0 = real time).
+    static std::int64_t anchor_virt = 0, anchor_wall = 0;
+    static std::uint32_t anchored_speed = 100u;
     static std::uint64_t calls = 0u, diag_virtual = 0u, diag_wall = 0u, slept_us = 0u;
     const auto wall = static_cast<std::int64_t>(guest_time_us());
     const auto virt = static_cast<std::int64_t>(virtual_time_us);
-    if (calls++ == 0u) offset_us = virt - wall;
-    const std::int64_t ahead = virt - (wall + offset_us);
-    if (disabled) {
-        // keep the anchor current so enabling later would not stall.
-        offset_us = virt - wall;
+    const std::uint32_t speed = std::clamp<std::uint32_t>(game_control().speed_percent.load(), 10u, 1000u);
+    const auto reanchor = [&] { anchor_virt = virt; anchor_wall = wall; anchored_speed = speed; };
+    if (calls++ == 0u || speed != anchored_speed) reanchor();
+    const std::int64_t ahead = anchor_wall + (virt - anchor_virt) * 100 / speed - wall;
+    if (disabled || game_control().unlimited) {
+        reanchor();  // keep the anchor current so enabling later would not stall.
     } else if (cheats().turbo_enabled && cheats().turbo_held) {
-        offset_us = virt - wall;  // turbo: run unpaced, re-anchor so release is smooth
+        reanchor();  // turbo: run unpaced, re-anchor so release is smooth
     } else if (ahead > 0) {
         ProfileScope scope(frame_profile.sleep_ns);
         precise_sleep_until(std::chrono::steady_clock::now() + std::chrono::microseconds(ahead));
         slept_us += static_cast<std::uint64_t>(ahead);
     } else if (-ahead > kMaxLagUs) {
-        offset_us = virt - wall;  // host too slow: drop the debt, do not sprint.
+        reanchor();  // host too slow (or the game was paused): drop the debt, do not sprint.
     }
     if (diag && calls % 300u == 0u) {
         const std::uint64_t now_wall = guest_time_us();
@@ -2332,6 +2339,32 @@ void register_display_hle(psprecomp::Runtime &rt) {
         if (display_window_closed()) {
             rt.stop("window closed");
             return;
+        }
+        // F1 > Game: park here while paused (the window keeps showing the last
+        // frame and the menu). Virtual time does not move, so the game is frozen;
+        // the pacer re-anchors afterwards.
+        // PSPRECOMP_PAUSE_TEST=1: scripted check for headless runs: pause at VBlank wait
+        // 100, request 5 single-frame advances, then resume after ~1 s of wall time.
+        static const bool pause_test = std::getenv("PSPRECOMP_PAUSE_TEST") != nullptr;
+        if (pause_test && vblank_wait_count == 100u) {
+            game_control().paused = true;
+            game_control().advance_frames = 5u;
+            std::cerr << "[pause-test] paused at vblank wait " << vblank_wait_count
+                      << " virtual=" << virtual_time_us << "\n";
+        }
+        int pause_test_ticks = 0;
+        while (game_should_pause()) {
+            if (pause_test && ++pause_test_ticks == 60) {
+                std::cerr << "[pause-test] resumed at vblank wait " << vblank_wait_count
+                          << " virtual=" << virtual_time_us << "\n";
+                game_control().paused = false;
+            }
+            display_window_redraw();
+            if (display_window_closed()) {
+                rt.stop("window closed");
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
         object_dump_tick(rt);
         cheats_tick(rt);

@@ -149,6 +149,8 @@ std::uint32_t unpack_pixel(const std::uint8_t *src, std::uint32_t format) {
 
 std::uint32_t bytes_per_pixel(std::uint32_t format) { return format == 3u ? 4u : 2u; }
 
+void compose_and_present();
+
 void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, int pitch) {
     if (g_renderer == nullptr || width == 0u || height == 0u || pixels == nullptr) return;
     if (g_texture == nullptr || g_texture_width != width || g_texture_height != height) {
@@ -162,6 +164,12 @@ void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, in
     }
     if (g_texture == nullptr) return;
     SDL_UpdateTexture(g_texture, nullptr, pixels, pitch);
+    compose_and_present();
+}
+
+// Draw the current game texture (letterboxed) and the menu, then present.
+void compose_and_present() {
+    if (g_renderer == nullptr || g_texture == nullptr) return;
     SDL_RenderClear(g_renderer);
     // Honour Display.AspectRatio / IntegerScale (the image used to be stretched).
     int output_width = 0, output_height = 0;
@@ -169,7 +177,7 @@ void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, in
     const DisplayConfiguration &display = spongebob_render_configuration().display;
     const PresentationRectangle rect = calculate_presentation_rectangle(
         static_cast<std::uint32_t>(std::max(output_width, 0)), static_cast<std::uint32_t>(std::max(output_height, 0)),
-        width, height,
+        g_texture_width, g_texture_height,
         display.aspect_mode, display.integer_scale);
     const SDL_Rect destination{rect.x, rect.y, rect.width, rect.height};
     SDL_RenderCopy(g_renderer, g_texture, nullptr, rect.width > 0 ? &destination : nullptr);
@@ -279,6 +287,14 @@ bool display_window_profile_key_pressed() {
 bool display_window_closed() { return g_closed || menu_quit_requested(); }
 
 bool display_window_focused() { return g_window == nullptr || g_focused; }
+
+void display_window_redraw() {
+    std::lock_guard<std::mutex> guard(g_sdl_mutex);
+    if (std::this_thread::get_id() != g_window_thread || g_closed) return;
+    present_pending_frame();
+    compose_and_present();
+    pump_events();
+}
 
 void display_window_pump() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);

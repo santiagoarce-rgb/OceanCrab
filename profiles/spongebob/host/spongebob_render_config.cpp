@@ -431,6 +431,11 @@ void apply_widescreen_key(SpongebobConfiguration &config, const std::string &key
 
 void apply_timing_key(SpongebobConfiguration &config, const std::string &key,
                       const std::string &value, std::size_t line) {
+    if (key == "pausewhenmenuopen") {
+        if (!parse_bool(value, config.timing.pause_when_menu_open))
+            warning(config, line, "Timing.PauseWhenMenuOpen expects true/false");
+        return;
+    }
     if (key == "framerate" || key == "fps" || key == "targetfps") {
         std::uint32_t frame_rate = 0u;
         if (!parse_u32(value, 30u, 240u, frame_rate) ||
