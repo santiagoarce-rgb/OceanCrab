@@ -88,8 +88,9 @@ que marcarlos así.
 - Bink: colores correctos (blend genérico en Vulkan, `generic_blend()`) y **con audio**
   (2026-11-21, verificado por el usuario): mutex reales, args de `StartThread` copiados
   a la pila del hilo y `sceAudioOutput2*` implementado.
-- Bink corre nativo. Aún quedan ~1 950 sitios `vfpu*/cop2 not lowered` en el corpus; no se ejecutan
-  en las intros, pero hay que auditarlos (¿código real o datos?).
+- Bink corre nativo. Auditoría VFPU (2026-11-22): los ~2 240 sitios `vfpu*/cop2 not lowered`
+  del corpus están todos en `.rodata`/`.data` (datos desensamblados); el VFPU de `.text` ya se
+  traduce completo. Lo que falta es verificar la fidelidad de lo traducido.
 - Los hooks de `register_function` **deben** poner `ctx.pc = ctx.gpr[31]` al
   regresar; si no, el dispatcher los vuelve a llamar en loop.
 - `PSPRECOMP_SKIP_BIK` se eliminó (2026-11-21): Bink corre nativo con audio. El

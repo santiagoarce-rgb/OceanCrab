@@ -711,6 +711,26 @@ Reconstruido a partir de los commits; esas sesiones no se anotaron en su momento
 - ❗ Confirmado por el usuario: el progreso NO se guarda (Memory Stick falso). Prioridad
   alta: persistir el savedata en disco.
 
+## Sesión 2026-11-22 (15) — 🔍 auditoría VFPU
+
+- Los 2 240 sitios `vfpu*/cop2 not lowered` del corpus están **todos fuera de
+  `.text`** (código ejecutable `0x08804040–0x08A2C530`): son `.rodata`/`.data`
+  desensamblados como código. ~1 080 son texto ASCII, ~600 codificaciones VFPU
+  inválidas, el resto patrones de datos que parecen `lvl.q/svr.q/vwbn/vsbn`.
+- Todo VFPU de código real ya se traduce. De los 22 k `rt.unsupported` del corpus,
+  solo 107 caen en `.text` y todos son `break 7` (`0x000001CD`, trampa de división
+  entre cero de GCC), nunca se ejecutan en condiciones normales.
+- Causa: el análisis sigue "funciones" hacia `.rodata`/`.data` (p. ej. `0x08A30000`,
+  `0x08A41344`). Mejora futura del framework (no urgente): no sembrar ni seguir
+  funciones fuera de las secciones ejecutables → corpus más chico y compila más rápido.
+- Verificación independiente del corpus: las 565 564 palabras de `.text` pasadas por
+  `decode_allegrex()` → 0 VFPU genéricas/desconocidas (solo los 107 `break 7`). El juego
+  usa poco VFPU real (~750 instrucciones): `lv.q/sv.q` (353), `vf2iz`/`vi2s`/`vscl`
+  (64 c/u), `vmov` (83), `mfv/mtv` (80), algo de `vtfm/vmmov/vmmul`.
+- Pendiente real de VFPU: verificar la **fidelidad** de lo ya traducido (prefijos,
+  precisión de `vsin/vrsq`, etc.), no instrucciones faltantes.
+- Script: `vfpu_audit.py` (scratchpad de la sesión, no rastreado).
+
 ## Próxima sesión
 0. **Guardado real** (Memory Stick a disco): hoy no persiste nada.
 1. Peces del hub (texturas raras), si vale la pena.
