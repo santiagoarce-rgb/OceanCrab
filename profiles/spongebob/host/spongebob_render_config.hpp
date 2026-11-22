@@ -136,6 +136,9 @@ struct ControlsConfiguration {
     bool invert_camera_y{false};
     std::uint32_t ped_camera_up_limit_degrees{45u};
     bool modern_control_scheme{false};
+    // [Keyboard] action = key[, key]: raw entries, resolved to SDL scancodes by
+    // spongebob_keymap.cpp (keys are lowercase action ids).
+    std::vector<std::pair<std::string, std::string>> keyboard{};
 };
 
 struct SpongebobConfiguration {

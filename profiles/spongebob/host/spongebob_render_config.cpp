@@ -630,6 +630,8 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
             apply_widescreen_key(config, key, value, line_number);
         else if (section == "controls")
             apply_controls_key(config, key, value, line_number);
+        else if (section == "keyboard")
+            config.controls.keyboard.emplace_back(key, value);
         else if (section == "project2dfx" || section == "project 2dfx" ||
                  section == "lodlights" || section == "lod lights" ||
                  section == "trafficlights" || section == "traffic lights" ||

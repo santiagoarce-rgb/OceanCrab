@@ -24,6 +24,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_audio_output.cpp
     host/spongebob_sas.cpp
     host/spongebob_menu.cpp
+    host/spongebob_keymap.cpp
 )
 
 add_executable(SpongeBobNative ${SPONGEBOB_HOST_SOURCES})

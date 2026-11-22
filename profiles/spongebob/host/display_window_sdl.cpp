@@ -1,3 +1,4 @@
+#include "spongebob_keymap.hpp"
 #include "display_window.hpp"
 
 #if !defined(_WIN32)
@@ -52,28 +53,6 @@ constexpr std::uint32_t kPspTriangle = 0x001000u;
 constexpr std::uint32_t kPspCircle = 0x002000u;
 constexpr std::uint32_t kPspCross = 0x004000u;
 constexpr std::uint32_t kPspSquare = 0x008000u;
-
-struct KeyBinding {
-    SDL_Scancode scancode;
-    std::uint32_t psp_button;
-};
-
-constexpr KeyBinding kKeyBindings[] = {
-    {SDL_SCANCODE_SPACE, kPspCross},
-    {SDL_SCANCODE_LSHIFT, kPspSquare},
-    {SDL_SCANCODE_RSHIFT, kPspSquare},
-    {SDL_SCANCODE_F, kPspTriangle},
-    {SDL_SCANCODE_RETURN, kPspTriangle},
-    {SDL_SCANCODE_Q, kPspLeft},
-    {SDL_SCANCODE_E, kPspRight},
-    {SDL_SCANCODE_H, kPspLTrigger},
-    {SDL_SCANCODE_UP, kPspUp},
-    {SDL_SCANCODE_DOWN, kPspDown},
-    {SDL_SCANCODE_LEFT, kPspLeft},
-    {SDL_SCANCODE_RIGHT, kPspRight},
-    {SDL_SCANCODE_ESCAPE, kPspStart},
-    {SDL_SCANCODE_V, kPspSelect},
-};
 
 bool key_down(SDL_Scancode scancode) noexcept {
     const std::uint8_t *keys = SDL_GetKeyboardState(nullptr);
@@ -396,30 +375,34 @@ HostInputState display_window_input() {
     const bool driving = spongebob_player_in_vehicle();
     const ControlsConfiguration &controls = spongebob_render_configuration().controls;
     if (focused) {
-        for (const KeyBinding &binding : kKeyBindings)
-            if (key_down(binding.scancode)) input.buttons |= binding.psp_button;
+        // Keyboard bindings (Settings > Controls, [Keyboard] in the .ini).
+        for (std::size_t i = 0u; i < kKeyActionCount; ++i) {
+            const auto action = static_cast<KeyAction>(i);
+            if (key_action_info(action).psp_button != 0u && key_action_down(action))
+                input.buttons |= key_action_info(action).psp_button;
+        }
         const std::uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
         if ((mouse & SDL_BUTTON_LMASK) != 0) input.buttons |= kPspCircle;
         if ((mouse & SDL_BUTTON_RMASK) != 0) input.buttons |= kPspRTrigger;
         if ((mouse & SDL_BUTTON_MMASK) != 0) input.buttons |= kPspLTrigger;
         if (driving) {
             input.buttons &= ~(kPspCross | kPspRTrigger);
-            if (key_down(SDL_SCANCODE_SPACE)) input.buttons |= kPspRTrigger;
+            if (key_action_down(KeyAction::Cross)) input.buttons |= kPspRTrigger;
         }
         int move_x = 0;
         int move_y = 0;
-        if (key_down(SDL_SCANCODE_A)) move_x -= 1;
-        if (key_down(SDL_SCANCODE_D)) move_x += 1;
+        if (key_action_down(KeyAction::MoveLeft)) move_x -= 1;
+        if (key_action_down(KeyAction::MoveRight)) move_x += 1;
         if (!driving) {
-            if (key_down(SDL_SCANCODE_W)) move_y -= 1;
-            if (key_down(SDL_SCANCODE_S)) move_y += 1;
+            if (key_action_down(KeyAction::MoveUp)) move_y -= 1;
+            if (key_action_down(KeyAction::MoveDown)) move_y += 1;
         } else {
-            if (key_down(SDL_SCANCODE_UP)) move_y -= 1;
-            if (key_down(SDL_SCANCODE_DOWN)) move_y += 1;
+            if (key_action_down(KeyAction::DpadUp)) move_y -= 1;
+            if (key_action_down(KeyAction::DpadDown)) move_y += 1;
         }
-        input.accelerate = key_down(SDL_SCANCODE_W);
-        input.brake = key_down(SDL_SCANCODE_S);
-        const int reach = key_down(SDL_SCANCODE_LALT) ? 60 : 127;
+        input.accelerate = key_action_down(KeyAction::MoveUp);
+        input.brake = key_action_down(KeyAction::MoveDown);
+        const int reach = key_action_down(KeyAction::Walk) ? 60 : 127;
         input.analog_x = static_cast<std::uint8_t>(std::clamp(128 + move_x * reach, 0, 255));
         input.analog_y = static_cast<std::uint8_t>(std::clamp(128 + move_y * reach, 0, 255));
         const int sensitivity = static_cast<int>(controls.mouse_sensitivity);

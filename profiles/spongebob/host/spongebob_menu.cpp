@@ -4,6 +4,7 @@
 #include "ge_gpu_backend.hpp"
 #include "spongebob_cheats.hpp"
 #include "spongebob_audio_output.hpp"
+#include "spongebob_keymap.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -24,6 +25,11 @@ bool g_ready{};
 bool g_open{};
 bool g_quit{};
 bool g_restart_needed{};
+// Settings > Controls: the slot waiting for a key press (-1 = none).
+int g_capture_action = -1;
+std::size_t g_capture_slot = 0u;
+bool g_controls_drawn = false;  // the panel was visible this frame
+
 // PSPRECOMP_MENU_OPEN=<panel>: that panel is also shown as a window (headless screenshots).
 std::string g_debug_panel;
 
@@ -168,6 +174,57 @@ void audio_menu() {
     ImGui::TextDisabled("Changes are heard after a short delay (queued audio).");
 }
 
+void controls_menu() {
+    g_controls_drawn = true;
+    ControlsConfiguration &controls = spongebob_render_configuration_mutable().controls;
+    const auto save_bool = [](const char *key, bool value) {
+        save_spongebob_setting("Controls", key, value ? "true" : "false");
+    };
+    ImGui::SeparatorText("Camera");
+    if (ImGui::Checkbox("Mouse / right stick camera", &controls.camera_stick)) save_bool("CameraStick", controls.camera_stick);
+    ImGui::BeginDisabled(!controls.camera_stick);
+    int sensitivity = static_cast<int>(controls.mouse_sensitivity);
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::SliderInt("Mouse sensitivity", &sensitivity, 1, 100)) controls.mouse_sensitivity = static_cast<std::uint32_t>(sensitivity);
+    if (ImGui::IsItemDeactivatedAfterEdit()) save_spongebob_setting("Controls", "MouseSensitivity", std::to_string(controls.mouse_sensitivity));
+    percent_slider("Camera smoothing", controls.camera_smoothing, 100u, "Controls", "CameraSmoothing");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(100%% = off)");
+    if (ImGui::Checkbox("Invert camera Y", &controls.invert_camera_y)) save_bool("InvertCameraY", controls.invert_camera_y);
+    ImGui::EndDisabled();
+
+    ImGui::SeparatorText("Keyboard");
+    ImGui::TextDisabled("Click a key to rebind it; Esc cancels, Backspace clears.");
+    ImGui::TextDisabled("Mouse: left = Circle, right = R, middle = L, wheel = D-pad left/right.");
+    if (ImGui::BeginTable("keys", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        for (std::size_t i = 0u; i < kKeyActionCount; ++i) {
+            const auto action = static_cast<KeyAction>(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(key_action_info(action).label);
+            for (std::size_t slot = 0u; slot < kKeysPerAction; ++slot) {
+                ImGui::TableNextColumn();
+                const SDL_Scancode code = key_binding(action)[slot];
+                const bool waiting = g_capture_action == static_cast<int>(i) && g_capture_slot == slot;
+                std::string text = waiting ? "Press a key..." : (code == SDL_SCANCODE_UNKNOWN ? "-" : SDL_GetScancodeName(code));
+                text += "##" + std::to_string(i) + "_" + std::to_string(slot);
+                if (ImGui::Button(text.c_str(), ImVec2(130.0f, 0.0f))) {
+                    g_capture_action = static_cast<int>(i);
+                    g_capture_slot = slot;
+                }
+                if (!waiting && key_reserved_by_host(code)) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "!");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also used by the host (F1/F5/F7/F11/J/Tab)");
+                }
+            }
+        }
+        ImGui::EndTable();
+    }
+    if (ImGui::Button("Reset keyboard to defaults")) reset_key_bindings();
+    ImGui::TextDisabled("Gamepads use the standard layout (A = Cross, B = Circle, ...).");
+}
+
 void cheats_menu() {
     CheatState &c = cheats();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -199,6 +256,10 @@ void draw_menu_bar() {
     if (ImGui::BeginMenu("Settings")) {
         if (ImGui::BeginMenu("Audio")) {
             audio_menu();
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Controls")) {
+            controls_menu();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Graphics")) {
@@ -258,6 +319,17 @@ CheatState &cheats() {
 
 void menu_handle_event(const SDL_Event &event) {
     if (!g_ready) return;
+    // Settings > Controls is waiting for a key: take this press.
+    if (g_open && g_capture_action >= 0 && event.type == SDL_KEYDOWN && event.key.repeat == 0) {
+        const SDL_Scancode code = event.key.keysym.scancode;
+        const auto action = static_cast<KeyAction>(g_capture_action);
+        if (code == SDL_SCANCODE_BACKSPACE || code == SDL_SCANCODE_DELETE)
+            set_key_binding(action, g_capture_slot, SDL_SCANCODE_UNKNOWN);
+        else if (code != SDL_SCANCODE_ESCAPE)
+            set_key_binding(action, g_capture_slot, code);
+        g_capture_action = -1;
+        return;
+    }
     // Cheat hotkeys (keys the game does not use).
     if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) && !ImGui::GetIO().WantCaptureKeyboard) {
         const bool down = event.type == SDL_KEYDOWN;
@@ -271,6 +343,7 @@ void menu_handle_event(const SDL_Event &event) {
     }
     if (event.type == SDL_KEYDOWN && event.key.keysym.scancode == SDL_SCANCODE_F1 && event.key.repeat == 0) {
         g_open = !g_open;
+        g_capture_action = -1;
         return;
     }
     ImGui_ImplSDL2_ProcessEvent(&event);
@@ -288,11 +361,14 @@ void menu_render() {
         if (ImGui::Begin(g_debug_panel.c_str(), &keep, ImGuiWindowFlags_AlwaysAutoResize)) {
             if (g_debug_panel == "graphics") graphics_menu();
             else if (g_debug_panel == "audio") audio_menu();
+            else if (g_debug_panel == "controls") controls_menu();
             else if (g_debug_panel == "cheats") cheats_menu();
         }
         ImGui::End();
         if (!keep) g_debug_panel.clear();
     }
+    if (!g_controls_drawn) g_capture_action = -1;  // the panel closed while waiting for a key
+    g_controls_drawn = false;
     ImGui::Render();
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), g_renderer);
 }

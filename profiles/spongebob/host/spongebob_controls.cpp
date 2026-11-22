@@ -69,22 +69,18 @@ void spongebob_add_mouse_camera_delta(int dx, int dy) noexcept {
 }
 
 static float take_mouse_angle(std::atomic<std::int32_t> &counts, float sign) noexcept {
-    static const float radians_per_count = [] {
-        const SpongebobConfiguration &config = spongebob_render_configuration();
-        const std::uint32_t sensitivity = config.initialized ? config.controls.mouse_sensitivity : 20u;
-        return static_cast<float>(sensitivity) * 0.0001f;
-    }();
+    // Read live: the F1 menu changes these while playing.
+    const SpongebobConfiguration &config = spongebob_render_configuration();
+    const std::uint32_t sensitivity = config.initialized ? config.controls.mouse_sensitivity : 20u;
+    const float radians_per_count = static_cast<float>(sensitivity) * 0.0001f;
     g_last_mouse_camera_take_ms.store(now_ms(), std::memory_order_relaxed);
     const int delta = counts.exchange(0, std::memory_order_relaxed);
     return sign * static_cast<float>(delta) * radians_per_count;
 }
 
 static float pitch_sign() noexcept {
-    static const float sign = [] {
-        const SpongebobConfiguration &config = spongebob_render_configuration();
-        return config.initialized && config.controls.invert_camera_y ? 1.0f : -1.0f;
-    }();
-    return sign;
+    const SpongebobConfiguration &config = spongebob_render_configuration();
+    return config.initialized && config.controls.invert_camera_y ? 1.0f : -1.0f;
 }
 
 static float mouse_camera_speed(std::atomic<std::int32_t> &counts, float sign,
@@ -119,10 +115,9 @@ float spongebob_mouse_vehicle_camera_axis_y(float game_axis) noexcept {
 }
 
 float spongebob_camera_smoothing(float keep) noexcept {
-    static const float smoothing = [] {
-        const SpongebobConfiguration &config = spongebob_render_configuration();
-        return config.initialized ? static_cast<float>(config.controls.camera_smoothing) / 100.0f : 1.0f;
-    }();
+    const SpongebobConfiguration &config = spongebob_render_configuration();
+    const float smoothing =
+        config.initialized ? static_cast<float>(config.controls.camera_smoothing) / 100.0f : 1.0f;
     if (smoothing >= 1.0f || !mouse_camera_active()) return keep;
     return keep * smoothing;
 }
@@ -136,11 +131,8 @@ float spongebob_mouse_camera_pitch_angle(float game_angle) noexcept {
 }
 
 bool spongebob_camera_hook_enabled() noexcept {
-    static const bool value = [] {
-        const SpongebobConfiguration &config = spongebob_render_configuration();
-        return config.initialized && config.controls.camera_stick;
-    }();
-    return value;
+    const SpongebobConfiguration &config = spongebob_render_configuration();
+    return config.initialized && config.controls.camera_stick;
 }
 
 int spongebob_camera_axis_x() noexcept {
