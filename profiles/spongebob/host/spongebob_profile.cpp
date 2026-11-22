@@ -13,6 +13,7 @@
 #include "spongebob_cheats.hpp"
 #include "spongebob_game_control.hpp"
 #include "spongebob_world.hpp"
+#include "spongebob_stats.hpp"
 #include "game/spongebob_enemy.hpp"
 
 #include "psprecomp/common.hpp"
@@ -151,11 +152,15 @@ struct FrameProfile {
     std::chrono::steady_clock::time_point window_start{std::chrono::steady_clock::now()};
 };
 FrameProfile frame_profile;
+// F1 > Developer > Stats overlay: collect even without PSPRECOMP_FRAME_PROFILE.
+bool frame_stats_live = false;
+FrameStats last_frame_stats{};
+bool frame_profile_active() { return frame_profile.enabled || frame_stats_live; }
 struct ProfileScope {
     std::uint64_t *sink;
     std::chrono::steady_clock::time_point start;
     explicit ProfileScope(std::uint64_t &target)
-        : sink(frame_profile.enabled ? &target : nullptr), start(std::chrono::steady_clock::now()) {}
+        : sink(frame_profile_active() ? &target : nullptr), start(std::chrono::steady_clock::now()) {}
     ~ProfileScope() {
         if (sink != nullptr)
             *sink += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -163,7 +168,9 @@ struct ProfileScope {
     }
 };
 void frame_profile_tick() {
-    if (!frame_profile.enabled || ++frame_profile.frames < 120u) return;
+    if (!frame_profile_active()) return;
+    // Printing averages 120 frames; the overlay alone refreshes every 30.
+    if (++frame_profile.frames < (frame_profile.enabled ? 120u : 30u)) return;
     const auto now = std::chrono::steady_clock::now();
     const double wall = std::chrono::duration<double, std::milli>(now - frame_profile.window_start).count();
     const double n = static_cast<double>(frame_profile.frames);
@@ -171,6 +178,19 @@ void frame_profile_tick() {
     const double frame = wall / n;
     const double game = frame - ms(frame_profile.ge_ns) - ms(frame_profile.finish_ns) -
                         ms(frame_profile.present_ns) - ms(frame_profile.sleep_ns);
+    last_frame_stats.valid = true;
+    last_frame_stats.frame_ms = frame;
+    last_frame_stats.game_ms = game;
+    last_frame_stats.ge_ms = ms(frame_profile.ge_ns);
+    last_frame_stats.vulkan_ms = ms(frame_profile.finish_ns);
+    last_frame_stats.present_ms = ms(frame_profile.present_ns);
+    last_frame_stats.sleep_ms = ms(frame_profile.sleep_ns);
+    last_frame_stats.ge_commands = static_cast<double>(frame_profile.ge_commands) / n;
+    if (!frame_profile.enabled) {
+        frame_profile = FrameProfile{};
+        frame_profile.window_start = now;
+        return;
+    }
     char line[400];
     std::snprintf(line, sizeof line,
                   "[frame-profile] %.2f ms/frame (%.0f fps): game %.2f | ge-lists %.2f | vulkan+readback %.2f | "
@@ -2329,6 +2349,10 @@ void cheats_tick(psprecomp::Runtime &rt) {
         last_x = new_x;
         last_z = new_z;
     }
+    if (c.teleport_request.exchange(false)) {
+        set_position({c.teleport_x.load(), c.teleport_y.load(), c.teleport_z.load()});
+        for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(player + g::player::kVelocity + i * 4u, 0u);
+    }
     // Save / load position (and facing).
     static std::array<std::uint32_t, 16> saved_matrix{};
     static std::uint32_t saved_yaw = 0u;
@@ -2577,16 +2601,34 @@ std::string format_guest_printf(psprecomp::Runtime &rt, const psprecomp::Allegre
 }
 
 void register_game_log(psprecomp::Runtime &rt) {
-    if (std::getenv("PSPRECOMP_GAME_LOG") == nullptr) return;
+    // PSPRECOMP_GAME_LOG prints to stderr; Diagnostics.CaptureGameLog (F1 >
+    // Developer > Game log) only fills the menu console.
+    static const bool print = std::getenv("PSPRECOMP_GAME_LOG") != nullptr;
+    if (!print && !spongebob_render_configuration().diagnostics.capture_game_log) return;
+    world_log_set_capturing(true);
     rt.register_function(0x089C9E34u,
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             const std::string caller = symbol_for(ctx.gpr[31]);
-            std::cerr << "[game] " << format_guest_printf(rt, ctx);
-            if (!caller.empty()) std::cerr << "  (" << caller << ")";
-            std::cerr << "\n";
+            std::string line = format_guest_printf(rt, ctx);
+            // Messages often start with "\n" to separate blocks; one line each here.
+            line.erase(0u, line.find_first_not_of("\r\n"));
+            if (line.empty()) { ctx.pc = ctx.gpr[31]; return; }
+            if (!caller.empty()) line += "  (" + caller + ")";
+            if (print) std::cerr << "[game] " << line << "\n";
+            world_log_line("[" + std::to_string(frame_present_count) + "] " + std::move(line));
             ctx.pc = ctx.gpr[31];
         },
         "game_debug_printf");
+}
+
+void frame_stats_set_live(bool live) { frame_stats_live = live; }
+
+FrameStats frame_stats() {
+    FrameStats stats = last_frame_stats;
+    stats.frames_presented = frame_present_count;
+    stats.vblank_waits = vblank_wait_count;
+    stats.virtual_time_us = virtual_time_us;
+    return stats;
 }
 
 void install_spongebob_profile(psprecomp::Runtime &rt) {

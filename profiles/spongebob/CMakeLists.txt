@@ -26,6 +26,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_menu.cpp
     host/spongebob_keymap.cpp
     host/spongebob_world.cpp
+    host/spongebob_menu_tools.cpp
 )
 
 add_executable(SpongeBobNative ${SPONGEBOB_HOST_SOURCES})

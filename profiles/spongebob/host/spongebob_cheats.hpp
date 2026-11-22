@@ -19,6 +19,9 @@ struct CheatState {
     // One-shot edits from the menu (-1 = none).
     std::atomic<std::int64_t> set_lives_request{-1};
     std::atomic<std::int64_t> set_score_request{-1};
+    // Teleport (Developer > Player / Entities): x, y, z as float bits.
+    std::atomic<bool> teleport_request{false};
+    std::atomic<std::uint32_t> teleport_x{0u}, teleport_y{0u}, teleport_z{0u};
     // Live key state / one-shot requests (set by the window layer).
     std::atomic<bool> moon_jump_held{false};
     std::atomic<bool> turbo_held{false};

@@ -11,6 +11,9 @@ psprecomp::Runtime *g_rt{};
 std::uint64_t g_frame{};
 std::uint64_t g_last_scan_frame{~std::uint64_t{0}};
 std::vector<EnemyRef> g_enemies;
+std::deque<std::string> g_log;
+bool g_log_capturing = false;
+constexpr std::size_t kMaxLogLines = 4000u;
 
 // Engine heap: from the end of the module to the thread stacks (NOTES.md).
 constexpr std::uint32_t kHeapBegin = 0x08B70000u;
@@ -64,5 +67,18 @@ const std::vector<EnemyRef> &world_enemies(bool rescan) {
     }
     return g_enemies;
 }
+
+void world_log_line(std::string line) {
+    g_log.push_back(std::move(line));
+    if (g_log.size() > kMaxLogLines) g_log.pop_front();
+}
+
+const std::deque<std::string> &world_log() { return g_log; }
+
+void world_log_clear() { g_log.clear(); }
+
+bool world_log_capturing() noexcept { return g_log_capturing; }
+
+void world_log_set_capturing(bool capturing) noexcept { g_log_capturing = capturing; }
 
 }  // namespace spongebob

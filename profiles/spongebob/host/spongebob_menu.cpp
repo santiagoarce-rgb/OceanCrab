@@ -6,6 +6,7 @@
 #include "spongebob_audio_output.hpp"
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
+#include "spongebob_menu_tools.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -334,6 +335,10 @@ void draw_menu_bar() {
         cheats_menu();
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Developer")) {
+        tools_menu();
+        ImGui::EndMenu();
+    }
     ImGui::EndMainMenuBar();
 }
 
@@ -365,7 +370,18 @@ void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
     // controls, game, cheats, ...) also shows that panel as a window, for headless screenshots.
     if (const char *open = std::getenv("PSPRECOMP_MENU_OPEN")) {
         g_open = true;
-        if (std::string(open) != "1") g_debug_panel = open;
+        // Comma-separated: settings panels become a window, tool windows open.
+        std::string list = open;
+        for (std::size_t start = 0u; start <= list.size();) {
+            std::size_t comma = list.find(',', start);
+            if (comma == std::string::npos) comma = list.size();
+            const std::string name = list.substr(start, comma - start);
+            if (name == "stats" || name == "player" || name == "entities" || name == "log" || name == "memory")
+                tools_show(name);
+            else if (name != "1" && !name.empty())
+                g_debug_panel = name;
+            start = comma + 1u;
+        }
     }
 }
 
@@ -429,12 +445,13 @@ void menu_handle_event(const SDL_Event &event) {
 }
 
 void menu_render() {
-    if (!g_ready || !g_open) return;
+    if (!g_ready || (!g_open && !tools_overlay_visible())) return;
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    draw_menu_bar();
-    if (!g_debug_panel.empty()) {
+    if (g_open) draw_menu_bar();
+    tools_render(g_open);
+    if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
         bool keep = true;
         if (ImGui::Begin(g_debug_panel.c_str(), &keep, ImGuiWindowFlags_AlwaysAutoResize)) {

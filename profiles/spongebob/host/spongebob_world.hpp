@@ -7,6 +7,8 @@
 #include "psprecomp/runtime.hpp"
 
 #include <cstdint>
+#include <deque>
+#include <string>
 #include <vector>
 
 namespace spongebob {
@@ -30,5 +32,14 @@ struct EnemyRef {
 // Enemies found by the last scan whose vtable still matches (re-checked on
 // every call). The scan runs every 30 frames, or now if `rescan`.
 [[nodiscard]] const std::vector<EnemyRef> &world_enemies(bool rescan = false);
+
+// Engine debug log lines ([game] ...), newest last, for the F1 log console.
+// Filled while the printf hook is installed (PSPRECOMP_GAME_LOG or
+// Diagnostics.CaptureGameLog).
+void world_log_line(std::string line);
+[[nodiscard]] const std::deque<std::string> &world_log();
+void world_log_clear();
+[[nodiscard]] bool world_log_capturing() noexcept;
+void world_log_set_capturing(bool capturing) noexcept;
 
 }  // namespace spongebob

@@ -120,6 +120,7 @@ struct DiagnosticsConfiguration {
     bool log_to_file{false};
     std::string log_file{"SpongebobNative.log"};
     bool flush_every_line{true};
+    bool capture_game_log{false};  // hook the engine's debug printf for the F1 log console (restart)
 };
 
 struct WidescreenConfiguration {

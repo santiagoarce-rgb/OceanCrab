@@ -462,6 +462,11 @@ void apply_timing_key(SpongebobConfiguration &config, const std::string &key,
 
 void apply_diagnostics_key(SpongebobConfiguration &config, const std::string &key,
                            const std::string &value, std::size_t line) {
+    if (key == "capturegamelog") {
+        if (!parse_bool(value, config.diagnostics.capture_game_log))
+            warning(config, line, "Diagnostics.CaptureGameLog expects true/false");
+        return;
+    }
     if (key == "logtofile" || key == "enablelog" || key == "enabled") {
         if (!parse_bool(value, config.diagnostics.log_to_file))
             warning(config, line, "Diagnostics.LogToFile expects true/false");

@@ -183,9 +183,14 @@ void compose_and_present() {
     SDL_RenderCopy(g_renderer, g_texture, nullptr, rect.width > 0 ? &destination : nullptr);
     menu_render();
     // PSPRECOMP_WINDOW_SHOT=<file.bmp>: save the composed window (game + menu)
-    // once, at the 600th presented frame. Lets headless runs check the F1 menu.
+    // once, at the 600th presented window frame (PSPRECOMP_WINDOW_SHOT_AT=<n>
+    // changes it). Lets headless runs check the F1 menu.
     static int presented = 0;
-    if (const char *shot = std::getenv("PSPRECOMP_WINDOW_SHOT"); shot != nullptr && ++presented == 600) {
+    static const int shot_at = [] {
+        const char *at = std::getenv("PSPRECOMP_WINDOW_SHOT_AT");
+        return at != nullptr ? std::atoi(at) : 600;
+    }();
+    if (const char *shot = std::getenv("PSPRECOMP_WINDOW_SHOT"); shot != nullptr && ++presented == shot_at) {
         if (SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, output_width, output_height, 32,
                                                                   SDL_PIXELFORMAT_ARGB8888)) {
             if (SDL_RenderReadPixels(g_renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, surface->pixels,
