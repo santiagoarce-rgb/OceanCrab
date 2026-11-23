@@ -208,6 +208,13 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Devel
   escritorio del usuario).
 - `PSPRECOMP_GAME_SPEED=<porcentaje>`, `PSPRECOMP_PAUSE_TEST=1` (pausa en el VBlank 100, avanza 5, sigue).
 
+**Co-op** (`host/spongebob_coop.cpp`, `host/spongebob_puppet.cpp`, NOTES sesión 17): UDP par a par;
+`PSPRECOMP_COOP=host[:port] | join:<addr>[:port] | loopback` o F1 › Co-op (`[Coop] Name/Address/Port`).
+El remoto es un segundo `CSpongeBobEnt` creado en cada carga de nivel (nunca a mitad de nivel: rompe el
+checkpoint) y movido con un pad virtual vía trampolín en su vtable. Llamadas host→guest en
+`host/spongebob_guest_call.hpp`. Depuración: `PSPRECOMP_FIND_STRING`, `PSPRECOMP_OBJECT_STRINGS`,
+`PSPRECOMP_DUMP_WORDS` (ver `host/spongebob_world.cpp`).
+
 **Cheats** (`host/spongebob_cheats.hpp`, aplicados en `cheats_tick`): salud/vidas infinitas, moon jump (J),
 turbo (Tab, sin pacing), guardar/cargar posición (F5/F7), velocidad de movimiento (suma (k−1)× el
 desplazamiento propio del jugador: `kMaxSpeed` se reescribe cada cuadro desde una constante compartida),

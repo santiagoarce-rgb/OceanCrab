@@ -755,6 +755,36 @@ headless **sin ventana** (`SDL_VIDEODRIVER=offscreen`; antes cada prueba abría 
 - Pendiente de verificar a mano (no se puede en headless): reasignar teclas con clics, el teletransporte
   desde Entities/Player (usa el mismo `set_position` que F5/F7) y cómo suena el audio a velocidad ≠ 100 %.
 
+## Sesión 2026-11-22 (17) — 🤝 co-op: segundo Bob Esponja real por red
+
+- **Red** (`host/spongebob_coop.cpp`): UDP par a par, host/join/loopback, estado cada VBlank
+  (matriz, velocidad, estado, animación, vida, botones, nivel). Protocolo v3. F1 › Co-op o
+  `PSPRECOMP_COOP=host[:puerto] | join:<ip>[:puerto] | loopback`. Puerto por defecto 27450/UDP.
+- **Llamadas host→guest** (`spongebob_guest_call.hpp`): `invoke_isolated_aot` en bucle hasta un `ra`
+  centinela (`0x08800010`), anidables; durante la llamada no hay cambios de hilo ni avanza el reloj.
+- **Cómo nace Bob Esponja**: el cargador de nivel (`sub_08866C74`) llama `0x0880DAE0(sesión+0x6C)` →
+  `0x0880D1BC("sb01.ent", "sb01_001", &out, 1)` + `out->vfunc_05` (post-carga: colisión). Repetirlo con
+  `"sb01_002"` crea un segundo `CSpongeBobEnt` funcional (el prefab sigue en caché tras descargar
+  `sb_main.pkg`). Su constructor se registra como jugador de la sesión: hay que restaurarlo.
+- ❗ **Checkpoint**: guarda todas las entidades. Un clon creado después del guardado hace que la carga
+  lea 36 bytes de más ("Loaded 68112 of 68076") y truene en `CCameraStory::vfunc_02`. Solución: crear el
+  puppet en el primer VBlank con jugador nuevo (antes del primer guardado) → "68112 of 68112".
+- **Entrada por objeto**: `CSpongeBobInput` embebido en `ent+0x480` (stick floats +0x0C/+0x10, botones
+  como estados 2=presionado 3=mantenido 1=soltado, X en +0x30). Lo llena el update del controlador desde
+  el pad global `CPSPController` (+0x270 stick x/y float, y=+1 adelante; +0x280 recién presionados;
+  +0x284/+0x288 mantenidos; +0x28C bytes crudos). Update = `CSpongeBobController::vfunc_02` (1/cuadro,
+  medido con trampolines). El clon tiene vtable propia (scratch del host `0x08B6F000`) cuyo update es un
+  trampolín que cambia el pad por un stick virtual (hacia la posición remota, relativo a la cámara) +
+  botones remotos y lo restaura → anima, salta y ataca solo.
+- **Sesión** (`CGameSession`): +0x0C nombre del nivel (`hub`, `sl07` = nivel 9), +0x2C script,
+  +0x6C punto de aparición, +0xEC paquete del personaje. El puppet solo sigue si ambos están en el mismo nivel.
+- Herramientas nuevas: `PSPRECOMP_FIND_STRING`, `PSPRECOMP_OBJECT_STRINGS`, `PSPRECOMP_DUMP_WORDS`.
+- Ojo en pruebas: con el puppet la grabación `hasta_nivel9.bin` deja de ser determinista (otro ente en el
+  mundo). En zsh, `'VAR=x' cmd` NO asigna; usar scripts de bash para pares de instancias.
+- Pendiente: probar con dos personas reales (con pacing); el puppet aparece solo tras cargar un nivel;
+  interpolar en vez de teletransportar; sincronizar progreso/enemigos; build de Windows (el socket ya
+  tiene `#ifdef _WIN32`); más de 2 jugadores.
+
 ## Próxima sesión
 0. **Guardado real** (Memory Stick a disco): hoy no persiste nada.
 1. Peces del hub (texturas raras), si vale la pena.
