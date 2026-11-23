@@ -20,6 +20,12 @@ namespace spongebob::game {
 // 0x0881CCA0, deleted at 0x08804704). The player constructor registers itself here.
 inline constexpr std::uint32_t kGameSessionPtr = 0x08A82488u;  // CGameSession* (guest global)
 inline constexpr std::uint32_t kSessionPlayer = 0x124u;       // CSpongeBobEnt*       (confirmed)
+// Strings (char[32]) seen with PSPRECOMP_DUMP_WORDS=*0x08A82488:0x140 in the hub and level 9.
+inline constexpr std::uint32_t kSessionLevelName = 0x00Cu;    // "hub", "sl07" (level 9)   (confirmed)
+inline constexpr std::uint32_t kSessionLevelScript = 0x02Cu;  // "level_hub.lua", "level_sl07.lua" (confirmed)
+inline constexpr std::uint32_t kSessionSpawnPoint = 0x06Cu;   // "sb_spawn01"          (likely)
+inline constexpr std::uint32_t kSessionMovie = 0x0CCu;        // "mainintro.bik": last movie (likely)
+inline constexpr std::uint32_t kSessionCharacterPackage = 0x0ECu;  // "sb_main"        (likely)
 inline constexpr std::uint32_t kSessionEntityLoader = 0x11Cu; // loads .ent effects   (likely)
 
 // Player progress (guest global next to the session; no RTTI). Written by

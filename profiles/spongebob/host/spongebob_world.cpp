@@ -1,8 +1,15 @@
 #include "spongebob_world.hpp"
 
 #include "game/spongebob_enemy.hpp"
+#include "game/spongebob_player.hpp"
+#include "spongebob_symbols.hpp"
 
+#include "psprecomp/common.hpp"
+
+#include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <string>
 
 namespace spongebob {
 namespace {
@@ -43,9 +50,131 @@ void scan() {
 
 }  // namespace
 
+std::string world_level_name() {
+    if (g_rt == nullptr) return {};
+    auto &mem = g_rt->memory();
+    const std::uint32_t session = mem.load32(game::kGameSessionPtr);
+    const char *name = session != 0u
+        ? reinterpret_cast<const char *>(mem.raw_pointer(session + game::kSessionLevelName, 32u)) : nullptr;
+    return name != nullptr ? std::string(name, strnlen(name, 32u)) : std::string{};
+}
+
 void world_tick(psprecomp::Runtime &rt, std::uint64_t frame) {
     g_rt = &rt;
     g_frame = frame;
+    // PSPRECOMP_DUMP_WORDS=[*]<address>:<size>@<frame>[+<frame>...]: print words; '*' reads
+    // the address from a global pointer first (e.g. *0x08A82488 = the game session).
+    if (const char *spec = std::getenv("PSPRECOMP_DUMP_WORDS")) {
+        static std::uint64_t fired = 0u;
+        const bool deref = *spec == '*';
+        char *end = nullptr;
+        std::uint32_t address = static_cast<std::uint32_t>(std::strtoul(spec + (deref ? 1 : 0), &end, 0));
+        const std::uint32_t size = *end == ':' ? static_cast<std::uint32_t>(std::strtoul(end + 1, &end, 0)) : 0x40u;
+        bool now = false;
+        int index = 0;
+        for (const char *p = *end == '@' ? end + 1 : "0"; *p != '\0' && index < 64; ++index) {
+            char *e = nullptr;
+            const std::uint64_t target = std::strtoull(p, &e, 0);
+            if (e == p) break;
+            if (frame >= target && (fired & (1ull << index)) == 0u) { fired |= 1ull << index; now = true; }
+            p = (*e == '+') ? e + 1 : e;
+        }
+        if (now) {
+            auto &mem = rt.memory();
+            if (deref) address = mem.load32(address);
+            std::cerr << "[dump-words] frame " << frame << " @" << psprecomp::hex32(address) << ":";
+            for (std::uint32_t off = 0u; off < size; off += 4u)
+                std::cerr << (off % 32u == 0u ? "\n  +" + psprecomp::hex32(off).substr(6) + ":" : "") << " "
+                          << psprecomp::hex32(mem.load32(address + off)).substr(2);
+            std::cerr << "\n";
+        }
+    }
+    // PSPRECOMP_OBJECT_STRINGS=<vtable>@<frame>[+<frame>...]: text inside (and pointed to by)
+    // every live object with that vtable: for finding where the engine keeps names.
+    if (const char *spec = std::getenv("PSPRECOMP_OBJECT_STRINGS")) {
+        static std::uint64_t fired = 0u;
+        const std::uint32_t vtable = static_cast<std::uint32_t>(std::strtoul(spec, nullptr, 0));
+        const char *list = std::strchr(spec, '@');
+        bool now = false;
+        int index = 0;
+        for (const char *p = list != nullptr ? list + 1 : "0"; *p != '\0' && index < 64; ++index) {
+            char *end = nullptr;
+            const std::uint64_t target = std::strtoull(p, &end, 0);
+            if (end == p) break;
+            if (frame >= target && (fired & (1ull << index)) == 0u) { fired |= 1ull << index; now = true; }
+            p = (*end == '+') ? end + 1 : end;
+        }
+        auto &mem = rt.memory();
+        const auto text_at = [&](std::uint32_t a) -> std::string {
+            const char *c = reinterpret_cast<const char *>(mem.raw_pointer(a, 4u));
+            if (c == nullptr) return {};
+            std::string t;
+            for (int i = 0; i < 64; ++i) {
+                const char *ci = reinterpret_cast<const char *>(mem.raw_pointer(a + static_cast<std::uint32_t>(i), 1u));
+                if (ci == nullptr || *ci == 0) break;
+                if (*ci < 0x20 || *ci >= 0x7F) return {};
+                t += *ci;
+            }
+            return t.size() >= 3u ? t : std::string{};
+        };
+        constexpr std::uint32_t kBegin = 0x08A7D200u, kEnd = 0x0A000000u;
+        for (std::uint32_t obj = kBegin; now && obj < kEnd; obj += 4u) {
+            if (mem.load32(obj) != vtable) continue;
+            std::cerr << "[object-strings] frame " << frame << " " << class_for_vtable(vtable) << " @" << psprecomp::hex32(obj) << ":";
+            for (std::uint32_t off = 4u; off < 0x400u; off += 4u) {
+                const std::uint32_t w = mem.load32(obj + off);
+                std::string t = text_at(obj + off);
+                if (!t.empty()) { std::cerr << " +" << std::hex << off << std::dec << "=\"" << t << "\""; off += static_cast<std::uint32_t>(t.size()) & ~3u; continue; }
+                if (w >= 0x08800000u && w < 0x0A000000u) {
+                    t = text_at(w);
+                    if (!t.empty()) std::cerr << " +" << std::hex << off << std::dec << "->\"" << t << "\"";
+                }
+            }
+            std::cerr << "\n";
+        }
+    }
+    // PSPRECOMP_FIND_STRING=<text>@<frame>: list where <text> sits in RAM at that
+    // frame, with the object that likely owns it (nearest known vtable before it).
+    static const char *find = std::getenv("PSPRECOMP_FIND_STRING");
+    if (find != nullptr) {
+        static const std::string spec = find;
+        const std::size_t at = spec.rfind('@');
+        const std::string text = spec.substr(0u, at);
+        // <frame> may be a list: 2000+5000.
+        // Fires once per listed frame, at the first VBlank at or after it.
+        static std::uint64_t fired = 0u;  // bit i: i-th frame done
+        bool now = false;
+        int index = 0;
+        for (const char *p = at == std::string::npos ? "0" : spec.c_str() + at + 1; *p != '\0' && index < 64; ++index) {
+            char *end = nullptr;
+            const std::uint64_t target = std::strtoull(p, &end, 0);
+            if (end == p) break;
+            if (frame >= target && (fired & (1ull << index)) == 0u) { fired |= 1ull << index; now = true; }
+            p = (*end == '+') ? end + 1 : end;
+        }
+        if (now && !text.empty()) {
+            auto &mem = rt.memory();
+            constexpr std::uint32_t kBegin = 0x08A7D200u, kEnd = 0x0A000000u;
+            const std::uint8_t *ram = mem.raw_pointer(kBegin, kEnd - kBegin);
+            int shown = 0;
+            for (std::uint32_t off = 0u; ram != nullptr && off + text.size() < kEnd - kBegin && shown < 40; ++off) {
+                if (std::memcmp(ram + off, text.data(), text.size()) != 0) continue;
+                std::uint32_t start = off;  // back to the start of the string
+                while (start > 0u && start + 48u > off && ram[start - 1u] >= 0x20u && ram[start - 1u] < 0x7Fu) --start;
+                const std::uint32_t address = kBegin + start;
+                std::string owner;
+                for (std::uint32_t back = (address & ~3u); back + 0x400u > (address & ~3u) && back > kBegin; back -= 4u) {
+                    owner = class_for_vtable(mem.load32(back));
+                    if (!owner.empty()) { owner += "+" + psprecomp::hex32(address - back); break; }
+                }
+                std::cerr << "[find-string] " << psprecomp::hex32(address) << " \""
+                          << std::string(reinterpret_cast<const char *>(ram + start), strnlen(reinterpret_cast<const char *>(ram + start), 48))
+                          << "\" " << owner << "\n";
+                ++shown;
+                off += static_cast<std::uint32_t>(text.size());
+            }
+        }
+    }
 }
 
 psprecomp::Runtime *world_runtime() noexcept { return g_rt; }

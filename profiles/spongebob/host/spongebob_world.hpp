@@ -33,6 +33,10 @@ struct EnemyRef {
 // every call). The scan runs every 30 frames, or now if `rescan`.
 [[nodiscard]] const std::vector<EnemyRef> &world_enemies(bool rescan = false);
 
+// Name of the loaded level ("hub", "sl07" for level 9...): the game session's
+// kSessionLevelName, or "" before the session exists.
+[[nodiscard]] std::string world_level_name();
+
 // Engine debug log lines ([game] ...), newest last, for the F1 log console.
 // Filled while the printf hook is installed (PSPRECOMP_GAME_LOG or
 // Diagnostics.CaptureGameLog).
