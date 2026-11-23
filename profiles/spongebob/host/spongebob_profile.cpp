@@ -15,6 +15,8 @@
 #include "spongebob_world.hpp"
 #include "spongebob_stats.hpp"
 #include "spongebob_coop.hpp"
+#include "spongebob_guest_call.hpp"
+#include "spongebob_puppet.hpp"
 #include "game/spongebob_enemy.hpp"
 
 #include "psprecomp/common.hpp"
@@ -1212,7 +1214,13 @@ bool activate_next_thread(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ct
 // at the exact guest PC) and switch to the next runnable thread. This is the
 // Wii "blr yield" analogue — without it, a spinner that never blocks would drain
 // the Ready queue and leave every thread stranded in "Running" state.
+// Host -> guest calls (spongebob_guest_call.hpp) freeze thread switching.
+int g_host_call_depth = 0;  // nested host calls (a trampoline inside a host call)
+bool g_host_call_active = false;
+bool g_host_call_blocked = false;
+
 void yield_current_thread(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+    if (g_host_call_active) return;  // keep running the host call on this thread
     if (auto it = thread_table.threads.find(thread_table.current_uid);
         it != thread_table.threads.end()) {
         // Called from the starvation hook, i.e. at an arbitrary guest point
@@ -1229,6 +1237,12 @@ void yield_current_thread(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ct
 // Restore the next Ready thread's full context into `ctx` and switch the
 // runtime thread identity. Stops the runtime when no thread is left runnable.
 bool activate_next_thread(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+    if (g_host_call_active) {
+        std::cerr << "[guest-call] ERROR: the called function tried to switch threads at "
+                  << psprecomp::hex32(ctx.pc) << "\n";
+        g_host_call_blocked = true;
+        return false;
+    }
     promote_expired_delays();
     // Nothing runnable: jump virtual time straight to the earliest wakeup
     // deadline so a VBlank/delay waiter comes due (mirrors VCS's idle path).
@@ -1315,6 +1329,13 @@ void complete_current_thread(psprecomp::Runtime &rt, psprecomp::AllegrexContext 
 // thread continues after the HLE call once its deadline expires.
 void suspend_for_wakeup(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx,
                         std::uint64_t wake_at_us) {
+    if (g_host_call_active) {
+        // A host call cannot wait: return 0 at once and remember it went wrong.
+        g_host_call_blocked = true;
+        ctx.pc = ctx.gpr[31];
+        ctx.set_gpr(2, 0u);
+        return;
+    }
     if (const auto it = thread_table.threads.find(thread_table.current_uid);
         it != thread_table.threads.end()) {
         ThreadRecord &record = it->second;
@@ -2177,6 +2198,8 @@ void entity_draw_distance_tick(psprecomp::Runtime &rt) {
     }
 }
 
+
+
 // Cheats (F1 > Cheats, hotkeys J / Tab / F5 / F7), applied once per frame to
 // the live player found through the game session (game/spongebob_player.hpp).
 void cheats_tick(psprecomp::Runtime &rt) {
@@ -2391,7 +2414,8 @@ void register_display_hle(psprecomp::Runtime &rt) {
         player_log_tick(rt);
         player_record_tick(rt);
         object_record_tick(rt);
-        coop_tick(rt, frame_present_count);
+        coop_tick(rt, frame_present_count, last_pad_buttons);
+        puppet_tick(rt, ctx, frame_present_count, coop_status().role != CoopRole::Off, coop_puppet_target());
         if (vblank_wait_count % 100u == 0u) {
             std::cerr << "[display] wait_vblank count=" << vblank_wait_count
                       << " pc=" << psprecomp::hex32(ctx.gpr[31]) << "\n";
@@ -2557,6 +2581,75 @@ void register_game_log(psprecomp::Runtime &rt) {
         "game_debug_printf");
 }
 
+// --- host -> guest calls ------------------------------------------------------
+// Return sentinel: below the module, never registered, so a `jr $ra` to it
+// leaves the generated code and ends the loop.
+constexpr std::uint32_t kHostCallReturn = 0x08800010u;
+constexpr std::uint32_t kHostCallStackGap = 0x1000u;  // scratch area + safety below the caller's frame
+
+std::uint32_t host_call_scratch(const psprecomp::AllegrexContext &caller, std::uint32_t offset) {
+    return ((caller.gpr[29] - kHostCallStackGap) & ~0xFu) + 0x10u + offset;
+}
+
+bool host_call_active() noexcept { return g_host_call_active; }
+
+namespace {
+// Runs ctx from ctx.pc until it returns to the sentinel. Nested calls are fine:
+// each level waits for its own return (the sentinel is reached innermost first).
+bool run_until_return(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx, std::uint64_t &steps) {
+    const std::uint32_t uid = thread_table.current_uid;
+    ++g_host_call_depth;
+    g_host_call_active = true;
+    if (g_host_call_depth == 1) g_host_call_blocked = false;
+    constexpr std::uint64_t kMaxSteps = 20'000'000u;
+    while (ctx.pc != kHostCallReturn && steps < kMaxSteps && !g_host_call_blocked && !rt.stopped()) {
+        if (!rt.invoke_isolated_aot(ctx.pc, ctx)) {
+            std::cerr << "[guest-call] no code at " << psprecomp::hex32(ctx.pc) << "\n";
+            break;
+        }
+        ++steps;
+    }
+    --g_host_call_depth;
+    g_host_call_active = g_host_call_depth > 0;
+    return ctx.pc == kHostCallReturn && !g_host_call_blocked && thread_table.current_uid == uid;
+}
+}  // namespace
+
+GuestCallResult host_call_guest(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller,
+                                std::uint32_t function, std::initializer_list<std::uint32_t> args) {
+    GuestCallResult result;
+    psprecomp::AllegrexContext ctx = caller;
+    // New frame below the scratch area (which sits between it and the caller's frame).
+    ctx.gpr[29] = ((caller.gpr[29] - kHostCallStackGap) & ~0xFu) - 0x40u;
+    ctx.gpr[31] = kHostCallReturn;
+    static constexpr int kArgRegs[] = {4, 5, 6, 7, 8, 9, 10, 11};
+    std::size_t index = 0u;
+    for (const std::uint32_t value : args)
+        if (index < std::size(kArgRegs)) ctx.gpr[kArgRegs[index++]] = value;
+    ctx.pc = function;
+    result.ok = run_until_return(rt, ctx, result.steps);
+    result.v0 = ctx.gpr[2];
+    if (!result.ok)
+        std::cerr << "[guest-call] " << psprecomp::hex32(function) << " failed after " << result.steps
+                  << " steps (pc=" << psprecomp::hex32(ctx.pc) << (g_host_call_blocked ? ", tried to block" : "")
+                  << ")\n";
+    return result;
+}
+
+bool host_call_guest_ctx(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx, std::uint32_t function) {
+    const std::uint32_t return_address = ctx.gpr[31];
+    ctx.gpr[31] = kHostCallReturn;
+    ctx.pc = function;
+    std::uint64_t steps = 0u;
+    const bool ok = run_until_return(rt, ctx, steps);
+    ctx.gpr[31] = return_address;
+    ctx.pc = return_address;
+    if (!ok)
+        std::cerr << "[guest-call] trampoline to " << psprecomp::hex32(function) << " failed after " << steps
+                  << " steps\n";
+    return ok;
+}
+
 void frame_stats_set_live(bool live) { frame_stats_live = live; }
 
 FrameStats frame_stats() {
@@ -2570,6 +2663,7 @@ FrameStats frame_stats() {
 void install_spongebob_profile(psprecomp::Runtime &rt) {
     install_symbols(rt);  // phase-2 names in crash dumps, traces and the game log.
     coop_start_from_environment();  // PSPRECOMP_COOP=host|join:<addr>|loopback
+    puppet_install(rt);  // co-op puppet trampolines
     // Registrar module_start como uid 1 (por si acaso).  En el PSP real el
     // module_start es un thread del kernel; aquí no estaba en la tabla, así que
     // su `jal 0x00000000` no encontraba el uid y hacía un switch sin completar.
@@ -2633,6 +2727,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
     // wakeup deadline when nothing is runnable.
     psprecomp::set_runtime_starvation_hook(
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+            if (g_host_call_active) return;  // frozen clock / no yields during host calls
             virtual_time_us += kTickMicroseconds;
             promote_expired_delays();
 

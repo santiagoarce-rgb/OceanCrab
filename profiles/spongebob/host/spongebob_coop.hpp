@@ -8,15 +8,16 @@
 // the whole path with one instance). Started from F1 > Co-op or with
 // PSPRECOMP_COOP=host[:port] | join:<address>[:port] | loopback.
 //
-// Puppet (for now): the nearest hub-style townsfolk (CStdEnemyEnt driven by
-// CDummyControl) is taken over and moved to the remote transform. It does not
-// look like SpongeBob yet; a real second CSpongeBobEnt (or a cloned GE draw)
-// is the next step. Touching it may open the townsfolk dialogue.
+// Puppet: a second CSpongeBobEnt spawned at each level load while a session
+// is on (spongebob_puppet.hpp), walked towards the remote player's position
+// with the remote buttons.
 
 #include "psprecomp/runtime.hpp"
 
 #include <cstdint>
 #include <string>
+
+#include "spongebob_puppet.hpp"
 
 namespace spongebob {
 
@@ -35,8 +36,8 @@ struct CoopStatus {
     std::uint64_t packets_sent{}, packets_received{}, packets_dropped{};
     bool remote_has_player{};    // the peer is in a level
     float remote_position[3]{};
-    bool puppet_active{};        // an entity is showing the peer here
-    std::uint32_t puppet_entity{};
+    std::string local_level, remote_level;  // CPathMgr names ("sl07")
+    bool same_level{};           // the puppet only follows within one level
 };
 
 // Start a session (closes any previous one). `address` is used by Join.
@@ -45,9 +46,12 @@ void coop_stop();
 
 // Once per VBlank wait, on the game thread: send our state, receive the
 // peer's, drive the puppet.
-void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame);
+void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame, std::uint32_t local_buttons);
 
 [[nodiscard]] const CoopStatus &coop_status();
+
+// What the puppet should follow this frame.
+[[nodiscard]] PuppetTarget coop_puppet_target();
 
 // Reads PSPRECOMP_COOP (and the legacy PSPRECOMP_PUPPET_TEST = loopback).
 void coop_start_from_environment();

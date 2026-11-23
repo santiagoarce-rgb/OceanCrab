@@ -282,7 +282,7 @@ void coop_menu() {
         save_spongebob_setting("Coop", "Address", cfg.address);
         save_spongebob_setting("Coop", "Port", std::to_string(cfg.port));
     };
-    ImGui::TextDisabled("Early test: the other player appears as a stand-in townsfolk.");
+    ImGui::TextDisabled("Early test: the other player appears as a second SpongeBob after a level load.");
     ImGui::BeginDisabled(s.role != CoopRole::Off);
     ImGui::SetNextItemWidth(200.0f);
     ImGui::InputText("Your name", name, sizeof name);
@@ -312,11 +312,16 @@ void coop_menu() {
         ImGui::Text("Connected to %s (%s)", s.peer_name.c_str(), s.peer_address.c_str());
         if (s.role != CoopRole::Loopback) ImGui::Text("Ping: %.0f ms", s.ping_ms);
         if (s.remote_has_player)
-            ImGui::Text("Remote at %.1f %.1f %.1f", s.remote_position[0], s.remote_position[1], s.remote_position[2]);
+            ImGui::Text("Remote at %.1f %.1f %.1f in '%s'%s", s.remote_position[0], s.remote_position[1],
+                        s.remote_position[2], s.remote_level.c_str(), s.same_level ? "" : " (another level)");
         else
             ImGui::TextDisabled("The other player is not in a level.");
-        if (s.puppet_active) ImGui::Text("Shown by entity 0x%08X", s.puppet_entity);
-        else if (s.remote_has_player) ImGui::TextDisabled("Looking for an entity to show them...");
+        const PuppetStatus &puppet = puppet_status();
+        if (puppet.entity != 0u)
+            ImGui::Text("Shown by SpongeBob 0x%08X (%.1f away, %llu teleports)", puppet.entity, puppet.distance,
+                        static_cast<unsigned long long>(puppet.teleports));
+        else if (s.remote_has_player)
+            ImGui::TextDisabled("They appear here after the next level load.");
     } else {
         ImGui::TextDisabled(s.role == CoopRole::Host ? "Waiting for someone to join..." : "Waiting for the host...");
     }
