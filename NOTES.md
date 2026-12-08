@@ -785,7 +785,27 @@ headless **sin ventana** (`SDL_VIDEODRIVER=offscreen`; antes cada prueba abría 
   interpolar en vez de teletransportar; sincronizar progreso/enemigos; build de Windows (el socket ya
   tiene `#ifdef _WIN32`); más de 2 jugadores.
 
+## Sesión 2026-12-07 (18) — 🐟 peces del hub que parpadean
+
+- Reporte del usuario: algunos peces del hub (el mimo de rayas, `CStdEnemyEnt`) "parpadean" de textura.
+- Herramienta nueva: **F1 › Developer › Textures** (`host/spongebob_texture_inspector.cpp`): lista las
+  texturas del último cuadro (dirección, CLUT, formato, draws, vértices) con Hide / Solo / Blink en vivo,
+  vista previa decodificada y volcado a `texture_dumps/` (.bmp + .txt). Con ella el usuario encontró las
+  texturas: mimo = `0x09641C50` (CLUT `0x0961A500`), el otro pez = `0x0965E050`. Ambas CLUT4 128×128
+  swizzle, paleta 8888, en RAM principal.
+- `PSPRECOMP_GE_TRACE_TEXTURE=<addr,...>|all`: cada draw de esas texturas (vértices, vtype, UV, paleta,
+  material/luces, hash de huesos). Mostró que **los comandos del GE eran idénticos cada cuadro** y aun así
+  9 de cada 10 cuadros el mimo salía verde (iluminación por GPU) o como ruido (por CPU); el bueno es el
+  pálido azulado (cara blanca × luz ambiente `0x3F3030`).
+- Causa: `clut_checksum` (parte de la clave de caché de texturas) hasheaba las 256 entradas de la ventana
+  de la CLUT (`mask=0xFF`) aunque CLUT4 solo indexa 16. La memoria después de la paleta cambia cada cuadro
+  → clave nueva cada cuadro → re-decodificación y re-subida por cuadro (+2 texturas vivas/cuadro hasta la
+  eviction de 4096). Arreglo: hashear solo `min(mask, max_índice >> shift)` entradas. Ahora 1 sola subida.
+- ❗ Abierto: por qué una re-subida por cuadro de una textura **idéntica** (md5 igual en 355 volcados) se
+  dibujaba mal. Hay una carrera latente en el backend Vulkan (subida/descriptor de una clave nueva con
+  cuadros en vuelo) que afectaría a texturas que cambian de verdad cada cuadro.
+
 ## Próxima sesión
 0. **Guardado real** (Memory Stick a disco): hoy no persiste nada.
-1. Peces del hub (texturas raras), si vale la pena.
+1. Carrera latente al re-subir texturas por cuadro en Vulkan (ver sesión 18).
 2. Fase 2: simbolización con ayuda de `PSPRECOMP_GAME_LOG`.

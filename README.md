@@ -48,7 +48,6 @@ The long-term goal is a full PC port in the spirit of community projects such as
 
 ### Current investigation
 
-- **Minor texture glitches.** A few townsfolk fish in the hub still have wrong textures.
 - **Saving.** Progress is not saved yet: the Memory Stick is emulated without writing to disk. This is the next priority.
 - **CPU cost.** Vertex processing (~5 ms per frame) is the next optimization target; it grows with very long draw distances.
 

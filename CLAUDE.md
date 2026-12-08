@@ -80,8 +80,7 @@ que marcarlos así.
   Hub = casa de Bob Esponja.
 - Render (2026-11-21, verificado por el usuario): láseres, cielos, agua, lava, ácido,
   nubes, sombras, lámparas y el objeto del nivel 1 ya se ven (matriz de textura 0x40/0x41
-  y blend con alfa sin cuantizar). Abierto: detalles estéticos en algunas texturas de
-  los peces del hub. Velocidad: el pacing a reloj real está en `pace_virtual_time_to_wall_clock()`.
+  y blend con alfa sin cuantizar). Los peces del hub que parpadeaban se arreglaron el 2026-12-07 (checksum de CLUT4). Velocidad: el pacing a reloj real está en `pace_virtual_time_to_wall_clock()`.
 - Heap del motor: `CPSPSystem::InitializeHeap` usa `sceKernelMaxFreeMemSize() - 1 MiB`.
   La memoria libre se calcula de verdad (arena después del módulo, `0x08B70000`,
   hasta los stacks). `[0x08B61000, 0x08B70000)` es scratch del host.
@@ -151,6 +150,8 @@ que marcarlos así.
   (con uvgen, matriz de textura, formato de framebuffer, alpha/depth test) y cada `WHITE FALLBACK`.
 - `PSPRECOMP_GE_SKIP_TEXTURE=<addr,...>` — omite los draws con esas texturas (identificar objetos).
 - `PSPRECOMP_GE_DUMP_TEXTURE=<addr>[,dir]` — vuelca la textura decodificada a `.pam`.
+- `PSPRECOMP_GE_TRACE_TEXTURE=<addr,...>|all` — imprime cada draw de esas texturas (vértices, vtype, UV, paleta,
+  material/luces, hash de huesos) para comparar cuadros buenos y malos.
 - `PSPRECOMP_GAME_LOG` — imprime el log de debug del motor (`[game] ...`). **Primer recurso para depurar.**
   Cada línea termina con la función que la imprimió (símbolos de fase 2).
 - `PSPRECOMP_SYMBOLS=<csv>` — mapa de símbolos para crash dumps/trazas (default `analysis/symbols/symbols.csv`; `0` lo apaga).
@@ -199,10 +200,11 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Devel
 - Game: pausa (bucle en el HLE de `WaitVblank`), avanzar cuadro, velocidad 25–300 % (el pacer ancla tiempo
   virtual a reloj real × velocidad), sin límite. `[Timing] PauseWhenMenuOpen`.
 - Developer (`host/spongebob_menu_tools.cpp`): overlay de stats, Player, Entities (enemigos vivos vía
-  `host/spongebob_world.cpp`), Game log (requiere `PSPRECOMP_GAME_LOG` o `[Diagnostics] CaptureGameLog`,
+  `host/spongebob_world.cpp`), Textures (texturas del cuadro con Hide/Solo/Blink en vivo, vista previa y
+  volcado; `host/spongebob_texture_inspector.cpp`), Game log (requiere `PSPRECOMP_GAME_LOG` o `[Diagnostics] CaptureGameLog`,
   al reiniciar) y visor de memoria. El menú corre en el hilo del guest: puede leer memoria directo.
 - `PSPRECOMP_MENU_OPEN=1|<panel>[,<ventana>...]` (paneles: graphics, audio, controls, game, cheats;
-  ventanas: stats, player, entities, log, memory), `PSPRECOMP_WINDOW_SHOT=<bmp>`,
+  ventanas: stats, player, entities, log, memory, textures), `PSPRECOMP_WINDOW_SHOT=<bmp>`,
   `PSPRECOMP_WINDOW_SHOT_AT=<n>` (default 600) — probar el menú en headless.
 - **Pruebas headless sin ventana: `SDL_VIDEODRIVER=offscreen`** (si no, se abre una ventana real en el
   escritorio del usuario).
