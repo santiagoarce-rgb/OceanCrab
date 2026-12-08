@@ -4187,8 +4187,15 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
         if (gpu_draw.texture_format >= 4u && gpu_draw.texture_format <= 7u &&
             gpu_draw.clut_address != 0u) {
             const std::uint32_t entry_bytes = gpu_draw.clut_format == 3u ? 4u : 2u;
+            // Only the entries this format can index: a 4-bit texture reaches at
+            // most 16 of them even with mask 0xFF. Hashing the whole 256-entry
+            // window made the key depend on unrelated memory after the palette,
+            // so CLUT4 textures were re-decoded every frame (hub fish).
+            const std::uint32_t max_raw_index = gpu_draw.texture_format == 4u ? 15u
+                : gpu_draw.texture_format == 5u ? 255u : 0xFFFFu;
+            const std::uint32_t reach = std::min(gpu_draw.clut_mask, max_raw_index >> gpu_draw.clut_shift);
             const std::uint32_t first = std::min(gpu_draw.clut_start, 255u);
-            const std::uint32_t last = std::min(first + gpu_draw.clut_mask, 255u);
+            const std::uint32_t last = std::min(first + reach, 255u);
             const std::uint32_t offset_bytes = first * entry_bytes;
             const std::uint32_t clut_bytes = (last - first + 1u) * entry_bytes;
             if (const std::uint8_t *clut = memory.raw_pointer(
