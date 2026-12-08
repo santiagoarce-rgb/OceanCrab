@@ -450,7 +450,8 @@ void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
             std::size_t comma = list.find(',', start);
             if (comma == std::string::npos) comma = list.size();
             const std::string name = list.substr(start, comma - start);
-            if (name == "stats" || name == "player" || name == "entities" || name == "log" || name == "memory")
+            if (name == "stats" || name == "player" || name == "entities" || name == "log" || name == "memory" ||
+                name == "textures")
                 tools_show(name);
             else if (name != "1" && !name.empty())
                 g_debug_panel = name;
@@ -548,6 +549,8 @@ void menu_render() {
 bool menu_open() { return g_ready && g_open; }
 
 bool menu_quit_requested() { return g_quit; }
+
+SDL_Renderer *menu_renderer() { return g_renderer; }
 
 void menu_set_game_texture(SDL_Texture *texture) {
     g_game_texture = texture;

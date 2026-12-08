@@ -11,6 +11,7 @@
 #include "spongebob_render_config.hpp"
 #include "spongebob_stats.hpp"
 #include "spongebob_symbols.hpp"
+#include "spongebob_texture_inspector.hpp"
 #include "spongebob_world.hpp"
 
 #include <imgui.h>
@@ -32,6 +33,7 @@ bool g_show_player = false;
 bool g_show_entities = false;
 bool g_show_log = false;
 bool g_show_memory = false;
+bool g_show_textures = false;
 std::uint32_t g_memory_address = 0x08A82488u;  // CGameSession* global
 
 // --- safe guest reads (bad addresses read as 0) ---------------------------
@@ -378,6 +380,9 @@ void tools_menu() {
     ImGui::Checkbox("Entities", &g_show_entities);
     ImGui::Checkbox("Game log", &g_show_log);
     ImGui::Checkbox("Memory", &g_show_memory);
+    ImGui::Checkbox("Textures", &g_show_textures);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(hide/solo/blink what the GE draws; stays applied with the menu closed)");
 }
 
 bool tools_overlay_visible() { return g_show_stats; }
@@ -389,6 +394,7 @@ void tools_render(bool menu_open) {
     if (g_show_entities) entities_window();
     if (g_show_log) log_window();
     if (g_show_memory) memory_window();
+    texinspect::window(&g_show_textures);
 }
 
 void tools_show(const std::string &panel) {
@@ -397,6 +403,7 @@ void tools_show(const std::string &panel) {
     else if (panel == "entities") g_show_entities = true;
     else if (panel == "log") g_show_log = true;
     else if (panel == "memory") g_show_memory = true;
+    else if (panel == "textures") g_show_textures = true;
 }
 
 }  // namespace spongebob

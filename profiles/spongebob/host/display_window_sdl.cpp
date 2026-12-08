@@ -8,6 +8,7 @@
 #include "spongebob_mouse.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_menu.hpp"
+#include "spongebob_texture_inspector.hpp"
 
 #include <SDL.h>
 
@@ -164,6 +165,7 @@ void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, in
     }
     if (g_texture == nullptr) return;
     SDL_UpdateTexture(g_texture, nullptr, pixels, pitch);
+    texinspect::end_frame();
     compose_and_present();
 }
 

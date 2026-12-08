@@ -4,6 +4,7 @@
 #include "spongebob_controls.hpp"
 #include "spongebob_fps_overlay.hpp"
 #include "spongebob_render_config.hpp"
+#include "spongebob_texture_inspector.hpp"
 
 #include "psprecomp/common.hpp"
 
@@ -3924,9 +3925,50 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
         }
         return list;
     }();
-    if (!skipped_textures.empty() && (data24(commands[0x1Eu]) & 1u) != 0u &&
-        std::find(skipped_textures.begin(), skipped_textures.end(),
-                  texture_address(commands, 0u)) != skipped_textures.end()) {
+    // F1 > Developer > Textures: live hide/solo/blink and preview of the textures
+    // drawn each frame (spongebob_texture_inspector.cpp).
+    bool inspector_drop = false;
+    if (texinspect::active() && (data24(commands[0x1Eu]) & 1u) != 0u) {
+        texinspect::DrawInfo info;
+        info.address = texture_address(commands, 0u);
+        info.clut_address = ((data24(commands[0xB1u]) & 0x0F0000u) << 8u) | data24(commands[0xB0u]);
+        info.format = data24(commands[0xC3u]) & 0xFu;
+        const std::uint32_t size = data24(commands[0xB8u]);
+        info.width = 1u << (size & 0xFu);
+        info.height = 1u << ((size >> 8u) & 0xFu);
+        info.buffer_width = data24(commands[0xA8u]) & 0x7FFu;
+        info.clut_control = data24(commands[0xC5u]);
+        info.clut_format = info.clut_control & 3u;
+        info.tfunc = data24(commands[0xC9u]);
+        info.mip_levels = ((data24(commands[0xC2u]) >> 16u) & 7u) + 1u;
+        info.swizzled = (data24(commands[0xC2u]) & 1u) != 0u;
+        info.uvgen = data24(commands[0xC0u]) & 3u;
+        info.wrap = data24(commands[0xC7u]);
+        info.filter = data24(commands[0xC6u]);
+        info.blend_enabled = (data24(commands[0x21u]) & 1u) != 0u;
+        info.blend = data24(commands[0xDFu]);
+        info.alpha_test = (data24(commands[0x22u]) & 1u) != 0u;
+        info.lighting = (data24(commands[0x17u]) & 1u) != 0u;
+        info.through = layout.through;
+        info.primitive = primitive;
+        info.vertices = count;
+        bool want_preview = false;
+        inspector_drop = texinspect::on_textured_draw(info, want_preview);
+        if (want_preview) {
+            const TextureSetup setup = make_texture_setup_for_level(memory, commands, 0u);
+            std::vector<std::byte> rgba(static_cast<std::size_t>(setup.width) * setup.height * 4u);
+            if (decode_texture_rgba_into(memory, setup, rgba)) {
+                std::vector<std::uint8_t> bytes(rgba.size());
+                std::memcpy(bytes.data(), rgba.data(), rgba.size());
+                texinspect::deliver_preview(texinspect::key_of(info.address, info.clut_address),
+                                            setup.width, setup.height, std::move(bytes));
+            }
+        }
+    }
+    if (inspector_drop ||
+        (!skipped_textures.empty() && (data24(commands[0x1Eu]) & 1u) != 0u &&
+         std::find(skipped_textures.begin(), skipped_textures.end(),
+                   texture_address(commands, 0u)) != skipped_textures.end())) {
         const std::uint32_t skip_isize = index_size(layout.index_type);
         if (skip_isize == 0u) stats.next_vertex_address = vertex_address + count * layout.stride;
         else stats.next_index_address = index_address + count * skip_isize;

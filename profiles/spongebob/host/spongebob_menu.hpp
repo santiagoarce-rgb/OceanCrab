@@ -28,4 +28,7 @@ void menu_render();
 // The game texture, so live display options (filter) can be applied to it.
 void menu_set_game_texture(SDL_Texture *texture);
 
+// The SDL renderer the menu draws with (for tool windows that show images).
+[[nodiscard]] SDL_Renderer *menu_renderer();
+
 }  // namespace spongebob
