@@ -3925,6 +3925,71 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
         }
         return list;
     }();
+    // PSPRECOMP_GE_TRACE_TEXTURE=<addr>: print every draw that samples this
+    // texture (vertex/index address, vertex type, UV scale/offset and the first
+    // vertices' raw texture coordinates) to compare good and bad frames.
+    // "all" traces every textured draw.
+    static const std::vector<std::uint32_t> trace_textures = [] {
+        std::vector<std::uint32_t> list;
+        const char *text = std::getenv("PSPRECOMP_GE_TRACE_TEXTURE");
+        if (text != nullptr && std::strcmp(text, "all") == 0) return std::vector<std::uint32_t>{0u};
+        while (text != nullptr && *text != '\0') {
+            char *end = nullptr;
+            const unsigned long value = std::strtoul(text, &end, 0);
+            if (end == text) break;
+            list.push_back(static_cast<std::uint32_t>(value));
+            text = (*end == ',') ? end + 1 : end;
+        }
+        return list;
+    }();
+    if (!trace_textures.empty() && (data24(commands[0x1Eu]) & 1u) != 0u &&
+        (trace_textures.front() == 0u ||
+         std::find(trace_textures.begin(), trace_textures.end(), texture_address(commands, 0u)) !=
+             trace_textures.end())) {
+        std::fprintf(stderr,
+                     "[ge-trace-tex] t=%08X c=%08X v=%08X i=%08X vtype=%06X n=%u prim=%u stride=%u tc=%u@%u w=%u morph=%u "
+                     "uscale=%06X vscale=%06X uoff=%06X voff=%06X tmode=%06X",
+                     texture_address(commands, 0u),
+                     ((data24(commands[0xB1u]) & 0x0F0000u) << 8u) | data24(commands[0xB0u]),
+                     vertex_address, index_address, data24(commands[0x12u]), count, primitive, layout.stride,
+                     layout.tc_type, layout.tc_offset, layout.weight_count, layout.morph_count,
+                     data24(commands[0x48u]), data24(commands[0x49u]), data24(commands[0x4Au]),
+                     data24(commands[0x4Bu]), data24(commands[0xC2u]));
+        {
+            const std::uint32_t clut_at = ((data24(commands[0xB1u]) & 0x0F0000u) << 8u) | data24(commands[0xB0u]);
+            std::fprintf(stderr, " pal:%08X,%08X,%08X,%08X", memory.aot_load32(clut_at),
+                         memory.aot_load32(clut_at + 4u), memory.aot_load32(clut_at + 8u),
+                         memory.aot_load32(clut_at + 12u));
+        }
+        std::fprintf(stderr, " mat:%06X/%06X/%06X/%06X amb:%06X/%06X lmode:%u len:%u%u%u%u",
+                     data24(commands[0x53u]), data24(commands[0x54u]), data24(commands[0x55u]),
+                     data24(commands[0x56u]), data24(commands[0x5Cu]), data24(commands[0x5Du]),
+                     data24(commands[0x5Eu]), data24(commands[0x18u]) & 1u, data24(commands[0x19u]) & 1u,
+                     data24(commands[0x1Au]) & 1u, data24(commands[0x1Bu]) & 1u);
+        std::fprintf(stderr, " lcol:");
+        for (std::uint32_t c = 0x8Fu; c <= 0x9Au; ++c) std::fprintf(stderr, "%06X,", data24(commands[c]));
+        std::fprintf(stderr, " ldir:");
+        for (std::uint32_t c = 0x6Fu; c <= 0x71u; ++c) std::fprintf(stderr, "%06X,", data24(commands[c]));
+        {
+            std::uint64_t bh = 1469598103934665603ull;
+            for (float f : transform.bones) { std::uint32_t b; std::memcpy(&b, &f, 4u); bh = (bh ^ b) * 1099511628211ull; }
+            std::fprintf(stderr, " bones:%016llX b0:%g,%g,%g", static_cast<unsigned long long>(bh),
+                         transform.bones[0], transform.bones[1], transform.bones[2]);
+        }
+        std::fprintf(stderr, " uv:");
+        for (std::uint32_t k = 0u; k < std::min<std::uint32_t>(count, 4u); ++k) {
+            std::uint32_t vi = k;
+            if (layout.index_type == 1u) vi = memory.aot_load8(index_address + k);
+            else if (layout.index_type == 2u) vi = memory.aot_load16(index_address + k * 2u);
+            const std::uint32_t at = vertex_address + vi * layout.stride + layout.tc_offset;
+            if (layout.tc_type == 1u)
+                std::fprintf(stderr, " [%u]%u,%u", vi, memory.aot_load8(at), memory.aot_load8(at + 1u));
+            else if (layout.tc_type == 2u)
+                std::fprintf(stderr, " [%u]%u,%u", vi, memory.aot_load16(at), memory.aot_load16(at + 2u));
+        }
+        std::fprintf(stderr, "\n");
+    }
+
     // F1 > Developer > Textures: live hide/solo/blink and preview of the textures
     // drawn each frame (spongebob_texture_inspector.cpp).
     bool inspector_drop = false;
