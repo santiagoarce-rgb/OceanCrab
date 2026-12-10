@@ -184,11 +184,7 @@ void apply_display_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Display.IntegerScale expects true/false");
         return;
     }
-    if (key == "showfps" || key == "fpscounter") {
-        if (!parse_bool(value, config.display.show_fps))
-            warning(config, line, "Display.ShowFPS expects true/false");
-        return;
-    }
+    if (key == "showfps" || key == "fpscounter") return;  // removed: F1 > Developer > Stats overlay
     if (key == "vsync" || key == "verticalsync") {
         if (!parse_bool(value, config.display.vsync))
             warning(config, line, "Display.VSync expects true/false");

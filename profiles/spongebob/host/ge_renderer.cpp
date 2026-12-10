@@ -3,7 +3,6 @@
 #include "ge_diag.hpp"
 #include "ge_vertex_jobs.hpp"
 #include "spongebob_controls.hpp"
-#include "spongebob_fps_overlay.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_texture_inspector.hpp"
 
@@ -4285,8 +4284,6 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             gpu_draw.texture_content_signature = any_signature ? signature : 0u;
         }
         ge_gpu_backend_record_draw(gpu_draw);
-        if (!gpu_draw.clear_mode && primitive >= 3u && primitive <= 6u)
-            fps_overlay_observe_draw(gpu_draw, count);
         if (!gpu_draw.through && !gpu_draw.clear_mode &&
             primitive >= 3u && primitive <= 5u) {
             const std::array<float, 6> cloud_viewport{

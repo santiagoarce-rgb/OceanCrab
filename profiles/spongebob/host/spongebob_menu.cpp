@@ -148,8 +148,6 @@ void graphics_menu() {
         display.fullscreen = fullscreen;
         save_spongebob_setting("Display", "Fullscreen", fullscreen ? "true" : "false");
     }
-    if (ImGui::Checkbox("Show FPS", &display.show_fps))
-        save_spongebob_setting("Display", "ShowFPS", display.show_fps ? "true" : "false");
 
     refresh_restart_flag();
     if (g_restart_needed) {

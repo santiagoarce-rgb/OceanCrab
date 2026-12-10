@@ -45,7 +45,6 @@ struct DisplayConfiguration {
     DisplayAspectMode aspect_mode{DisplayAspectMode::Preserve};
     DisplayUpscaleFilter upscale_filter{DisplayUpscaleFilter::Nearest};
     bool integer_scale{false};
-    bool show_fps{false};
     bool vsync{false};
     float hud_scale{1.0f};
 };
