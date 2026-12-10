@@ -1104,10 +1104,10 @@ std::uint64_t advance_system_time() {
 // Frame pacing: keep virtual time from running ahead of the wall clock.
 // Virtual time jumps straight to the next VBlank when every thread is waiting,
 // so without this the game runs as fast as the host executes it. Called at each
-// VBlank wait. If the host falls behind by more than kMaxLagUs, re-anchor
+// VBlank wait with that VBlank's virtual time, so deadlines form an even grid. If the host falls behind by more than kMaxLagUs, re-anchor
 // instead of racing to catch up. PSPRECOMP_NO_FRAME_PACING=1 disables it, for
 // fast headless runs; PSPRECOMP_PACE_DIAG=1 prints the virtual/wall ratio.
-void pace_virtual_time_to_wall_clock() {
+void pace_virtual_time_to_wall_clock(std::uint64_t target_us) {
     static const bool disabled = std::getenv("PSPRECOMP_NO_FRAME_PACING") != nullptr;
     static const bool diag = std::getenv("PSPRECOMP_PACE_DIAG") != nullptr;
     constexpr std::int64_t kMaxLagUs = 100000;
@@ -1118,7 +1118,7 @@ void pace_virtual_time_to_wall_clock() {
     static std::uint32_t anchored_speed = 100u;
     static std::uint64_t calls = 0u, diag_virtual = 0u, diag_wall = 0u, slept_us = 0u;
     const auto wall = static_cast<std::int64_t>(guest_time_us());
-    const auto virt = static_cast<std::int64_t>(virtual_time_us);
+    const auto virt = static_cast<std::int64_t>(target_us);
     const std::uint32_t speed = std::clamp<std::uint32_t>(game_control().speed_percent.load(), 10u, 1000u);
     const auto reanchor = [&] { anchor_virt = virt; anchor_wall = wall; anchored_speed = speed; };
     if (calls++ == 0u || speed != anchored_speed) reanchor();
@@ -2434,11 +2434,12 @@ void register_display_hle(psprecomp::Runtime &rt) {
             std::cerr << "[display] wait_vblank count=" << vblank_wait_count
                       << " pc=" << psprecomp::hex32(ctx.gpr[31]) << "\n";
         }
-        // Advance GE and present the current frame before parking.
+        // Wait for this VBlank on the wall clock and only then present, so frames
+        // reach the window evenly spaced however long each one took to produce.
+        const std::uint64_t next_vblank = (virtual_time_us / kVblankPeriodUs + 1u) * kVblankPeriodUs;
+        pace_virtual_time_to_wall_clock(next_vblank);
         spongebob_profile_tick(rt);
-        pace_virtual_time_to_wall_clock();
-        const std::uint64_t phase = virtual_time_us % kVblankPeriodUs;
-        suspend_for_wakeup(rt, ctx, virtual_time_us + (kVblankPeriodUs - phase));
+        suspend_for_wakeup(rt, ctx, next_vblank);
     };
 
     rt.register_hle("sceDisplay", 0x0E20F177u,  // sceDisplaySetMode
