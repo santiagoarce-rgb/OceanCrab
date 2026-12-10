@@ -104,6 +104,10 @@ else()
         PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
 endif()
 
+set(OCEANCRAB_VERSION "0.10.0")
+set_source_files_properties(host/spongebob_menu.cpp PROPERTIES
+    COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\"")
+
 # Generated AOT corpus (empty until Fase 5 runs the code generator).
 file(GLOB SPONGEBOB_GENERATED CONFIGURE_DEPENDS generated/*.cpp)
 if(SPONGEBOB_GENERATED)

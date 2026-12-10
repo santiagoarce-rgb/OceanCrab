@@ -473,6 +473,7 @@ void cheats_menu() {
 void draw_menu_bar() {
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("Ocean Crab")) {
+        ImGui::TextDisabled("Ocean Crab " OCEANCRAB_VERSION);
         ImGui::TextDisabled("SpongeBob's Truth or Square, native PC recomp");
         ImGui::Separator();
         if (ImGui::MenuItem("Close menu", "F1")) g_open = false;
