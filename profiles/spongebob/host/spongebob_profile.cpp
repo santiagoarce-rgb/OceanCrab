@@ -2214,6 +2214,53 @@ void entity_draw_distance_tick(psprecomp::Runtime &rt) {
 
 
 
+// 60 fps (Timing.FrameRate >= 60). The engine caps itself at 38.5 fps:
+// CApplication's frame function (0x08804CCC) spins on the system time until
+// 26 ms (`sltiu 26` at 0x08804D28 / 0x08804D6C) have passed since the previous
+// frame, whose start it keeps in ms (u64) at app+0x640. Ageing that stamp by
+// 10 ms turns the cap into 16 ms; from there the VBlank wait at the end of each
+// frame paces the game at 59.94 fps. Game logic uses a measured dt
+// (session+0x00), so its speed does not change.
+void frame_rate_tick(psprecomp::Runtime &rt) {
+    constexpr std::uint32_t kApplicationVtable = 0x08A73F00u, kFrameStamp = 0x640u;
+    constexpr std::uint64_t kAgeMs = 26u - 16u;
+    // PSPRECOMP_FRAME_RATE=30|60 overrides the setting; "60@<frame>" keeps the
+    // original cap until that frame (replay a 38 fps recording, then compare).
+    static const char *env = std::getenv("PSPRECOMP_FRAME_RATE");
+    static const std::uint64_t from_frame = [] {
+        const char *at = env != nullptr ? std::strchr(env, '@') : nullptr;
+        return at != nullptr ? std::strtoull(at + 1, nullptr, 10) : 0ull;
+    }();
+    const int wanted = env != nullptr ? std::atoi(env)
+                                      : static_cast<int>(spongebob_render_configuration().timing.frame_rate);
+    if (wanted < 60 || frame_present_count < from_frame) return;
+    auto &mem = rt.memory();
+    static std::uint32_t app = 0u;
+    static std::uint64_t aged = ~std::uint64_t{0};
+    if (app == 0u || mem.load32(app) != kApplicationVtable) {
+        // One object, created at boot: look for its vtable pointer. A wrong
+        // match is ruled out by the stamp, which must be within the last second.
+        app = 0u;
+        const std::uint64_t now_ms = virtual_time_us / 1000u;
+        for (std::uint32_t at = 0x08A60000u; at < 0x09F00000u; at += 4u) {
+            if (mem.load32(at) != kApplicationVtable) continue;
+            const std::uint64_t stamp = mem.load32(at + kFrameStamp) |
+                                        (std::uint64_t{mem.load32(at + kFrameStamp + 4u)} << 32u);
+            if (stamp == 0u || stamp > now_ms || now_ms - stamp > 1000u) continue;
+            app = at;
+            std::cerr << "[frame-rate] 60 fps: CApplication at " << psprecomp::hex32(app) << "\n";
+            break;
+        }
+        if (app == 0u) return;
+    }
+    const std::uint64_t stamp = mem.load32(app + kFrameStamp) |
+                                (std::uint64_t{mem.load32(app + kFrameStamp + 4u)} << 32u);
+    if (stamp == aged || stamp < kAgeMs) return;  // already aged this frame
+    aged = stamp - kAgeMs;
+    mem.store32(app + kFrameStamp, static_cast<std::uint32_t>(aged));
+    mem.store32(app + kFrameStamp + 4u, static_cast<std::uint32_t>(aged >> 32u));
+}
+
 // Cheats (F1 > Cheats, hotkeys J / Tab / F5 / F7), applied once per frame to
 // the live player found through the game session (game/spongebob_player.hpp).
 void cheats_tick(psprecomp::Runtime &rt) {
@@ -2425,6 +2472,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
         object_dump_tick(rt);
         cheats_tick(rt);
         entity_draw_distance_tick(rt);
+        frame_rate_tick(rt);
         player_log_tick(rt);
         player_record_tick(rt);
         object_record_tick(rt);

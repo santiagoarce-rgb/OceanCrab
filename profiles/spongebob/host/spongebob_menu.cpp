@@ -249,6 +249,15 @@ void game_menu() {
     if (toggle("Pause while this menu is open", g.pause_with_menu))
         save_spongebob_setting("Timing", "PauseWhenMenuOpen", g.pause_with_menu ? "true" : "false");
 
+    ImGui::SeparatorText("Frame rate");
+    TimingConfiguration &timing = spongebob_render_configuration_mutable().timing;
+    bool sixty = timing.frame_rate >= 60u;
+    if (ImGui::Checkbox("60 fps", &sixty)) {
+        timing.frame_rate = sixty ? 60u : 30u;
+        save_spongebob_setting("Timing", "FrameRate", sixty ? "60" : "30");
+    }
+    if (!sixty) ImGui::TextDisabled("Original engine cap (38 fps, uneven frames).");
+
     ImGui::SeparatorText("Speed");
     int speed = static_cast<int>(g.speed_percent.load());
     ImGui::SetNextItemWidth(200.0f);

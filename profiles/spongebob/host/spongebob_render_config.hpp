@@ -110,7 +110,7 @@ struct AudioConfiguration {
 };
 
 struct TimingConfiguration {
-    std::uint32_t frame_rate{240u};
+    std::uint32_t frame_rate{60u};  // >= 60: 60 fps; 30: the engine's own 38.5 fps cap
     bool pause_when_menu_open{false};
     bool realtime_speed_diagnostics{false};
     std::uint64_t realtime_speed_interval_vblanks{120u};
