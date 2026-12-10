@@ -535,7 +535,7 @@ HostInputState display_window_input_player2() {
 }
 
 int display_window_gamepad_count() {
-    std::lock_guard<std::mutex> guard(g_sdl_mutex);
+    // No lock: the F1 menu asks while it is being drawn, with g_sdl_mutex held.
     return static_cast<int>(std::count_if(std::begin(g_pads), std::end(g_pads),
                                           [](const SDL_GameController *pad) { return pad != nullptr; }));
 }
