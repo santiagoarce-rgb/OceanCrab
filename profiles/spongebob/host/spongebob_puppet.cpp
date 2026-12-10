@@ -162,7 +162,9 @@ void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &calle
     if ((g_camera == 0u || mem.load32(g_camera) != g::camera::kStoryCameraVtable) && frame % 30u == 0u)
         g_camera = scan_for_vtable(mem, g::camera::kStoryCameraVtable);
     // Never let the puppet die: its death could run the player's death logic.
-    mem.store32(g_puppet + g::player::kController + g::controller::kHealth, 4u);
+    const std::uint32_t health_at = g_puppet + g::player::kController + g::controller::kHealth;
+    if (const std::uint32_t health = mem.load32(health_at); health < 4u) g_status.hits += 4u - health;
+    mem.store32(health_at, 4u);
     if (target.local) {
         if (player == 0u) return;
         const float here[3] = {f32(mem, player + g::player::kPosition), f32(mem, player + g::player::kPosition + 4u),

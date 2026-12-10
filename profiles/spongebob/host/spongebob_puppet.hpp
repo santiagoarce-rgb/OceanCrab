@@ -36,6 +36,7 @@ struct PuppetStatus {
     float distance{};           // to the target
     std::uint64_t updates{};    // updates run
     std::uint64_t teleports{};
+    std::uint64_t hits{};       // health lost so far (it is refilled: it cannot die)
 };
 
 // What the puppet's controller should read this frame.

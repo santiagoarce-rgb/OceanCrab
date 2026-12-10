@@ -26,6 +26,7 @@
 #include "psprecomp/runtime.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <thread>
 #include <array>
 #include <chrono>
@@ -2446,12 +2447,21 @@ void register_display_hle(psprecomp::Runtime &rt) {
         coop_tick(rt, frame_present_count, last_pad_buttons);
         puppet_tick(rt, ctx, frame_present_count, coop_status().role != CoopRole::Off, coop_puppet_target());
         shared_world_tick(rt, puppet_status().entity, coop_status().role == CoopRole::Local);
-        if (coop_status().role == CoopRole::Local && frame_present_count % 300u == 0u) {
+        if (coop_status().role == CoopRole::Local && frame_present_count % (std::getenv("PSPRECOMP_PLAYER_LOG") != nullptr ? 30u : 300u) == 0u) {
             const SharedWorldStatus &shared = shared_world_status();
             std::cerr << "[coop] frame " << frame_present_count << " level=" << world_level_name() << " p2="
                       << psprecomp::hex32(puppet_status().entity) << " dist=" << puppet_status().distance
                       << " updates=" << puppet_status().updates<< " returns=" << puppet_status().teleports << " p2-updates=" << shared.swapped_updates
-                      << " camera=" << shared.camera_updates << "\n";
+                      << " camera=" << shared.camera_updates;
+            if (const std::uint32_t p2 = puppet_status().entity; p2 != 0u) {
+                const auto f = [&](std::uint32_t at) { return std::bit_cast<float>(rt.memory().load32(p2 + at)); };
+                std::cerr << " pos=(" << f(0x54u) << ", " << f(0x58u) << ", " << f(0x5Cu) << ") state="
+                          << rt.memory().load32(p2 + game::player::kController + game::controller::kMoveState)
+                          << " hits=" << puppet_status().hits
+                          << " stick=" << f(game::player::kController + game::controller::kStickMagnitude)
+                          << " action=" << rt.memory().load32(p2 + game::player::kController + game::controller::kAction);
+            }
+            std::cerr << "\n";
         }
         if (vblank_wait_count % 100u == 0u) {
             std::cerr << "[display] wait_vblank count=" << vblank_wait_count

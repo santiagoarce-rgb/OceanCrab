@@ -69,6 +69,7 @@ constexpr std::uint32_t kFlagHasPlayer = 1u;
 
 // --- session state -----------------------------------------------------------
 CoopStatus g_status;
+std::uint64_t g_local_from = 0u;  // PSPRECOMP_COOP=local@<frame>
 socket_t g_socket = kNoSocket;
 sockaddr_in g_peer{};
 bool g_peer_known = false;
@@ -283,6 +284,10 @@ void coop_stop() {
 }
 
 void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame, std::uint32_t local_buttons) {
+    if (g_local_from != 0u && frame >= g_local_from) {
+        g_local_from = 0u;
+        coop_start(CoopRole::Local, {}, 0u, {});
+    }
     if (g_socket == kNoSocket) return;
     auto &mem = rt.memory();
     StatePacket local = capture_local(mem, g::find_player(mem), frame, local_buttons);
@@ -354,6 +359,8 @@ void coop_start_from_environment() {
             rest.resize(port_colon);
         }
         coop_start(CoopRole::Join, rest.empty() ? "127.0.0.1" : rest, port, "Guest");
+    } else if (mode.rfind("local@", 0u) == 0u) {  // after a recorded input replay reaches a level
+        g_local_from = std::strtoull(mode.c_str() + 6u, nullptr, 0);
     } else if (mode == "local") {
         coop_start(CoopRole::Local, {}, 0u, {});
     } else if (mode == "loopback") {
