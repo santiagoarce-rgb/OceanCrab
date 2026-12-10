@@ -1710,7 +1710,8 @@ bool create_backend(VulkanState &s, std::string &error) {
     s.report.transfer_self_test_passed = true;
     if (!run_offscreen_self_test(s, error)) return false;
     s.report.frames_in_flight_capacity = 1u;
-    s.vertices.reserve(1u << 16u);
+    // Never reallocate: reserved ranges are filled by other threads.
+    s.vertices.reserve(kGeometryUploadCapacity / sizeof(UploadVertex) + 1u);
     return true;
 }
 
@@ -2000,37 +2001,34 @@ void ge_gpu_backend_accumulate_color_triangles(const GeGpuDrawDescriptor &draw,
     else if (draw.texture_enabled) ++s.report.game_textured_draws_without_texture;
 }
 
-void ge_gpu_backend_accumulate_hardware_triangles(
+void *ge_gpu_backend_reserve_hardware_triangles(
     const GeGpuDrawDescriptor &draw, const GeGpuHardwareTransform &transform,
-    std::span<const GeGpuVertex> vertices, std::span<const std::uint32_t> triangle_indices) noexcept {
+    std::uint32_t vertex_count, std::span<const std::uint32_t> triangle_indices) noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
-    if (!s.enabled || vertices.empty()) return;
+    if (!s.enabled || vertex_count == 0u) return nullptr;
     const bool indexed = !triangle_indices.empty();
-    const std::size_t emitted = indexed ? triangle_indices.size() : vertices.size();
-    if (emitted == 0u || (transform.primitive == 4u ? emitted < 3u : (emitted % 3u) != 0u)) return;
-    const std::size_t append = indexed ? vertices.size() : emitted;
+    const std::size_t emitted = indexed ? triangle_indices.size() : vertex_count;
+    if (emitted == 0u || (transform.primitive == 4u ? emitted < 3u : (emitted % 3u) != 0u)) return nullptr;
+    const std::size_t append = indexed ? vertex_count : emitted;
     const std::size_t extra_indices = indexed ? triangle_indices.size() : 0u;
     const std::size_t used = s.vertices.size() * sizeof(UploadVertex) + s.indices.size() * sizeof(std::uint32_t);
     if (used + append * sizeof(UploadVertex) + extra_indices * sizeof(std::uint32_t) > kGeometryUploadCapacity) {
         ++s.report.game_vertex_overflows;
-        return;
+        return nullptr;
     }
     const std::uint32_t first_vertex = static_cast<std::uint32_t>(s.vertices.size());
     const std::uint32_t first_index = static_cast<std::uint32_t>(s.indices.size());
-    if (indexed) {
-        for (const GeGpuVertex &source : vertices) s.vertices.push_back(make_upload_vertex(source));
-        for (std::uint32_t index : triangle_indices) {
-            if (index >= vertices.size()) {
-                s.vertices.resize(first_vertex);
-                ++s.report.game_vertex_overflows;
-                return;
-            }
-            s.indices.push_back(index);
+    for (std::uint32_t index : triangle_indices) {
+        if (index >= vertex_count) {
+            ++s.report.game_vertex_overflows;
+            return nullptr;
         }
-    } else {
-        for (const GeGpuVertex &source : vertices) s.vertices.push_back(make_upload_vertex(source));
     }
+    // Capacity for kGeometryUploadCapacity was reserved up front, so this never
+    // reallocates and earlier reservations stay valid.
+    s.vertices.resize(first_vertex + append);
+    s.indices.insert(s.indices.end(), triangle_indices.begin(), triangle_indices.end());
     const std::uint32_t logical = std::max<std::uint32_t>(1u, transform.logical_prim_batches);
     Batch batch{};
     batch.draw = draw;
@@ -2050,10 +2048,25 @@ void ge_gpu_backend_accumulate_hardware_triangles(
         ? (emitted > 2u ? emitted - 2u : 0u) : emitted / 3u;
     s.report.game_vertices += emitted;
     s.report.hw_transform_draw_calls += logical;
-    s.report.hw_transform_vertices += vertices.size();
+    s.report.hw_transform_vertices += vertex_count;
     const bool sampled = draw.texture_enabled && ge_gpu_backend_texture_available(draw);
     if (draw.texture_enabled && sampled) s.report.textured_game_draw_calls += logical;
     else if (draw.texture_enabled) s.report.game_textured_draws_without_texture += logical;
+    return s.vertices.data() + first_vertex;
+}
+
+void ge_gpu_backend_store_vertices(void *reserved, std::size_t first,
+                                   std::span<const GeGpuVertex> vertices) noexcept {
+    UploadVertex *out = static_cast<UploadVertex *>(reserved) + first;
+    for (const GeGpuVertex &source : vertices) *out++ = make_upload_vertex(source);
+}
+
+void ge_gpu_backend_accumulate_hardware_triangles(
+    const GeGpuDrawDescriptor &draw, const GeGpuHardwareTransform &transform,
+    std::span<const GeGpuVertex> vertices, std::span<const std::uint32_t> triangle_indices) noexcept {
+    if (void *reserved = ge_gpu_backend_reserve_hardware_triangles(
+            draw, transform, static_cast<std::uint32_t>(vertices.size()), triangle_indices))
+        ge_gpu_backend_store_vertices(reserved, 0u, vertices);
 }
 
 bool ge_gpu_backend_accumulate_hardware_packed_0115(

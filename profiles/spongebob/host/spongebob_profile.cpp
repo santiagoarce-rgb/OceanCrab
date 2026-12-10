@@ -274,6 +274,7 @@ void restore_ge_list_context(const GeListRecord &record) {
 }
 
 bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
+    struct JoinVertexJobs { ~JoinVertexJobs() { join_ge_vertex_jobs(); } } join_on_return;
     constexpr std::uint32_t kMaximumCommandsPerRun = 4'000'000u;
     const auto read_command = [&](std::uint32_t address, std::uint32_t &value) -> bool {
         if (rt.memory().raw_pointer(address, 4u) == nullptr) return false;

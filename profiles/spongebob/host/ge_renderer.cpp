@@ -1,6 +1,7 @@
 #include "ge_renderer.hpp"
 #include "ge_gpu_backend.hpp"
 #include "ge_diag.hpp"
+#include "ge_vertex_jobs.hpp"
 #include "spongebob_controls.hpp"
 #include "spongebob_fps_overlay.hpp"
 #include "spongebob_render_config.hpp"
@@ -1693,6 +1694,50 @@ bool decode_model_vertex_for_gpu(const psprecomp::GuestMemory &memory,
         (static_cast<std::uint32_t>(final_color.b) << 16u) |
         (static_cast<std::uint32_t>(final_color.a) << 24u);
     return true;
+}
+
+// One hardware-transform draw whose vertices are decoded on a helper thread.
+struct GeVertexJob {
+    const psprecomp::GuestMemory *memory{};
+    void *reserved{};
+    const std::uint8_t *fast_0115_raw{};
+    std::uint32_t address{};
+    std::uint32_t count{};
+    std::uint32_t uv_generation{};
+    bool lighting{};
+    bool has_world_normal{};
+    Vec3 world_normal{};
+    VertexLayout layout{};
+    GeTransformState transform{};
+    PreparedLighting prepared{};
+    std::array<std::uint32_t, 256> commands{};
+
+    void run() const {
+        // The caller checked that the whole range is in guest memory, the only
+        // way these decoders can fail.
+        std::array<GeGpuVertex, 64> chunk;
+        std::string error;
+        for (std::uint32_t first = 0u; first < count; first += static_cast<std::uint32_t>(chunk.size())) {
+            const std::uint32_t n = std::min<std::uint32_t>(count - first, static_cast<std::uint32_t>(chunk.size()));
+            for (std::uint32_t k = 0u; k < n; ++k) {
+                const std::uint32_t at = address + (first + k) * layout.stride;
+                if (fast_0115_raw != nullptr)
+                    (void)decode_model_vertex_0115_for_gpu_fast(
+                        *memory, at, layout, transform, commands, lighting, lighting ? &prepared : nullptr,
+                        chunk[k], error, fast_0115_raw + static_cast<std::size_t>(first + k) * layout.stride,
+                        has_world_normal ? &world_normal : nullptr);
+                else
+                    (void)decode_model_vertex_for_gpu(*memory, at, layout, transform, commands, lighting,
+                                                      lighting ? &prepared : nullptr, uv_generation, chunk[k], error);
+            }
+            ge_gpu_backend_store_vertices(reserved, first, std::span<const GeGpuVertex>(chunk.data(), n));
+        }
+    }
+};
+
+GeVertexJobs<GeVertexJob> &ge_vertex_jobs() {
+    static GeVertexJobs<GeVertexJob> jobs;
+    return jobs;
 }
 
 std::uint32_t framebuffer_address(const std::array<std::uint32_t, 256> &commands) noexcept {
@@ -3881,6 +3926,8 @@ bool test_ge_bounding_box(const psprecomp::GuestMemory &memory,
     return true;
 }
 
+void join_ge_vertex_jobs() { ge_vertex_jobs().join(); }
+
 bool render_ge_primitive(psprecomp::GuestMemory &memory,
                          const std::array<std::uint32_t, 256> &commands,
                          const GeTransformState &transform,
@@ -4573,8 +4620,14 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             triangle_indices.clear();
         }
 
-        decoded_vertices.resize(decode_count);
-        {
+        // Plain draws go to the helper threads; whatever rewrites vertices after
+        // decoding (flat shading, debug colours) stays inline.
+        const bool defer_decode = ge_vertex_jobs().enabled() && contiguous_raw != nullptr && !flat_shading &&
+            !gpu_force_white_vertex_colors_enabled() && !gpu_geometry_debug_colors_enabled() &&
+            !direct_nonindexed_gpu_draw_enabled() &&
+            (!effective_draw.texture_enabled || sampled_texture_ready);
+        if (!defer_decode) decoded_vertices.resize(decode_count);
+        if (!defer_decode) {
         PhaseTimer vertex_timer(g_ge_vertex_decode_ns);
         const auto decode_one = [&](std::size_t i, std::string &decode_error) -> bool {
             const std::uint32_t index = contiguous_decode
@@ -4665,7 +4718,7 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             return vertex;
         };
 
-        if (!flat_shading) {
+        if (!flat_shading && !defer_decode) {
             for (GeGpuVertex &vertex : decoded_vertices)
                 vertex = finalize_vertex(vertex);
 
@@ -4740,8 +4793,29 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
                 : std::span<const GeGpuVertex>(decoded_vertices);
             GeGpuHardwareTransform fallback_hw = hw;
             fallback_hw.primitive = 3u;
-            ge_gpu_backend_accumulate_hardware_triangles(
-                effective_draw, fallback_hw, upload_vertices, triangle_indices);
+            if (!defer_decode) {
+                ge_gpu_backend_accumulate_hardware_triangles(
+                    effective_draw, fallback_hw, upload_vertices, triangle_indices);
+            } else if (void *reserved = ge_gpu_backend_reserve_hardware_triangles(
+                           effective_draw, fallback_hw, static_cast<std::uint32_t>(decode_count),
+                           triangle_indices)) {
+                GeVertexJobs<GeVertexJob> &jobs = ge_vertex_jobs();
+                GeVertexJob &job = jobs.next_slot();
+                job.memory = &memory;
+                job.reserved = reserved;
+                job.fast_0115_raw = fast_0115_raw;
+                job.address = vertex_address + contiguous_first * layout.stride;
+                job.count = static_cast<std::uint32_t>(decode_count);
+                job.uv_generation = uv_generation;
+                job.lighting = cpu_lighting_effective;
+                job.has_world_normal = fast_0115_world_normal_ptr != nullptr;
+                job.world_normal = fast_0115_world_normal;
+                job.layout = layout;
+                job.transform = transform;
+                if (cpu_lighting_effective) job.prepared = prepared_lighting;
+                job.commands = commands;
+                jobs.publish();
+            }
         }
         advance_stream();
         return true;

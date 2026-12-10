@@ -105,6 +105,10 @@ struct GePhaseTotals {
     std::uint64_t primitives{};
     std::uint64_t vertices{};
 };
+// Waits for the vertices being decoded on helper threads. Must run before the
+// guest resumes after a display list (it may overwrite them).
+void join_ge_vertex_jobs();
+
 void flush_ge_deferred_rasterization(psprecomp::GuestMemory &memory);
 
 [[nodiscard]] GePhaseTotals ge_phase_totals() noexcept;

@@ -384,6 +384,17 @@ void ge_gpu_backend_accumulate_hardware_triangles(
     std::span<const GeGpuVertex> vertices,
     std::span<const std::uint32_t> triangle_indices) noexcept;
 
+// Same as above, but only reserves the vertices: returns where they go (null if
+// the draw was dropped). Fill them with ge_gpu_backend_store_vertices() from any
+// thread, before the frame is finished.
+[[nodiscard]] void *ge_gpu_backend_reserve_hardware_triangles(
+    const GeGpuDrawDescriptor &draw,
+    const GeGpuHardwareTransform &transform,
+    std::uint32_t vertex_count,
+    std::span<const std::uint32_t> triangle_indices) noexcept;
+void ge_gpu_backend_store_vertices(void *reserved, std::size_t first,
+                                   std::span<const GeGpuVertex> vertices) noexcept;
+
 [[nodiscard]] bool ge_gpu_backend_accumulate_hardware_packed_0115(
     const GeGpuDrawDescriptor &draw,
     const GeGpuHardwareTransform &transform,
