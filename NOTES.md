@@ -809,3 +809,21 @@ headless **sin ventana** (`SDL_VIDEODRIVER=offscreen`; antes cada prueba abría 
 0. **Guardado real** (Memory Stick a disco): hoy no persiste nada.
 1. Carrera latente al re-subir texturas por cuadro en Vulkan (ver sesión 18).
 2. Fase 2: simbolización con ayuda de `PSPRECOMP_GAME_LOG`.
+
+## Sesión 2026-12-10 — 🎯 60 fps estables
+
+- **El límite era del propio juego**: `CApplication::vfunc_04` (`0x08804CCC`) gira leyendo el reloj hasta que pasen 26 ms
+  (`sltiu 26` en `0x08804D28`/`0x08804D6C`) desde el cuadro anterior, cuyo inicio (ms, u64) está en `app+0x640`. 26 ms
+  contra un VBlank de 16.7 = 38.5 fps, alternando cuadros de 16.7 y 33.4 ms (tirones).
+- `frame_rate_tick` envejece esa marca 10 ms por cuadro: el límite baja a 16 ms y manda el VBlank (59.94 fps). Sin tocar
+  el codegen. De paso desaparece la espera activa (~5 ms de CPU por cuadro).
+- **La lógica usa dt medido**: nivel 9, mismas entradas en segundos a 38 y a 60 → recorrido, velocidad, salto (1.52/1.49),
+  doble salto (2.64/2.61), cámara y enemigos (26.99/26.98) coinciden. Bink sigue a 30 (su tasa nativa). Sin verificar:
+  partículas, texturas animadas, jefes y minijuegos.
+- Vértices en hilos auxiliares (`ge_vertex_jobs.hpp`): listas GE 7.5 → 2.1 ms en el hub a 4×/MSAA 8/distancia 64×,
+  imagen idéntica byte a byte con 0 y 3 hilos.
+- Se presenta sobre la rejilla de VBlank (dormir **antes** de presentar): peor cuadro 18–22 → ~17 ms.
+- Nivel 9 a ritmo real: ~2500 cuadros, 0 por encima de 20 ms. Trabajo ~9–10 ms por cuadro; tiempo virtual ≤ 3.6 ms.
+- `PSPRECOMP_FRAME_PROFILE` ahora da también el peor cuadro y los tardíos (> 20 ms).
+- Ojo: `PSPRECOMP_GE_PARALLEL_VERTEX_DECODE` (heredado) se cae al arrancar; `RowWorkerPool` tiene una carrera al variar
+  el número de participantes (un hilo tardío puede descontar `pending_` dos veces). Sigue apagado.
