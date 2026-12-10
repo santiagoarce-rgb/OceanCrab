@@ -30,6 +30,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_texture_inspector.cpp
     host/spongebob_coop.cpp
     host/spongebob_puppet.cpp
+    host/spongebob_shared_world.cpp
 )
 
 add_executable(SpongeBobNative ${SPONGEBOB_HOST_SOURCES})

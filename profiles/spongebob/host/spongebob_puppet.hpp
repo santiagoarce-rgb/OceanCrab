@@ -10,11 +10,10 @@
 //    next checkpoint load read past the saved data and crash.
 //  * The constructor registers itself as the session's player; we put the real
 //    player back.
-//  * Its embedded CSpongeBobController gets a private vtable whose update slot
-//    (vfunc_02, once per frame) is a host trampoline: around the original call
-//    the global pad (CPSPController) is swapped for a virtual stick that walks
-//    the puppet towards the remote player's position, plus the remote buttons.
-//    So it moves, jumps and attacks with the game's own animations.
+//  * During its own update the game's input state (CInputMgr) is swapped for
+//    puppet_input(): a stick that walks it towards the remote player (online)
+//    or player 2's controller (local), see spongebob_shared_world.hpp. So it
+//    moves, jumps and attacks with the game's own animations.
 
 #include "psprecomp/runtime.hpp"
 
@@ -27,18 +26,24 @@ struct PuppetTarget {
     bool active{};              // a remote player is in a level
     float position[3]{};        // remote player position
     std::uint32_t held_buttons{};  // remote PSP button mask
+    bool local{};               // local co-op: use `stick` as is, stay near player 1
+    float stick[2]{};           // x right, y forward, -1..1
 };
 
 struct PuppetStatus {
     std::uint32_t entity{};     // 0 = none in this level
     bool driving{};
     float distance{};           // to the target
-    std::uint64_t updates{};    // controller updates run through the trampoline
+    std::uint64_t updates{};    // updates run
     std::uint64_t teleports{};
 };
 
-// At startup: registers the host trampolines.
-void puppet_install(psprecomp::Runtime &rt);
+// What the puppet's controller should read this frame.
+struct PuppetInput {
+    float stick_x{}, stick_y{};  // -1..1, y = forward
+    std::uint32_t held{};        // PSP button mask
+};
+[[nodiscard]] PuppetInput puppet_input(const psprecomp::GuestMemory &mem);
 
 // Once per VBlank wait. `want_puppet`: spawn one at the next level load.
 // `caller` is the waiting guest thread's context (host calls run on its stack).

@@ -5,6 +5,7 @@
 
 #include "ge_gpu_backend.hpp"
 #include "spongebob_controls.hpp"
+#include "spongebob_coop.hpp"
 #include "spongebob_mouse.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_menu.hpp"
@@ -28,7 +29,7 @@ namespace {
 SDL_Window *g_window{};
 SDL_Renderer *g_renderer{};
 SDL_Texture *g_texture{};
-SDL_GameController *g_pad{};
+SDL_GameController *g_pads[2]{};  // in connection order
 std::thread::id g_window_thread{};
 bool g_closed{};
 bool g_focused{true};
@@ -70,15 +71,57 @@ std::uint8_t stick_to_psp(std::int16_t value, bool invert) noexcept {
     return static_cast<std::uint8_t>(std::clamp(128 + signed_value * 127 / 32767, 0, 255));
 }
 
-void close_pad() noexcept {
-    if (g_pad == nullptr) return;
-    SDL_GameControllerClose(g_pad);
-    g_pad = nullptr;
+void close_pads() noexcept {
+    for (SDL_GameController *&pad : g_pads) {
+        if (pad != nullptr) SDL_GameControllerClose(pad);
+        pad = nullptr;
+    }
+}
+
+void close_pad(SDL_JoystickID id) noexcept {
+    for (SDL_GameController *&pad : g_pads) {
+        if (pad == nullptr || SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) != id) continue;
+        SDL_GameControllerClose(pad);
+        pad = nullptr;
+    }
 }
 
 void open_pad(int device_index) noexcept {
-    if (g_pad != nullptr || !SDL_IsGameController(device_index)) return;
-    g_pad = SDL_GameControllerOpen(device_index);
+    if (!SDL_IsGameController(device_index)) return;
+    const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device_index);
+    for (SDL_GameController *pad : g_pads)  // SDL also announces pads already open at startup
+        if (pad != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) return;
+    for (SDL_GameController *&pad : g_pads) {
+        if (pad != nullptr) continue;
+        pad = SDL_GameControllerOpen(device_index);
+        return;
+    }
+}
+
+// Who plays with what. Alone, player 1 has the first gamepad (and always the
+// keyboard). In local co-op player 2 gets the second gamepad or, when there is
+// only one, that one, leaving the keyboard to player 1. SwapPads exchanges two.
+SDL_GameController *pad_for_player(int player) noexcept {
+    SDL_GameController *first = g_pads[0] != nullptr ? g_pads[0] : g_pads[1];
+    SDL_GameController *second = g_pads[0] != nullptr ? g_pads[1] : nullptr;
+    if (coop_status().role != CoopRole::Local) return player == 1 ? first : nullptr;
+    if (second == nullptr) return player == 2 ? first : nullptr;
+    const bool swap = spongebob_render_configuration().coop.swap_pads;
+    return (player == 1) != swap ? first : second;
+}
+
+std::uint32_t pad_buttons(SDL_GameController *pad) noexcept {
+    static constexpr struct { SDL_GameControllerButton button; std::uint32_t psp; } kMap[] = {
+        {SDL_CONTROLLER_BUTTON_A, kPspCross},           {SDL_CONTROLLER_BUTTON_X, kPspSquare},
+        {SDL_CONTROLLER_BUTTON_Y, kPspTriangle},        {SDL_CONTROLLER_BUTTON_B, kPspCircle},
+        {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kPspLTrigger}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kPspRTrigger},
+        {SDL_CONTROLLER_BUTTON_START, kPspStart},       {SDL_CONTROLLER_BUTTON_BACK, kPspSelect},
+        {SDL_CONTROLLER_BUTTON_DPAD_UP, kPspUp},        {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kPspDown},
+        {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kPspLeft},    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kPspRight}};
+    std::uint32_t buttons = 0u;
+    for (const auto &entry : kMap)
+        if (SDL_GameControllerGetButton(pad, entry.button) != 0) buttons |= entry.psp;
+    return buttons;
 }
 
 void toggle_fullscreen() noexcept {
@@ -103,7 +146,7 @@ void pump_events() noexcept {
         } else if (event.type == SDL_CONTROLLERDEVICEADDED)
             open_pad(event.cdevice.which);
         else if (event.type == SDL_CONTROLLERDEVICEREMOVED)
-            close_pad();
+            close_pad(event.cdevice.which);
         else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
             g_focused = true;
         else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
@@ -267,7 +310,6 @@ void display_window_init() {
     if (spongebob_render_configuration().display.fullscreen) toggle_fullscreen();
     for (int index = 0; index < SDL_NumJoysticks(); ++index) {
         open_pad(index);
-        if (g_pad != nullptr) break;
     }
     SDL_RendererInfo info{};
     const char *renderer_name = SDL_GetRendererInfo(g_renderer, &info) == 0 ? info.name : "unknown";
@@ -345,7 +387,7 @@ void display_window_present_rgba(std::span<const std::byte> rgba, std::uint32_t 
 
 void display_window_shutdown() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
-    close_pad();
+    close_pads();
     menu_shutdown();
     if (g_texture != nullptr) {
         SDL_DestroyTexture(g_texture);
@@ -450,25 +492,12 @@ HostInputState display_window_input() {
         --wheel_hold;
         input.buttons |= wheel_button;
     }
-    if (!focused || g_pad == nullptr) return publish();
+    SDL_GameController *const pad = pad_for_player(1);
+    if (!focused || pad == nullptr) return publish();
+    input.buttons |= pad_buttons(pad);
 
-    auto held = [&](SDL_GameControllerButton button) {
-        return SDL_GameControllerGetButton(g_pad, button) != 0;
-    };
-    if (held(SDL_CONTROLLER_BUTTON_A)) input.buttons |= kPspCross;
-    if (held(SDL_CONTROLLER_BUTTON_X)) input.buttons |= kPspSquare;
-    if (held(SDL_CONTROLLER_BUTTON_Y)) input.buttons |= kPspTriangle;
-    if (held(SDL_CONTROLLER_BUTTON_B)) input.buttons |= kPspCircle;
-    if (held(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) input.buttons |= kPspLTrigger;
-    if (held(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) input.buttons |= kPspRTrigger;
-    if (held(SDL_CONTROLLER_BUTTON_START)) input.buttons |= kPspStart;
-    if (held(SDL_CONTROLLER_BUTTON_BACK)) input.buttons |= kPspSelect;
-    if (held(SDL_CONTROLLER_BUTTON_DPAD_UP)) input.buttons |= kPspUp;
-    if (held(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) input.buttons |= kPspDown;
-    if (held(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) input.buttons |= kPspLeft;
-    if (held(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) input.buttons |= kPspRight;
     const auto axis = [&](SDL_GameControllerAxis id) {
-        return SDL_GameControllerGetAxis(g_pad, id);
+        return SDL_GameControllerGetAxis(pad, id);
     };
     const std::int16_t left_trigger = axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     const std::int16_t right_trigger = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
@@ -492,6 +521,23 @@ HostInputState display_window_input() {
         input.camera_y = std::clamp(camera_y, -127, 127);
     }
     return publish();
+}
+
+HostInputState display_window_input_player2() {
+    std::lock_guard<std::mutex> guard(g_sdl_mutex);
+    HostInputState input{};
+    SDL_GameController *const pad = pad_for_player(2);
+    if (pad == nullptr || menu_open() || g_window == nullptr || !g_focused) return input;
+    input.buttons = pad_buttons(pad);
+    input.analog_x = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), false);
+    input.analog_y = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY), false);
+    return input;
+}
+
+int display_window_gamepad_count() {
+    std::lock_guard<std::mutex> guard(g_sdl_mutex);
+    return static_cast<int>(std::count_if(std::begin(g_pads), std::end(g_pads),
+                                          [](const SDL_GameController *pad) { return pad != nullptr; }));
 }
 
 }  // namespace spongebob

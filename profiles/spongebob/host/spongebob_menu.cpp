@@ -7,6 +7,7 @@
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
 #include "spongebob_menu_tools.hpp"
+#include "display_window.hpp"
 #include "spongebob_coop.hpp"
 
 #include <SDL.h>
@@ -291,6 +292,29 @@ void coop_menu() {
         save_spongebob_setting("Coop", "Address", cfg.address);
         save_spongebob_setting("Coop", "Port", std::to_string(cfg.port));
     };
+    ImGui::SeparatorText("Same screen (2 players)");
+    bool local = s.role == CoopRole::Local;
+    ImGui::BeginDisabled(s.role != CoopRole::Off && !local);
+    if (ImGui::Checkbox("Local co-op", &local)) {
+        cfg.local = local;
+        save_spongebob_setting("Coop", "Local", local ? "true" : "false");
+        if (local) coop_start(CoopRole::Local, {}, 0u, cfg.name);
+        else coop_stop();
+    }
+    ImGui::EndDisabled();
+    if (local) {
+        const int pads = display_window_gamepad_count();
+        if (pads >= 2) {
+            if (ImGui::Checkbox("Swap controllers", &cfg.swap_pads))
+                save_spongebob_setting("Coop", "SwapPads", cfg.swap_pads ? "true" : "false");
+        } else {
+            ImGui::TextDisabled(pads == 1 ? "Player 1: keyboard. Player 2: the controller."
+                                          : "Connect a controller for player 2.");
+        }
+        if (puppet_status().entity == 0u) ImGui::TextDisabled("Player 2 joins at the next level load.");
+        return;
+    }
+    ImGui::SeparatorText("Online");
     ImGui::TextDisabled("Early test: the other player appears as a second SpongeBob after a level load.");
     ImGui::BeginDisabled(s.role != CoopRole::Off);
     ImGui::SetNextItemWidth(200.0f);

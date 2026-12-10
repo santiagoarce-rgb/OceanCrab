@@ -645,6 +645,8 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
         else if (section == "coop") {
             if (key == "name") config.coop.name = value.substr(0u, 15u);
             else if (key == "address") config.coop.address = value;
+            else if (key == "local") config.coop.local = value == "1" || value == "true";
+            else if (key == "swappads") config.coop.swap_pads = value == "1" || value == "true";
             else if (key == "port" && !parse_u32(value, 1u, 65535u, config.coop.port))
                 warning(config, line_number, "Coop.Port must be between 1 and 65535");
         }

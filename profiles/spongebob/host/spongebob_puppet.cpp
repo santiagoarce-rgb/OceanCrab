@@ -21,36 +21,18 @@ namespace g = game;
 constexpr std::uint32_t kLoadEntityInstance = 0x0880D1BCu;  // (file, instance name, &out, 1)
 constexpr std::uint32_t kSpongeBobEntFile = 0x08A604FCu;    // "sb01.ent"
 constexpr std::uint32_t kPostLoadSlot = 5u;                 // CSpongeBobEnt::vfunc_05 (collision, ...)
-constexpr std::uint32_t kSpongeBobControllerVtable = 0x08A77460u;
-constexpr std::uint32_t kControllerSlots = 9u;
-constexpr std::uint32_t kControllerUpdateSlot = 2u;         // vfunc_02: once per frame
-constexpr std::uint32_t kPspControllerVtable = 0x08A7C518u; // CPSPController (the global pad)
-
-// CPSPController pad state (mapped with scripted input, NOTES.md session 17).
-namespace pad {
-constexpr std::uint32_t kStick = 0x270u;      // float x, y (y: +1 = up/forward); +0x278 copy
-constexpr std::uint32_t kPressed = 0x280u;    // buttons that went down this frame
-constexpr std::uint32_t kHeld = 0x284u;       // buttons held (+0x288 a second copy)
-constexpr std::uint32_t kRaw = 0x28Cu;        // stick bytes lx, ly, lx, ly (0x80 = centre)
-constexpr std::uint32_t kSize = 0x20u;        // [kStick, kRaw + 4)
-}  // namespace pad
-
-// Host scratch memory [0x08B61000, 0x08B70000) (CLAUDE.md).
-constexpr std::uint32_t kPuppetControllerVtable = 0x08B6F000u;
-constexpr std::uint32_t kPuppetUpdateTrampoline = 0x08B6F100u;
-
 constexpr float kStopDistance = 0.3f;      // closer than this: stand still
 constexpr float kFullSpeedDistance = 1.5f; // stick fully tilted from here
 constexpr float kTeleportDistance = 6.0f;  // too far behind: jump there
+// Local co-op: player 2 comes back to player 1 past these (they share a screen).
+constexpr float kLeashDistance = 12.0f;
+constexpr float kLeashBelow = 5.0f;        // fell off something
 
 PuppetStatus g_status;
 std::uint32_t g_puppet = 0u;
 std::uint32_t g_last_player = 0u;
-std::uint32_t g_original_update = 0u;
-std::uint32_t g_pad = 0u;
 std::uint32_t g_camera = 0u;
 PuppetTarget g_target;
-std::uint32_t g_previous_held = 0u;
 
 float f32(const psprecomp::GuestMemory &mem, std::uint32_t address) {
     const std::uint32_t bits = mem.load32(address);
@@ -77,9 +59,8 @@ std::uint32_t scan_for_vtable(const psprecomp::GuestMemory &mem, std::uint32_t v
     return 0u;
 }
 
-bool puppet_alive(const psprecomp::GuestMemory &mem) {
-    return g_puppet != 0u && mem.load32(g_puppet) == g::kSpongeBobEntVtable &&
-           mem.load32(g_puppet + g::player::kController) == kPuppetControllerVtable;
+bool puppet_alive(const psprecomp::GuestMemory &mem, std::uint32_t player) {
+    return g_puppet != 0u && g_puppet != player && mem.load32(g_puppet) == g::kSpongeBobEntVtable;
 }
 
 // Same copies the cheats' teleport writes (entity matrices, position copies,
@@ -96,59 +77,6 @@ void set_position(psprecomp::GuestMemory &mem, std::uint32_t entity, const float
         body != 0u && mem.raw_pointer(body, 0x200u) != nullptr)
         for (const std::uint32_t copy : g::rigid_body::kPositionCopies)
             for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(body + copy + i * 4u, bits(xyz[i]));
-}
-
-// The puppet's controller update: run the original with the pad swapped for
-// the remote player's virtual input.
-void puppet_update_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
-    auto &mem = rt.memory();
-    const bool ours = g_puppet != 0u && ctx.gpr[4] == g_puppet + g::player::kController;
-    std::uint8_t saved[pad::kSize];
-    std::uint8_t *pad_state = g_pad != 0u ? mem.raw_pointer(g_pad + pad::kStick, pad::kSize) : nullptr;
-    if (ours && pad_state != nullptr) {
-        std::memcpy(saved, pad_state, pad::kSize);
-        float stick_x = 0.0f, stick_y = 0.0f;
-        std::uint32_t held = 0u;
-        if (g_target.active) {
-            const float dx = g_target.position[0] - f32(mem, g_puppet + g::player::kPosition);
-            const float dz = g_target.position[2] - f32(mem, g_puppet + g::player::kPosition + 8u);
-            const float distance = std::sqrt(dx * dx + dz * dz);
-            g_status.distance = distance;
-            held = g_target.held_buttons;
-            // Camera-relative: stick up walks along the camera's view direction.
-            float fx = 0.0f, fz = 1.0f;
-            if (g_camera != 0u) {
-                fx = f32(mem, g_camera + g::camera::kTarget) - f32(mem, g_camera + g::camera::kEye);
-                fz = f32(mem, g_camera + g::camera::kTarget + 8u) - f32(mem, g_camera + g::camera::kEye + 8u);
-                const float length = std::sqrt(fx * fx + fz * fz);
-                if (length > 1e-4f) { fx /= length; fz /= length; } else { fx = 0.0f; fz = 1.0f; }
-            }
-            if (distance > kStopDistance) {
-                const float tilt = std::clamp((distance - kStopDistance) / (kFullSpeedDistance - kStopDistance), 0.25f, 1.0f);
-                const float ux = dx / distance, uz = dz / distance;
-                // Right of the view direction (x, z) is (-z, x) in the game's handedness (checked in loopback).
-                stick_y = (ux * fx + uz * fz) * tilt;
-                stick_x = (ux * -fz + uz * fx) * tilt;
-            }
-        }
-        const std::uint32_t pressed = held & ~g_previous_held;
-        g_previous_held = held;
-        const auto to_byte = [](float v) {
-            return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(128.0f + v * 127.0f)), 0, 255));
-        };
-        const std::uint32_t lx = to_byte(stick_x), ly = to_byte(-stick_y);
-        mem.store32(g_pad + pad::kStick, bits(stick_x));
-        mem.store32(g_pad + pad::kStick + 4u, bits(stick_y));
-        mem.store32(g_pad + pad::kStick + 8u, bits(stick_x));
-        mem.store32(g_pad + pad::kStick + 12u, bits(stick_y));
-        mem.store32(g_pad + pad::kPressed, pressed);
-        mem.store32(g_pad + pad::kHeld, held);
-        mem.store32(g_pad + pad::kHeld + 4u, held);
-        mem.store32(g_pad + pad::kRaw, lx | (ly << 8u) | (lx << 16u) | (ly << 24u));
-        ++g_status.updates;
-    }
-    (void)host_call_guest_ctx(rt, ctx, g_original_update);
-    if (ours && pad_state != nullptr) std::memcpy(mem.raw_pointer(g_pad + pad::kStick, pad::kSize), saved, pad::kSize);
 }
 
 bool spawn(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std::uint32_t player) {
@@ -172,14 +100,7 @@ bool spawn(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std
         std::cerr << "[puppet] post-load failed\n";
         return false;
     }
-    // Private controller vtable: same methods, but the update goes through the trampoline.
-    for (std::uint32_t i = 0u; i < kControllerSlots; ++i)
-        mem.store32(kPuppetControllerVtable + i * 4u, mem.load32(kSpongeBobControllerVtable + i * 4u));
-    g_original_update = mem.load32(kSpongeBobControllerVtable + kControllerUpdateSlot * 4u);
-    mem.store32(kPuppetControllerVtable + kControllerUpdateSlot * 4u, kPuppetUpdateTrampoline);
-    mem.store32(entity + g::player::kController, kPuppetControllerVtable);
     g_puppet = entity;
-    g_previous_held = 0u;
     // Start beside the player (it is created at the origin).
     float start[3] = {f32(mem, player + g::player::kPosition) + 1.5f, f32(mem, player + g::player::kPosition + 4u),
                       f32(mem, player + g::player::kPosition + 8u)};
@@ -190,8 +111,35 @@ bool spawn(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std
 
 }  // namespace
 
-void puppet_install(psprecomp::Runtime &rt) {
-    rt.register_function(kPuppetUpdateTrampoline, &puppet_update_trampoline, "puppet_controller_update");
+PuppetInput puppet_input(const psprecomp::GuestMemory &mem) {
+    PuppetInput input;
+    if (g_puppet == 0u || !g_target.active) return input;
+    ++g_status.updates;
+    input.held = g_target.held_buttons;
+    if (g_target.local) {
+        input.stick_x = std::clamp(g_target.stick[0], -1.0f, 1.0f);
+        input.stick_y = std::clamp(g_target.stick[1], -1.0f, 1.0f);
+        return input;
+    }
+    const float dx = g_target.position[0] - f32(mem, g_puppet + g::player::kPosition);
+    const float dz = g_target.position[2] - f32(mem, g_puppet + g::player::kPosition + 8u);
+    const float distance = std::sqrt(dx * dx + dz * dz);
+    g_status.distance = distance;
+    if (distance <= kStopDistance) return input;
+    // Camera-relative: stick up walks along the camera's view direction.
+    float fx = 0.0f, fz = 1.0f;
+    if (g_camera != 0u) {
+        fx = f32(mem, g_camera + g::camera::kTarget) - f32(mem, g_camera + g::camera::kEye);
+        fz = f32(mem, g_camera + g::camera::kTarget + 8u) - f32(mem, g_camera + g::camera::kEye + 8u);
+        const float length = std::sqrt(fx * fx + fz * fz);
+        if (length > 1e-4f) { fx /= length; fz /= length; } else { fx = 0.0f; fz = 1.0f; }
+    }
+    const float tilt = std::clamp((distance - kStopDistance) / (kFullSpeedDistance - kStopDistance), 0.25f, 1.0f);
+    const float ux = dx / distance, uz = dz / distance;
+    // Right of the view direction (x, z) is (-z, x) in the game's handedness.
+    input.stick_y = (ux * fx + uz * fz) * tilt;
+    input.stick_x = (ux * -fz + uz * fx) * tilt;
+    return input;
 }
 
 void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std::uint64_t frame,
@@ -199,7 +147,7 @@ void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &calle
     auto &mem = rt.memory();
     g_target = target;
     const std::uint32_t player = g::find_player(mem);
-    if (!puppet_alive(mem)) g_puppet = 0u;
+    if (!puppet_alive(mem, player)) g_puppet = 0u;
     // A new player entity means a level was just loaded: the only safe moment to
     // add the puppet (before the level's first checkpoint save).
     if (player != 0u && player != g_last_player) {
@@ -211,12 +159,23 @@ void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &calle
     g_status.entity = g_puppet;
     g_status.driving = g_puppet != 0u && target.active;
     if (g_puppet == 0u) return;
-    if (g_pad == 0u || mem.load32(g_pad) != kPspControllerVtable) g_pad = scan_for_vtable(mem, kPspControllerVtable);
     if ((g_camera == 0u || mem.load32(g_camera) != g::camera::kStoryCameraVtable) && frame % 30u == 0u)
         g_camera = scan_for_vtable(mem, g::camera::kStoryCameraVtable);
     // Never let the puppet die: its death could run the player's death logic.
     mem.store32(g_puppet + g::player::kController + g::controller::kHealth, 4u);
-    if (target.active) {
+    if (target.local) {
+        if (player == 0u) return;
+        const float here[3] = {f32(mem, player + g::player::kPosition), f32(mem, player + g::player::kPosition + 4u),
+                               f32(mem, player + g::player::kPosition + 8u)};
+        const float dx = here[0] - f32(mem, g_puppet + g::player::kPosition);
+        const float dy = here[1] - f32(mem, g_puppet + g::player::kPosition + 4u);
+        const float dz = here[2] - f32(mem, g_puppet + g::player::kPosition + 8u);
+        g_status.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (g_status.distance > kLeashDistance || dy > kLeashBelow) {
+            set_position(mem, g_puppet, here);
+            ++g_status.teleports;
+        }
+    } else if (target.active) {
         const float dx = target.position[0] - f32(mem, g_puppet + g::player::kPosition);
         const float dy = target.position[1] - f32(mem, g_puppet + g::player::kPosition + 4u);
         const float dz = target.position[2] - f32(mem, g_puppet + g::player::kPosition + 8u);

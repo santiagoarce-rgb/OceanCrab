@@ -147,6 +147,8 @@ struct CoopConfiguration {
     std::string name{"Player"};
     std::string address{"127.0.0.1"};
     std::uint32_t port{27450u};
+    bool local{};      // local co-op: two players on this computer
+    bool swap_pads{};  // local co-op: player 1 gets the second gamepad
 };
 
 struct SpongebobConfiguration {

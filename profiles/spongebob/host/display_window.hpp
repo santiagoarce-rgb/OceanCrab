@@ -33,5 +33,8 @@ struct HostInputState {
     bool brake{};
 };
 [[nodiscard]] HostInputState display_window_input();
+// Local co-op: player 2's gamepad (neutral without one, or while F1 is open).
+[[nodiscard]] HostInputState display_window_input_player2();
+[[nodiscard]] int display_window_gamepad_count();
 
 }

@@ -6,7 +6,7 @@
 // Roles: host (binds a port and waits), join (sends to host:port), loopback
 // (talks to itself through a local socket with a delay and an offset, to test
 // the whole path with one instance). Started from F1 > Co-op or with
-// PSPRECOMP_COOP=host[:port] | join:<address>[:port] | loopback.
+// PSPRECOMP_COOP=host[:port] | join:<address>[:port] | loopback | local.
 //
 // Puppet: a second CSpongeBobEnt spawned at each level load while a session
 // is on (spongebob_puppet.hpp), walked towards the remote player's position
@@ -21,7 +21,8 @@
 
 namespace spongebob {
 
-enum class CoopRole : std::uint8_t { Off, Host, Join, Loopback };
+// Local: two players on this computer; no network.
+enum class CoopRole : std::uint8_t { Off, Host, Join, Loopback, Local };
 
 inline constexpr std::uint16_t kCoopDefaultPort = 27450u;
 
@@ -53,7 +54,7 @@ void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame, std::uint32_t local_
 // What the puppet should follow this frame.
 [[nodiscard]] PuppetTarget coop_puppet_target();
 
-// Reads PSPRECOMP_COOP (and the legacy PSPRECOMP_PUPPET_TEST = loopback).
+// Reads PSPRECOMP_COOP, else [Coop] Local (and the legacy PSPRECOMP_PUPPET_TEST = loopback).
 void coop_start_from_environment();
 
 [[nodiscard]] const char *coop_role_name(CoopRole role) noexcept;

@@ -16,6 +16,8 @@
 #include "spongebob_stats.hpp"
 #include "spongebob_coop.hpp"
 #include "spongebob_guest_call.hpp"
+#include "spongebob_input_script.hpp"
+#include "spongebob_shared_world.hpp"
 #include "spongebob_puppet.hpp"
 #include "game/spongebob_enemy.hpp"
 
@@ -689,45 +691,10 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         std::uint32_t buttons = input.buttons;
         if (const char *sim = std::getenv("PSPRECOMP_SIMULATE_BUTTON"))
             buttons |= static_cast<std::uint32_t>(std::strtoul(sim, nullptr, 0));
-        // PSPRECOMP_INPUT_SCRIPT="first-last=mask[@lx:ly],..." holds `mask` pressed
-        // (and optionally the left stick at lx,ly; 128 = centre) during presented
-        // frames [first, last], so menus see press/release edges.
-        struct ScriptedPress {
-            std::uint64_t first, last;
-            std::uint32_t mask;
-            int lx = -1, ly = -1;
-        };
-        static const std::vector<ScriptedPress> script = [] {
-            std::vector<ScriptedPress> list;
-            const char *text = std::getenv("PSPRECOMP_INPUT_SCRIPT");
-            for (const char *p = text; p != nullptr && *p != '\0';) {
-                char *end = nullptr;
-                ScriptedPress press{};
-                press.first = std::strtoull(p, &end, 0);
-                if (end == p || *end != '-') break;
-                p = end + 1;
-                press.last = std::strtoull(p, &end, 0);
-                if (end == p || *end != '=') break;
-                p = end + 1;
-                press.mask = static_cast<std::uint32_t>(std::strtoul(p, &end, 0));
-                if (end == p) break;
-                if (*end == '@') {
-                    press.lx = static_cast<int>(std::strtol(end + 1, &end, 0));
-                    if (*end == ':') press.ly = static_cast<int>(std::strtol(end + 1, &end, 0));
-                }
-                list.push_back(press);
-                p = (*end == ',') ? end + 1 : end;
-            }
-            return list;
-        }();
+        // PSPRECOMP_INPUT_SCRIPT (spongebob_input_script.hpp): so menus see press/release edges.
+        static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT"));
         std::uint8_t analog_x = input.analog_x, analog_y = input.analog_y;
-        for (const ScriptedPress &press : script) {
-            if (frame_present_count >= press.first && frame_present_count <= press.last) {
-                buttons |= press.mask;
-                if (press.lx >= 0) analog_x = static_cast<std::uint8_t>(std::clamp(press.lx, 0, 255));
-                if (press.ly >= 0) analog_y = static_cast<std::uint8_t>(std::clamp(press.ly, 0, 255));
-            }
-        }
+        apply_input_script(script, frame_present_count, buttons, analog_x, analog_y);
         for (std::uint32_t i = 0u; i < count; ++i) {
             const std::uint32_t sample = destination + i * kSampleSize;
             rt.memory().store32(sample, 0u);              // TimeStamp
@@ -2478,6 +2445,14 @@ void register_display_hle(psprecomp::Runtime &rt) {
         object_record_tick(rt);
         coop_tick(rt, frame_present_count, last_pad_buttons);
         puppet_tick(rt, ctx, frame_present_count, coop_status().role != CoopRole::Off, coop_puppet_target());
+        shared_world_tick(rt, puppet_status().entity, coop_status().role == CoopRole::Local);
+        if (coop_status().role == CoopRole::Local && frame_present_count % 300u == 0u) {
+            const SharedWorldStatus &shared = shared_world_status();
+            std::cerr << "[coop] frame " << frame_present_count << " level=" << world_level_name() << " p2="
+                      << psprecomp::hex32(puppet_status().entity) << " dist=" << puppet_status().distance
+                      << " updates=" << puppet_status().updates<< " returns=" << puppet_status().teleports << " p2-updates=" << shared.swapped_updates
+                      << " camera=" << shared.camera_updates << "\n";
+        }
         if (vblank_wait_count % 100u == 0u) {
             std::cerr << "[display] wait_vblank count=" << vblank_wait_count
                       << " pc=" << psprecomp::hex32(ctx.gpr[31]) << "\n";
@@ -2726,7 +2701,7 @@ FrameStats frame_stats() {
 void install_spongebob_profile(psprecomp::Runtime &rt) {
     install_symbols(rt);  // phase-2 names in crash dumps, traces and the game log.
     coop_start_from_environment();  // PSPRECOMP_COOP=host|join:<addr>|loopback
-    puppet_install(rt);  // co-op puppet trampolines
+    shared_world_install(rt);  // co-op trampolines
     // Registrar module_start como uid 1 (por si acaso).  En el PSP real el
     // module_start es un thread del kernel; aquí no estaba en la tabla, así que
     // su `jal 0x00000000` no encontraba el uid y hacía un switch sin completar.

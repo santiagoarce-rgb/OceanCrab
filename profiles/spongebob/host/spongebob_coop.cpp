@@ -1,7 +1,10 @@
 #include "spongebob_coop.hpp"
 
+#include "display_window.hpp"
 #include "game/spongebob_player.hpp"
+#include "spongebob_input_script.hpp"
 #include "spongebob_puppet.hpp"
+#include "spongebob_render_config.hpp"
 #include "spongebob_world.hpp"
 
 #include <array>
@@ -213,6 +216,7 @@ const char *coop_role_name(CoopRole role) noexcept {
     case CoopRole::Host: return "host";
     case CoopRole::Join: return "join";
     case CoopRole::Loopback: return "loopback";
+    case CoopRole::Local: return "local";
     default: return "off";
     }
 }
@@ -222,6 +226,10 @@ bool coop_start(CoopRole role, const std::string &address, std::uint16_t port, c
     g_status = CoopStatus{};
     g_status.role = role;
     if (role == CoopRole::Off) return true;
+    if (role == CoopRole::Local) {
+        std::cerr << "[coop] local co-op on: player 2 joins at the next level load\n";
+        return true;
+    }
     if (!name.empty()) g_name = name;
 #ifdef _WIN32
     static const bool wsa = [] { WSADATA data; return WSAStartup(MAKEWORD(2, 2), &data) == 0; }();
@@ -308,6 +316,17 @@ const CoopStatus &coop_status() { return g_status; }
 
 PuppetTarget coop_puppet_target() {
     PuppetTarget target;
+    if (g_status.role == CoopRole::Local) {
+        static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT2"));
+        HostInputState input = display_window_input_player2();
+        apply_input_script(script, world_frame(), input.buttons, input.analog_x, input.analog_y);
+        target.active = target.local = true;
+        // Start pauses and L/R turn the (shared) camera: player 1 only.
+        target.held_buttons = input.buttons & (0x00F0u /* d-pad */ | 0xF000u /* face buttons */);
+        target.stick[0] = static_cast<float>(input.analog_x - 128) / 127.0f;
+        target.stick[1] = static_cast<float>(128 - input.analog_y) / 127.0f;
+        return target;
+    }
     target.active = g_status.peer_connected && g_status.remote_has_player && g_status.same_level;
     std::copy(g_remote.matrix + 12, g_remote.matrix + 15, target.position);
     target.held_buttons = g_remote.buttons;
@@ -318,6 +337,7 @@ void coop_start_from_environment() {
     std::string spec;
     if (const char *env = std::getenv("PSPRECOMP_COOP")) spec = env;
     else if (std::getenv("PSPRECOMP_PUPPET_TEST") != nullptr) spec = "loopback";
+    else if (spongebob_render_configuration().coop.local) spec = "local";
     if (spec.empty()) return;
     // host[:port] | join:<address>[:port] | loopback
     const std::size_t colon = spec.find(':');
@@ -334,10 +354,12 @@ void coop_start_from_environment() {
             rest.resize(port_colon);
         }
         coop_start(CoopRole::Join, rest.empty() ? "127.0.0.1" : rest, port, "Guest");
+    } else if (mode == "local") {
+        coop_start(CoopRole::Local, {}, 0u, {});
     } else if (mode == "loopback") {
         coop_start(CoopRole::Loopback, {}, 0u, "Loopback");
     } else {
-        std::cerr << "[coop] PSPRECOMP_COOP: expected host[:port], join:<address>[:port] or loopback\n";
+        std::cerr << "[coop] PSPRECOMP_COOP: expected host[:port], join:<address>[:port], loopback or local\n";
     }
 }
 
