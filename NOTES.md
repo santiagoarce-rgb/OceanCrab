@@ -835,3 +835,23 @@ Otros pendientes:
 - `PSPRECOMP_FRAME_PROFILE` ahora da también el peor cuadro y los tardíos (> 20 ms).
 - Ojo: `PSPRECOMP_GE_PARALLEL_VERTEX_DECODE` (heredado) se cae al arrancar; `RowWorkerPool` tiene una carrera al variar
   el número de participantes (un hilo tardío puede descontar `pending_` dos veces). Sigue apagado.
+
+## Sesión 2026-12-10 (2) — 🎮 co-op local (dos controles, una pantalla)
+
+- **Uso**: `PSPRECOMP_COOP=local` o F1 › Co-op › Local co-op; el jugador 2 entra en la siguiente carga de nivel. Con un
+  mando, es del jugador 2 y el 1 usa el teclado; con dos, en orden de conexión (`Swap controllers` los invierte).
+  `local@<cuadro>` lo enciende a mitad de una grabación y `PSPRECOMP_INPUT_SCRIPT2` es el guion del jugador 2.
+- **Entrada**: cambiar el pad de `CPSPController` (sesión 17) no servía, el puppet copiaba al jugador 1. Los botones viven en
+  `CInputMgr` (`*0x08A825C8`: palabras `+0x80..+0xAC`, stick `+0x110/+0x114`) y los lee `CSpongeBobEnt::vfunc_39`, que se
+  llama como acción de física por la **vtable secundaria** en `ent+0x454` (Bob `0x08A74A38`, enemigos `0x08A74B34`), slot 3.
+- **"El jugador"** se busca en la sesión (`[0x08A82488]+0x124`, ~107 lecturas). `spongebob_shared_world.cpp` pone ahí al más
+  cercano mientras corren enemigos, objetos, tikis y trampas. Triggers y jefes siguen siendo solo del jugador 1.
+- **Cámara** (`CCameraStory::vfunc_02`, `0x0880B1B8`): sigue el punto medio y aleja las distancias de `.rodata` (`0x08A5C17C`,
+  `0x08A5C188`, `0x08A5C204/208`). Si el punto medio cae en una pared (`+0x1D0` < 1) sigue 3 s solo al jugador 1; si colapsa
+  sobre su objetivo no tiene dirección por donde salir, y se le da una.
+- **Correa**: el jugador 2 reaparece junto al 1 si se aleja > 12 o cae > 5. No puede morir.
+- El modo `offscreen` ignora los mandos conectados: un Pro Controller movía al jugador 2 en las pruebas.
+- **Verificado en headless** (hub y `sl01`): jugador 2 independiente, un enemigo le pega y él le quita vida, recoge monedas;
+  el jugador 1 vuelve al inicio con el 2 al lado. **Sin verificar**: mandos físicos, jefes, minijuegos, cinemáticas, fosos,
+  cambio de nivel jugando, y entre dos PCs.
+- Pendiente: con el jugador 2 muy adelante la cámara pica demasiado y el jugador 1 queda en el borde inferior.
