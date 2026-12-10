@@ -196,7 +196,10 @@ que marcarlos así.
 **Menú F1** (`host/spongebob_menu.cpp`, Dear ImGui v1.91.9b vía FetchContent, backend SDL_Renderer):
 guarda en `SpongebobNative.ini` junto al ejecutable (`save_spongebob_setting`). Ojo: ese es el
 .ini que el juego lee; `config/SpongeBobNative.ini` del repo NO se carga salvo con `PSPRECOMP_CONFIG`.
-Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Developer.
+Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Character | Co-op | Developer.
+- Character (`host/spongebob_appearance.cpp`, `[Appearance] Player1Skin = RRGGBB`…): colores por jugador. Repinta la
+  textura de 16 colores de Bob; a qué jugador toca cada draw se sabe por la posición.
+- Developer › Fly (F6, `host/spongebob_fly.cpp`, `PSPRECOMP_FLY=<cuadro>`): vuelo sin colisiones.
 - Settings › Audio: volumen maestro / juego / cinemáticas (`[Audio] Volume, GameVolume, VideoVolume,
   MuteWhenUnfocused`), aplicado en `audio_output_submit`.
 - Settings › Controls: cámara en vivo y remapeo de teclado (`host/spongebob_keymap.cpp`, `[Keyboard]
@@ -207,7 +210,7 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Devel
   `host/spongebob_world.cpp`), Textures (texturas del cuadro con Hide/Solo/Blink en vivo, vista previa y
   volcado; `host/spongebob_texture_inspector.cpp`), Game log (requiere `PSPRECOMP_GAME_LOG` o `[Diagnostics] CaptureGameLog`,
   al reiniciar) y visor de memoria. El menú corre en el hilo del guest: puede leer memoria directo.
-- `PSPRECOMP_MENU_OPEN=1|<panel>[,<ventana>...]` (paneles: graphics, audio, controls, game, cheats;
+- `PSPRECOMP_MENU_OPEN=1|<panel>[,<ventana>...]` (paneles: graphics, audio, controls, game, cheats, character, coop, developer;
   ventanas: stats, player, entities, log, memory, textures), `PSPRECOMP_WINDOW_SHOT=<bmp>`,
   `PSPRECOMP_WINDOW_SHOT_AT=<n>` (default 600) — probar el menú en headless.
 - **Pruebas headless sin ventana: `SDL_VIDEODRIVER=offscreen`** (si no, se abre una ventana real en el

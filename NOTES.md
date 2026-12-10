@@ -855,3 +855,15 @@ Otros pendientes:
   el jugador 1 vuelve al inicio con el 2 al lado. **Sin verificar**: mandos físicos, jefes, minijuegos, cinemáticas, fosos,
   cambio de nivel jugando, y entre dos PCs.
 - Pendiente: con el jugador 2 muy adelante la cámara pica demasiado y el jugador 1 queda en el borde inferior.
+
+## Sesión 2026-12-10 (3) — 🎨 colores por jugador y vuelo
+
+- **Colores** (`spongebob_appearance.cpp`): los dos Bob usan la misma textura (256×256, CLUT4, 16 colores exactos) en mallas
+  con `weight_count` 5 cuya matriz world es la de la entidad. Se reconoce al jugador por posición (historial de 4 cuadros),
+  y la textura decodificada se repinta y se guarda con su propia clave (`GeGpuDrawDescriptor::recolor`). El retrato del HUD
+  no cambia; el co-op online todavía no envía los colores.
+- **Vuelo** (`spongebob_fly.cpp`): se salta la acción de física de Bob (vtable secundaria `0x08A74A38` slot 3). El cuerpo rígido
+  sigue cayendo ~0.16 por cuadro, así que la posición la llevamos nosotros. La cámara salta su órbita y va directo a
+  `0x08808628`, que arma la vista desde ojo `+0x08` y objetivo `+0x84`. Si se apaga bajo el mapa, Bob cae sin fin (no hay
+  plano de muerte): para eso está "Back to where I took off".
+- Se quitó el "Show FPS" de Graphics: nunca se dibujaba.

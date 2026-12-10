@@ -6,13 +6,14 @@
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
 [![CI](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml/badge.svg)](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-0.10.0-blue)
 ![Status](https://img.shields.io/badge/status-completable-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Status](#status) · [Enhancements](#enhancements) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Controls](#controls) · [Roadmap](#roadmap) · [Contributing](CONTRIBUTING.md)
+[Status](#status) · [Enhancements](#enhancements) · [Co-op](#co-op) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Controls](#controls) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -22,7 +23,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 
 Ocean Crab takes your own decrypted copy of the game and turns its executable into a standalone native program. A small runtime stands in for the PSP's operating system and hardware. Graphics go through Vulkan, input and audio through SDL2.
 
-The long-term goal is a full PC port in the spirit of community projects such as Ship of Harkinian: enhancements, quality-of-life options, mod support and, eventually, **online co-op**.
+The long-term goal is a full PC port in the spirit of community projects such as Ship of Harkinian: enhancements, quality-of-life options, mod support and **co-op**.
 
 > [!IMPORTANT]
 > This repository contains **no game code or assets**. You need a legally obtained copy of the game and must decrypt the EBOOT yourself. See [Legal](#legal).
@@ -30,26 +31,28 @@ The long-term goal is a full PC port in the spirit of community projects such as
 ## Status
 
 > [!NOTE]
-> **Completable and enhanced.** The game boots, plays its Bink videos natively with sound and can be played from New Game to the ending credits, minigames included. On top of that it already renders well beyond the PSP: up to 6x internal resolution (1080p and more), MSAA, anisotropic filtering, and a draw distance up to 64x the original, all from an in-game **F1 menu**.
+> **Completable and enhanced.** The game boots, plays its Bink videos natively with sound and can be played from New Game to the ending credits, minigames included. On top of that it already renders well beyond the PSP: up to 6x internal resolution (1080p and more), MSAA, anisotropic filtering, a draw distance up to 64x the original and **60 FPS** (the PSP version is capped at about 38), all from an in-game **F1 menu**. A second player can join on the same screen.
 
 | Area | | Notes |
 |---|:---:|---|
 | Boot | ✅ | EBOOT loading and relocation, `module_start`, worker threads |
 | Threading | ✅ | Virtual scheduler with cooperative yield, kernel mutexes with timeouts; game threads switch without deadlocks |
 | Rendering | ✅ | GE display lists translated to Vulkan; 2D and 3D, texture-matrix animation (water, lava, skies), soft alpha blending, high internal resolutions |
-| Performance | ✅ | Pipelined GPU frames and cached readback: full speed at 1080p with 8x MSAA on a GTX 1650 laptop |
+| Performance | ✅ | Pipelined GPU frames and cached readback: steady 60 FPS at 1080p with 8x MSAA on a GTX 1650 laptop |
 | Audio | ✅ | Music and sound effects through `sceAudio` + SAS mixer; movie audio through `sceAudioOutput2` |
-| Input | ✅ | Keyboard and gamepads (SDL2) |
+| Input | ✅ | Keyboard (remappable) and up to two gamepads (SDL2) |
 | File I/O | ✅ | `sceIo*` streaming from your extracted `PSP_GAME/USRDIR` |
 | Menus | ✅ | Main menu, Story Mode, Credits, Options |
 | Gameplay | ✅ | Playable start to finish (levels, boss, ending, minigames) |
 | VFPU | 🚧 | Translated by the code generator; the instructions the Bink decoder uses all run. Remaining unlowered sites are being audited |
 | Bink videos | ✅ | Decoded natively, with correct colors and audio |
+| Local co-op | 🚧 | Playable; bosses and level events still follow player 1 only |
+| Saving | ❌ | **Progress is not saved yet** |
 
 ### Current investigation
 
-- **Saving.** Progress is not saved yet: the Memory Stick is emulated without writing to disk. This is the next priority.
-- **CPU cost.** Vertex processing (~5 ms per frame) is the next optimization target; it grows with very long draw distances.
+- **Saving.** Progress is not saved yet: the Memory Stick is emulated without writing to disk.
+- **Co-op.** Online play with a shared world is next.
 
 ## Enhancements
 
@@ -62,11 +65,22 @@ Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the ex
 | Anisotropic filtering | restart | Off up to 16x |
 | **Draw distance** | live | 1x (original) up to **64x**. Pushes out the far plane, the fog and the engine's entity culling, so distant scenery, objects and enemies stay visible. The PSP hid a lot of level detail behind fog |
 | Smooth scaling, aspect ratio, integer scaling | live | How the image is fitted to the window |
-| Fullscreen (F11), FPS counter | live | |
+| Fullscreen (F11) | live | |
+| **60 FPS** | live | Lifts the engine's own cap of about 38 FPS. Game speed is unchanged |
+| **Character colors** | live | F1 → Character: skin, spots, pants, tie and eyes of each player's SpongeBob, with presets |
+| Volume, keyboard mapping, game speed, pause | live | |
 
 The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid laptops).
 
 **Cheats** (F1 → Cheats), handy for testing: infinite health, infinite lives, moon jump (hold **J**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
+
+**Developer tools** (F1 → Developer): fly through walls to explore the levels (**F6**), frame statistics, player and enemy inspectors, texture viewer, engine log and memory viewer.
+
+## Co-op
+
+**Same screen.** Turn on F1 → Co-op → *Local co-op*; player 2 joins at the next level load. With one gamepad, player 2 gets it and player 1 uses the keyboard; with two, the first one connected is player 1. Both players move, fight and collect on their own, and the camera keeps both in view. Player 2 cannot die and returns to player 1 if left behind.
+
+**Online.** An early test: two PCs connect directly (UDP port 27450) and see each other as a second SpongeBob. Enemies and progress are not shared yet.
 
 ## How it works
 
@@ -176,6 +190,8 @@ Display, rendering and timing options live in [`profiles/spongebob/config/Sponge
 | R (hold + stick: orbit camera) | Right mouse button | RB / RT |
 | Start / Select | Esc / V | Start / Back |
 
+Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11** fullscreen, **J** moon jump, **Tab** turbo.
+
 ## Roadmap
 
 | Phase | | Goal |
@@ -183,8 +199,8 @@ Display, rendering and timing options live in [`profiles/spongebob/config/Sponge
 | Bring-up | ✅ | Boot, scheduler, timers, file I/O, rendering, audio, input, **playable start to finish** |
 | **1 · Correctness** | 🚧 | Done: VFPU translation, native Bink video and audio, real heap sizing, texture matrices, soft alpha, no workarounds. Left: audit the remaining unlowered VFPU sites, last texture glitches |
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
-| 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x. Left: widescreen, 60 FPS, post-processing, texture replacement, controller remapping, Lua mod support |
-| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: a second playable SpongeBob, UDP link between two PCs |
+| 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors. Left: widescreen, post-processing, texture replacement, gamepad remapping, Lua mod support |
+| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op (bosses and level events left), UDP link between two PCs |
 | 5 · Platforms | 🔭 | Windows and macOS builds |
 
 ## Project layout
