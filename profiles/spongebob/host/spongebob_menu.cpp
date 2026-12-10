@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 #include <string>
 
 namespace spongebob {
@@ -361,6 +362,71 @@ void coop_menu() {
                         static_cast<unsigned long long>(s.packets_dropped));
 }
 
+// Colors of each player's SpongeBob, applied live (spongebob_appearance.hpp).
+bool g_colors_unsaved = false;
+
+void save_colors() {
+    static constexpr std::array<const char *, kBodyPartCount> kKeys = {"Skin", "Spots", "Pants", "Tie", "Eyes"};
+    const auto &players = spongebob_render_configuration().appearance.players;
+    for (std::size_t player = 0u; player < 2u; ++player)
+        for (std::size_t part = 0u; part < kBodyPartCount; ++part) {
+            char text[8];
+            std::snprintf(text, sizeof text, "%06X", players[player][part]);
+            save_spongebob_setting("Appearance", "Player" + std::to_string(player + 1u) + kKeys[part], text);
+        }
+    g_colors_unsaved = false;
+}
+
+void character_menu() {
+    struct Preset { const char *name; PlayerColors colors; };
+    static constexpr std::array kPresets = {
+        Preset{"Original", kOriginalColors},
+        Preset{"Blueberry", {0x5AA9FFu, 0x1F5FC4u, 0x23306Bu, 0xFFC83Du, 0x9B6BFFu}},
+        Preset{"Bubblegum", {0xFF9AD5u, 0xE0559Fu, 0x7A3FA8u, 0x40D9E0u, 0x59C36Au}},
+        Preset{"Lime", {0x8DF06Au, 0x2FA84Fu, 0x3A4A5Cu, 0xFF8A1Fu, 0xB5541Cu}},
+        Preset{"Lava", {0xFF5A3Cu, 0xA81818u, 0x2B2B2Bu, 0xFFD21Fu, 0xFFB000u}},
+        Preset{"Grape", {0xB58CFFu, 0x6A3FC0u, 0x2F6B4Fu, 0xF2F24Au, 0xFF5FA8u}},
+        Preset{"Ghost", {0xEEF4FFu, 0xB4C4DDu, 0x8A93A6u, 0x6FD3FFu, 0xFF4A4Au}},
+        Preset{"Midnight", {0x3A3F5Cu, 0x1D2036u, 0x6B1F3Au, 0xE8E8E8u, 0xFFE23Du}}};
+    static constexpr std::array<const char *, kBodyPartCount> kLabels = {"Skin", "Spots", "Pants", "Tie", "Eyes"};
+    auto &players = spongebob_render_configuration_mutable().appearance.players;
+    for (std::size_t player = 0u; player < 2u; ++player) {
+        PlayerColors &colors = players[player];
+        ImGui::PushID(static_cast<int>(player));
+        ImGui::SeparatorText(player == 0u ? "Player 1" : "Player 2 (co-op)");
+        const Preset *current = nullptr;
+        for (const Preset &preset : kPresets)
+            if (preset.colors == colors) current = &preset;
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::BeginCombo("##preset", current != nullptr ? current->name : "Custom")) {
+            for (const Preset &preset : kPresets)
+                if (ImGui::Selectable(preset.name, &preset == current)) {
+                    colors = preset.colors;
+                    g_colors_unsaved = true;
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Random")) {
+            static std::mt19937 rng{std::random_device{}()};
+            for (std::uint32_t &color : colors) color = rng() & 0xFFFFFFu;
+            g_colors_unsaved = true;
+        }
+        for (std::size_t part = 0u; part < kBodyPartCount; ++part) {
+            float rgb[3];
+            for (int i = 0; i < 3; ++i) rgb[i] = static_cast<float>((colors[part] >> (16 - i * 8)) & 0xFFu) / 255.0f;
+            if (ImGui::ColorEdit3(kLabels[part], rgb, ImGuiColorEditFlags_NoInputs)) {
+                colors[part] = 0u;
+                for (int i = 0; i < 3; ++i)
+                    colors[part] |= static_cast<std::uint32_t>(std::clamp(rgb[i], 0.0f, 1.0f) * 255.0f + 0.5f) << (16 - i * 8);
+                g_colors_unsaved = true;
+            }
+            if (part + 1u < kBodyPartCount) ImGui::SameLine();
+        }
+        ImGui::PopID();
+    }
+}
+
 void cheats_menu() {
     CheatState &c = cheats();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -434,6 +500,10 @@ void draw_menu_bar() {
     }
     if (ImGui::BeginMenu("Cheats")) {
         cheats_menu();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Character")) {
+        character_menu();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Co-op")) {
@@ -568,6 +638,7 @@ void menu_render() {
             else if (g_debug_panel == "game") game_menu();
             else if (g_debug_panel == "coop") coop_menu();
             else if (g_debug_panel == "cheats") cheats_menu();
+            else if (g_debug_panel == "character") character_menu();
             else if (g_debug_panel == "developer") tools_menu();
         }
         ImGui::End();
@@ -575,6 +646,7 @@ void menu_render() {
     }
     if (!g_controls_drawn) g_capture_action = -1;  // the panel closed while waiting for a key
     g_controls_drawn = false;
+    if (g_colors_unsaved && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) save_colors();
     ImGui::Render();
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), g_renderer);
 }

@@ -3,6 +3,7 @@
 #include "ge_diag.hpp"
 #include "ge_vertex_jobs.hpp"
 #include "spongebob_controls.hpp"
+#include "spongebob_appearance.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_texture_inspector.hpp"
 
@@ -4265,6 +4266,9 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
                 gpu_draw.clut_checksum = checksum;
             }
         }
+        // F1 > Character: skinned meshes standing where a player is.
+        gpu_draw.recolor = layout.weight_count > 1u && gpu_draw.texture_enabled
+            ? appearance_for_draw(memory, transform.world[9], transform.world[10], transform.world[11]) : 0u;
         ge_gpu_backend_prepare_texture_keys(gpu_draw);
         gpu_draw.texture_content_signature = 0u;
         if (gpu_draw.texture_enabled && ge_gpu_backend_texture_signature_needed(gpu_draw)) {
@@ -4364,6 +4368,7 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             }
             offset += bytes;
         }
+        if (all && gpu_draw.recolor != 0u) appearance_recolor(decoded);
         // PSPRECOMP_GE_DUMP_TEXTURE=<addr>[,dir]: write the decoded level-0 RGBA of
         // that texture (each distinct upload, up to 8) as PAM files for inspection.
         static const char *dump_texture_env = std::getenv("PSPRECOMP_GE_DUMP_TEXTURE");

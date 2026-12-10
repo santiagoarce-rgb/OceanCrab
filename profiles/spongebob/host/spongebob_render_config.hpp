@@ -1,5 +1,7 @@
 #pragma once
 
+#include "spongebob_appearance.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -156,6 +158,7 @@ struct SpongebobConfiguration {
     RenderingConfiguration rendering{};
     AudioConfiguration audio{};
     TimingConfiguration timing{};
+    AppearanceConfiguration appearance{};
     DiagnosticsConfiguration diagnostics{};
     WidescreenConfiguration widescreen{};
     CoopConfiguration coop{};

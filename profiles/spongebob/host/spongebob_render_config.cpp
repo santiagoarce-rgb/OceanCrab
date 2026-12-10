@@ -638,6 +638,20 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
             apply_controls_key(config, key, value, line_number);
         else if (section == "keyboard")
             config.controls.keyboard.emplace_back(key, value);
+        else if (section == "appearance") {
+            // Player1Skin = RRGGBB, ... (F1 > Character)
+            static constexpr std::array<const char *, kBodyPartCount> kParts = {"skin", "spots", "pants", "tie", "eyes"};
+            for (std::size_t player = 0u; player < 2u; ++player)
+                for (std::size_t part = 0u; part < kBodyPartCount; ++part) {
+                    if (key != "player" + std::to_string(player + 1u) + kParts[part]) continue;
+                    char *end = nullptr;
+                    const std::string digits = !value.empty() && value.front() == '#' ? value.substr(1u) : value;
+                    const unsigned long color = std::strtoul(digits.c_str(), &end, 16);
+                    if (digits.size() == 6u && *end == '\0')
+                        config.appearance.players[player][part] = static_cast<std::uint32_t>(color);
+                    else warning(config, line_number, "Appearance colors look like FFF36B");
+                }
+        }
         else if (section == "coop") {
             if (key == "name") config.coop.name = value.substr(0u, 15u);
             else if (key == "address") config.coop.address = value;

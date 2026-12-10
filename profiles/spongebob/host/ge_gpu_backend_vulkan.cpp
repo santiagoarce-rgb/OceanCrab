@@ -233,6 +233,7 @@ std::uint64_t texture_key(const GeGpuDrawDescriptor &draw) noexcept {
     key = hash_mix(key, draw.clut_mask);
     key = hash_mix(key, draw.clut_start);
     key = hash_mix(key, draw.clut_checksum);
+    if (draw.recolor != 0u) key = hash_mix(key, draw.recolor);
     key = hash_mix(key, static_cast<std::uint64_t>(draw.texture_swizzled));
     key = hash_mix(key, static_cast<std::uint64_t>(draw.texture_min_linear));
     key = hash_mix(key, static_cast<std::uint64_t>(draw.texture_mag_linear));

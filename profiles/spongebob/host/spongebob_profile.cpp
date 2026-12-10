@@ -18,6 +18,7 @@
 #include "spongebob_guest_call.hpp"
 #include "spongebob_input_script.hpp"
 #include "spongebob_shared_world.hpp"
+#include "spongebob_appearance.hpp"
 #include "spongebob_fly.hpp"
 #include "spongebob_puppet.hpp"
 #include "game/spongebob_enemy.hpp"
@@ -2459,6 +2460,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
             last_tick_us = virtual_time_us;
             fly_tick(rt.memory(), last_pad_buttons, last_pad_lx, last_pad_ly, dt);
         }
+        appearance_tick(rt.memory(), game::find_player(rt.memory()), puppet_status().entity);
         shared_world_tick(rt, puppet_status().entity, coop_status().role == CoopRole::Local);
         if (coop_status().role == CoopRole::Local && frame_present_count % (std::getenv("PSPRECOMP_PLAYER_LOG") != nullptr ? 30u : 300u) == 0u) {
             const SharedWorldStatus &shared = shared_world_status();

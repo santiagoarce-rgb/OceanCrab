@@ -38,6 +38,7 @@ struct GeGpuDrawDescriptor {
     std::uint32_t clut_start{};
     std::uint32_t clut_checksum{};
     std::uint64_t texture_content_signature{};
+    std::uint64_t recolor{};  // spongebob_appearance.hpp; 0 = original colors
     std::uint64_t texture_cache_key_hint{};
     std::uint64_t texture_image_key_hint{};
     bool texture_swizzled{};
