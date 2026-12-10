@@ -46,3 +46,6 @@ tmp/
 profiles/*/generated/
 !profiles/*/generated/generated_units.hpp
 dumps/
+
+# Input recordings
+/*.bin
