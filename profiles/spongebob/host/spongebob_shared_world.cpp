@@ -3,6 +3,8 @@
 #include "game/spongebob_camera.hpp"
 #include "game/spongebob_enemy.hpp"
 #include "game/spongebob_player.hpp"
+#include "spongebob_cheats.hpp"
+#include "spongebob_fly.hpp"
 #include "spongebob_puppet.hpp"
 
 #include <array>
@@ -23,6 +25,7 @@ constexpr std::uint32_t kActionSlot = 3u;
 constexpr std::uint32_t kPlayerActionVtable = 0x08A74A38u;  // CSpongeBobEnt
 constexpr std::uint32_t kEnemyActionVtable = 0x08A74B34u;   // CStdEnemyEnt
 constexpr std::uint32_t kCameraUpdateSlot = 2u;  // CCameraStory::vfunc_02(f12 = dt)
+constexpr std::uint32_t kCameraCommit = 0x08808628u;  // its last step: view from the eye and target
 constexpr std::uint32_t kCameraFollowed = 0x184u;  // CCameraStory: entity it follows (ref-counted)
 // How far behind (3.0) and above (0.9) its target the camera sits: .rodata
 // floats of the orbit and follow modes, scaled to zoom out.
@@ -152,6 +155,12 @@ void update_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) 
     auto &mem = rt.memory();
     const std::uint32_t entity = ctx.gpr[4] - kHooks[index].offset;
     const std::uint32_t player = g::find_player(mem);
+    // Fly: no walking, gravity or collision for player 1 (spongebob_fly.hpp).
+    if (entity == player && player != 0u && kHooks[index].vtable == kPlayerActionVtable && fly_active()) {
+        ctx.set_gpr(2, 0u);
+        ctx.pc = ctx.gpr[31];
+        return;
+    }
     const bool for_player2 =
         puppet_valid(mem) && player != 0u && player != g_puppet && entity != player &&
         (entity == g_puppet || (g_local && distance2(mem, entity, g_puppet) < distance2(mem, entity, player)));
@@ -170,6 +179,10 @@ void update_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) 
 void camera_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
     auto &mem = rt.memory();
     const std::uint32_t player = g::find_player(mem);
+    if (mem.load32(ctx.gpr[4] + kCameraFollowed) == player && fly_camera(mem, ctx.gpr[4], player)) {
+        ctx.pc = kCameraCommit;
+        return;
+    }
     const bool both = g_local && puppet_valid(mem) && player != 0u &&
                       mem.load32(ctx.gpr[4] + kCameraFollowed) == player;
     // Ease the offset so a teleporting player does not jerk the camera.
@@ -263,7 +276,7 @@ void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool local)
     auto &mem = rt.memory();
     g_puppet = puppet;
     g_local = local;
-    if (puppet == 0u) return;
+    if (puppet == 0u && !cheats().fly) return;
     // Point the slots at the trampolines (they pass straight through when there
     // is no second player, so they can stay).
     for (std::uint32_t i = 0u; i < kHooks.size(); ++i) {

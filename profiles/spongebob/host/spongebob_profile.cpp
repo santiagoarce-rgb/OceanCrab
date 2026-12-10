@@ -18,6 +18,7 @@
 #include "spongebob_guest_call.hpp"
 #include "spongebob_input_script.hpp"
 #include "spongebob_shared_world.hpp"
+#include "spongebob_fly.hpp"
 #include "spongebob_puppet.hpp"
 #include "game/spongebob_enemy.hpp"
 
@@ -2446,6 +2447,18 @@ void register_display_hle(psprecomp::Runtime &rt) {
         object_record_tick(rt);
         coop_tick(rt, frame_present_count, last_pad_buttons);
         puppet_tick(rt, ctx, frame_present_count, coop_status().role != CoopRole::Off, coop_puppet_target());
+        {
+            // PSPRECOMP_FLY=<frame>: start flying there (headless runs).
+            static const std::uint64_t fly_from = [] {
+                const char *text = std::getenv("PSPRECOMP_FLY");
+                return text != nullptr ? std::strtoull(text, nullptr, 0) : 0ull;
+            }();
+            if (fly_from != 0u && frame_present_count == fly_from) cheats().fly = true;
+            static std::uint64_t last_tick_us = virtual_time_us;
+            const float dt = std::min(static_cast<float>(virtual_time_us - last_tick_us) * 1e-6f, 0.1f);
+            last_tick_us = virtual_time_us;
+            fly_tick(rt.memory(), last_pad_buttons, last_pad_lx, last_pad_ly, dt);
+        }
         shared_world_tick(rt, puppet_status().entity, coop_status().role == CoopRole::Local);
         if (coop_status().role == CoopRole::Local && frame_present_count % (std::getenv("PSPRECOMP_PLAYER_LOG") != nullptr ? 30u : 300u) == 0u) {
             const SharedWorldStatus &shared = shared_world_status();

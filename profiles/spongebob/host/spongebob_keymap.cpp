@@ -138,7 +138,7 @@ bool key_action_down(KeyAction action) noexcept {
 
 bool key_reserved_by_host(SDL_Scancode scancode) noexcept {
     switch (scancode) {
-    case SDL_SCANCODE_F1: case SDL_SCANCODE_F5: case SDL_SCANCODE_F7: case SDL_SCANCODE_F11:
+    case SDL_SCANCODE_F1: case SDL_SCANCODE_F5: case SDL_SCANCODE_F6: case SDL_SCANCODE_F7: case SDL_SCANCODE_F11:
     case SDL_SCANCODE_J: case SDL_SCANCODE_TAB:
         return true;
     default:

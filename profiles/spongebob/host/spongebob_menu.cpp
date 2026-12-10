@@ -219,7 +219,7 @@ void controls_menu() {
                 if (!waiting && key_reserved_by_host(code)) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "!");
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also used by the host (F1/F5/F7/F11/J/Tab)");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also used by the host (F1/F5/F6/F7/F11/J/Tab)");
                 }
             }
         }
@@ -538,6 +538,7 @@ void menu_handle_event(const SDL_Event &event) {
         case SDL_SCANCODE_J: cheats().moon_jump_held = down; break;
         case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
+        case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;
         case SDL_SCANCODE_F7: if (down && event.key.repeat == 0) cheats().load_position_request = true; break;
         default: break;
         }
@@ -567,6 +568,7 @@ void menu_render() {
             else if (g_debug_panel == "game") game_menu();
             else if (g_debug_panel == "coop") coop_menu();
             else if (g_debug_panel == "cheats") cheats_menu();
+            else if (g_debug_panel == "developer") tools_menu();
         }
         ImGui::End();
         if (!keep) g_debug_panel.clear();

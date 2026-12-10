@@ -8,6 +8,7 @@
 #include "game/spongebob_enemy.hpp"
 #include "game/spongebob_player.hpp"
 #include "spongebob_cheats.hpp"
+#include "spongebob_fly.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_stats.hpp"
 #include "spongebob_symbols.hpp"
@@ -373,6 +374,19 @@ void memory_window() {
 }  // namespace
 
 void tools_menu() {
+    CheatState &c = cheats();
+    bool fly = c.fly.load();
+    if (ImGui::Checkbox("Fly through walls (F6)", &fly)) c.fly = fly;
+    if (fly) {
+        int speed = static_cast<int>(c.fly_speed.load());
+        ImGui::SetNextItemWidth(200.0f);
+        if (ImGui::SliderInt("Fly speed", &speed, 1, 60)) c.fly_speed = static_cast<std::uint32_t>(speed);
+        ImGui::TextDisabled("Move: stick. Up / down: Cross / Square. Faster: Circle.");
+        ImGui::TextDisabled("Look: mouse, right stick, D-pad, or hold R + stick.");
+    }
+    if (const float *start = fly_start(); start != nullptr && ImGui::Button("Back to where I took off"))
+        request_teleport(start[0], start[1], start[2]);
+    ImGui::Separator();
     if (ImGui::Checkbox("Stats overlay", &g_show_stats)) frame_stats_set_live(g_show_stats);
     ImGui::SameLine();
     ImGui::TextDisabled("(stays visible with the menu closed)");

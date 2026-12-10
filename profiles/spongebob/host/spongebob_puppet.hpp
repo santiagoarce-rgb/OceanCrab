@@ -53,4 +53,7 @@ void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &calle
 
 [[nodiscard]] const PuppetStatus &puppet_status();
 
+// Move a CSpongeBobEnt: writes every copy of its position the engine keeps.
+void set_entity_position(psprecomp::GuestMemory &mem, std::uint32_t entity, const float xyz[3]);
+
 }  // namespace spongebob

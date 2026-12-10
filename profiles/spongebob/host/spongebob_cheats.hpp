@@ -16,6 +16,8 @@ struct CheatState {
     std::atomic<bool> turbo_enabled{true};       // Tab held = no frame pacing
     std::atomic<std::uint32_t> move_speed_percent{100u};  // scales the player's horizontal movement
     std::atomic<bool> one_hit_kills{false};      // enemies keep 1 health point
+    std::atomic<bool> fly{false};                // F6: fly / no-clip (Developer)
+    std::atomic<std::uint32_t> fly_speed{8u};    // units per second
     // One-shot edits from the menu (-1 = none).
     std::atomic<std::int64_t> set_lives_request{-1};
     std::atomic<std::int64_t> set_score_request{-1};

@@ -63,22 +63,6 @@ bool puppet_alive(const psprecomp::GuestMemory &mem, std::uint32_t player) {
     return g_puppet != 0u && g_puppet != player && mem.load32(g_puppet) == g::kSpongeBobEntVtable;
 }
 
-// Same copies the cheats' teleport writes (entity matrices, position copies,
-// physics body), so physics does not snap it back.
-void set_position(psprecomp::GuestMemory &mem, std::uint32_t entity, const float xyz[3]) {
-    for (std::uint32_t i = 0u; i < 3u; ++i) {
-        mem.store32(entity + g::player::kWorldMatrix + (12u + i) * 4u, bits(xyz[i]));
-        mem.store32(entity + g::player::kRenderMatrix + (12u + i) * 4u, bits(xyz[i]));
-        mem.store32(entity + g::player::kPositionCopy + i * 4u, bits(xyz[i]));
-        mem.store32(entity + g::player::kPreviousPosition + i * 4u, bits(xyz[i]));
-        mem.store32(entity + g::player::kVelocity + i * 4u, 0u);
-    }
-    if (const std::uint32_t body = mem.load32(entity + g::player::kRigidBody);
-        body != 0u && mem.raw_pointer(body, 0x200u) != nullptr)
-        for (const std::uint32_t copy : g::rigid_body::kPositionCopies)
-            for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(body + copy + i * 4u, bits(xyz[i]));
-}
-
 bool spawn(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std::uint32_t player) {
     auto &mem = rt.memory();
     const std::uint32_t session = mem.load32(g::kGameSessionPtr);
@@ -104,12 +88,28 @@ bool spawn(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std
     // Start beside the player (it is created at the origin).
     float start[3] = {f32(mem, player + g::player::kPosition) + 1.5f, f32(mem, player + g::player::kPosition + 4u),
                       f32(mem, player + g::player::kPosition + 8u)};
-    set_position(mem, entity, start);
+    set_entity_position(mem, entity, start);
     std::cerr << "[puppet] spawned CSpongeBobEnt 0x" << std::hex << entity << std::dec << " for the remote player\n";
     return true;
 }
 
 }  // namespace
+
+// Same copies the cheats' teleport writes (entity matrices, position copies,
+// physics body), so physics does not snap it back.
+void set_entity_position(psprecomp::GuestMemory &mem, std::uint32_t entity, const float xyz[3]) {
+    for (std::uint32_t i = 0u; i < 3u; ++i) {
+        mem.store32(entity + g::player::kWorldMatrix + (12u + i) * 4u, bits(xyz[i]));
+        mem.store32(entity + g::player::kRenderMatrix + (12u + i) * 4u, bits(xyz[i]));
+        mem.store32(entity + g::player::kPositionCopy + i * 4u, bits(xyz[i]));
+        mem.store32(entity + g::player::kPreviousPosition + i * 4u, bits(xyz[i]));
+        mem.store32(entity + g::player::kVelocity + i * 4u, 0u);
+    }
+    if (const std::uint32_t body = mem.load32(entity + g::player::kRigidBody);
+        body != 0u && mem.raw_pointer(body, 0x200u) != nullptr)
+        for (const std::uint32_t copy : g::rigid_body::kPositionCopies)
+            for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(body + copy + i * 4u, bits(xyz[i]));
+}
 
 PuppetInput puppet_input(const psprecomp::GuestMemory &mem) {
     PuppetInput input;
@@ -174,7 +174,7 @@ void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &calle
         const float dz = here[2] - f32(mem, g_puppet + g::player::kPosition + 8u);
         g_status.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
         if (g_status.distance > kLeashDistance || dy > kLeashBelow) {
-            set_position(mem, g_puppet, here);
+            set_entity_position(mem, g_puppet, here);
             ++g_status.teleports;
         }
     } else if (target.active) {
@@ -182,7 +182,7 @@ void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &calle
         const float dy = target.position[1] - f32(mem, g_puppet + g::player::kPosition + 4u);
         const float dz = target.position[2] - f32(mem, g_puppet + g::player::kPosition + 8u);
         if (dx * dx + dy * dy + dz * dz > kTeleportDistance * kTeleportDistance) {
-            set_position(mem, g_puppet, target.position);
+            set_entity_position(mem, g_puppet, target.position);
             ++g_status.teleports;
         }
     }
