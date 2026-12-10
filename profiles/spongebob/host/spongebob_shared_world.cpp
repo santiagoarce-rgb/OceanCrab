@@ -27,6 +27,11 @@ constexpr std::uint32_t kCameraFollowed = 0x184u;  // CCameraStory: entity it fo
 // How far behind (3.0) and above (0.9) its target the camera sits: .rodata
 // floats of the orbit and follow modes, scaled to zoom out.
 constexpr std::array<std::uint32_t, 4> kCameraDistances = {0x08A5C17Cu, 0x08A5C188u, 0x08A5C204u, 0x08A5C208u};
+// When the camera gets squeezed this close (the midpoint is inside a wall:
+// the players stand on both sides of it), follow player 1 alone for a while.
+constexpr float kSqueezedDistance = 1.0f;
+constexpr float kStuckDistance = 0.3f;
+constexpr float kSoloSeconds = 3.0f;
 constexpr float kZoomPerUnit = 0.27f;  // extra distance (x normal) per unit between the players
 constexpr std::uint32_t kEntityPosition = 0x54u;   // CWEntity: float x,y,z
 
@@ -57,6 +62,7 @@ std::uint32_t g_original_camera = 0u;
 std::uint32_t g_puppet = 0u;
 bool g_local = false;
 float g_camera_offset[3] = {};  // smoothed, from player 1 towards the midpoint
+float g_solo_left = 0.0f;       // seconds left following player 1 alone
 SharedWorldStatus g_status;
 
 // CInputMgr (*kInputMgrPtr): the pad as the game sees it, filled by events. One
@@ -168,10 +174,20 @@ void camera_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) 
                       mem.load32(ctx.gpr[4] + kCameraFollowed) == player;
     // Ease the offset so a teleporting player does not jerk the camera.
     const float dt = std::fmin(std::fmax(ctx.fpr[12], 0.0f), 0.1f);
+    if (both && f32(mem, ctx.gpr[4] + g::camera::kOrbitDistance) < kSqueezedDistance) g_solo_left = kSoloSeconds;
+    g_solo_left = std::fmax(g_solo_left - dt, 0.0f);
+    // Squeezed all the way onto its target the camera has no direction left to
+    // back out along, and stays there until player 1 walks: give it one.
+    if (both && f32(mem, ctx.gpr[4] + g::camera::kOrbitDistance) < kStuckDistance) {
+        constexpr float kBack[3] = {0.0f, 0.9f, 3.0f};
+        for (std::uint32_t i = 0u; i < 3u; ++i)
+            store_f32(mem, ctx.gpr[4] + g::camera::kEyeCopy + i * 4u,
+                      f32(mem, ctx.gpr[4] + g::camera::kTargetCopy + i * 4u) + kBack[i]);
+    }
     const float blend = 1.0f - std::exp(-6.0f * dt);
     float length2 = 0.0f;
     for (std::uint32_t i = 0u; i < 3u; ++i) {
-        const float wanted = both ? 0.5f * (f32(mem, g_puppet + kEntityPosition + i * 4u) -
+        const float wanted = both && g_solo_left == 0.0f ? 0.5f * (f32(mem, g_puppet + kEntityPosition + i * 4u) -
                                             f32(mem, player + kEntityPosition + i * 4u))
                                   : 0.0f;
         g_camera_offset[i] += (wanted - g_camera_offset[i]) * blend;
