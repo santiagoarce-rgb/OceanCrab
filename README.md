@@ -184,7 +184,7 @@ Display, rendering and timing options live in [`profiles/spongebob/config/Sponge
 | **1 · Correctness** | 🚧 | Done: VFPU translation, native Bink video and audio, real heap sizing, texture matrices, soft alpha, no workarounds. Left: audit the remaining unlowered VFPU sites, last texture glitches |
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
 | 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x. Left: widescreen, 60 FPS, post-processing, texture replacement, controller remapping, Lua mod support |
-| 4 · Co-op | 🚧 | Done: a game character driven from native code (puppet test). Left: networking (Anchor-style relay), remote players, shared progress, then enemies and bosses |
+| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: a second playable SpongeBob, UDP link between two PCs |
 | 5 · Platforms | 🔭 | Windows and macOS builds |
 
 ## Project layout

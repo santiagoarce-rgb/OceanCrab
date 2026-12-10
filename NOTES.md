@@ -806,6 +806,14 @@ headless **sin ventana** (`SDL_VIDEODRIVER=offscreen`; antes cada prueba abría 
   cuadros en vuelo) que afectaría a texturas que cambian de verdad cada cuadro.
 
 ## Próxima sesión
+**Plan de co-op (decidido por el usuario el 2026-12-10), en este orden:**
+1. **Co-op local**: dos controles, una pantalla (rama `feat/local-coop`).
+2. **Online de mundo compartido**: progreso (requiere guardado real), enemigos (los lleva la PC del jugador
+   más cercano, como sm64coopdx) y al final jefes.
+3. **Ad hoc original** de los minijuegos: el EBOOT trae sala y cliente/anfitrión (`Mini::CModeLobby`,
+   `CPSPAdhoc`, `CNetHelper`); faltan los 19 imports `sceNet*`/`sceNetAdhoc*`.
+
+Otros pendientes:
 0. **Guardado real** (Memory Stick a disco): hoy no persiste nada.
 1. Carrera latente al re-subir texturas por cuadro en Vulkan (ver sesión 18).
 2. Fase 2: simbolización con ayuda de `PSPRECOMP_GAME_LOG`.
