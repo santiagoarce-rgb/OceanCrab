@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -88,6 +89,9 @@ void close_pad(SDL_JoystickID id) noexcept {
 
 void open_pad(int device_index) noexcept {
     if (!SDL_IsGameController(device_index)) return;
+    // Headless tests must not react to a controller plugged into this computer.
+    const char *const video = SDL_GetCurrentVideoDriver();
+    if (video != nullptr && std::string_view(video) == "offscreen") return;
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device_index);
     for (SDL_GameController *pad : g_pads)  // SDL also announces pads already open at startup
         if (pad != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) return;
