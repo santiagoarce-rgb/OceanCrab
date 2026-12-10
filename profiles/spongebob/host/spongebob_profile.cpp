@@ -153,8 +153,13 @@ struct FrameProfile {
     std::uint64_t ge_ns{}, finish_ns{}, present_ns{}, sleep_ns{}, frames{};
     std::uint64_t ge_commands{}, ge_runs{}, ge_prim_ns{};
     std::chrono::steady_clock::time_point window_start{std::chrono::steady_clock::now()};
+    // Stability: the average hides stutter, so keep the worst frame and how
+    // many missed the 60 Hz slot. last_tick outlives the window reset.
+    double worst_ms{};
+    std::uint64_t late{};
 };
 FrameProfile frame_profile;
+std::chrono::steady_clock::time_point frame_profile_last_tick{};
 // F1 > Developer > Stats overlay: collect even without PSPRECOMP_FRAME_PROFILE.
 bool frame_stats_live = false;
 FrameStats last_frame_stats{};
@@ -172,6 +177,13 @@ struct ProfileScope {
 };
 void frame_profile_tick() {
     if (!frame_profile_active()) return;
+    const auto tick = std::chrono::steady_clock::now();
+    if (frame_profile_last_tick.time_since_epoch().count() != 0) {
+        const double ms = std::chrono::duration<double, std::milli>(tick - frame_profile_last_tick).count();
+        frame_profile.worst_ms = std::max(frame_profile.worst_ms, ms);
+        if (ms > 20.0) ++frame_profile.late;
+    }
+    frame_profile_last_tick = tick;
     // Printing averages 120 frames; the overlay alone refreshes every 30.
     if (++frame_profile.frames < (frame_profile.enabled ? 120u : 30u)) return;
     const auto now = std::chrono::steady_clock::now();
@@ -197,11 +209,12 @@ void frame_profile_tick() {
     char line[400];
     std::snprintf(line, sizeof line,
                   "[frame-profile] %.2f ms/frame (%.0f fps): game %.2f | ge-lists %.2f | vulkan+readback %.2f | "
-                  "present %.2f | pacing-sleep %.2f || ge: %.0f cmds %.1f runs, prims %.2f ms /frame",
+                  "present %.2f | pacing-sleep %.2f || ge: %.0f cmds %.1f runs, prims %.2f ms /frame || worst %.1f ms, late %llu",
                   frame, 1000.0 / frame, game, ms(frame_profile.ge_ns), ms(frame_profile.finish_ns),
                   ms(frame_profile.present_ns), ms(frame_profile.sleep_ns),
                   static_cast<double>(frame_profile.ge_commands) / n, static_cast<double>(frame_profile.ge_runs) / n,
-                  ms(frame_profile.ge_prim_ns));
+                  ms(frame_profile.ge_prim_ns), frame_profile.worst_ms,
+                  static_cast<unsigned long long>(frame_profile.late));
     std::cerr << line << "\n";
     static const bool ge_phase_diag = std::getenv("PSPRECOMP_GE_PHASE_DIAG") != nullptr;
     if (ge_phase_diag) {  // PSPRECOMP_GE_PHASE_DIAG: split of the ge-lists time
