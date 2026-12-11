@@ -3,6 +3,7 @@
 #include "game/spongebob_player.hpp"
 #include "spongebob_render_config.hpp"
 
+#include <optional>
 #include <cstring>
 
 namespace spongebob {
@@ -22,6 +23,7 @@ struct Tracked {
 };
 std::array<Tracked, 2> g_players;
 PlayerColors g_selected = kOriginalColors;
+std::optional<std::array<PlayerColors, 2>> g_session;
 
 Position position_of(const psprecomp::GuestMemory &mem, std::uint32_t entity) {
     Position p;
@@ -73,6 +75,8 @@ std::uint32_t paint(const PaletteEntry &entry, const PlayerColors &colors) {
 
 }  // namespace
 
+void appearance_set_session(const std::array<PlayerColors, 2> &players) { g_session = players; }
+
 void appearance_tick(const psprecomp::GuestMemory &mem, std::uint32_t player1, std::uint32_t player2) {
     const std::array<std::uint32_t, 2> entities = {player1, player2};
     for (std::size_t i = 0u; i < 2u; ++i) {
@@ -85,7 +89,7 @@ void appearance_tick(const psprecomp::GuestMemory &mem, std::uint32_t player1, s
 }
 
 std::uint64_t appearance_for_draw(const psprecomp::GuestMemory &mem, float x, float y, float z) {
-    const auto &players = spongebob_render_configuration().appearance.players;
+    const auto &players = g_session ? *g_session : spongebob_render_configuration().appearance.players;
     if (players[0] == kOriginalColors && players[1] == kOriginalColors) return 0u;
     const float at[3] = {x, y, z};
     float best = kMatchDistance * kMatchDistance;

@@ -1,62 +1,80 @@
 #pragma once
-// Online co-op, phase 4 (first milestone): two game instances exchange their
-// player state over UDP, peer to peer, and each shows the other player as a
-// "puppet" entity that copies the remote transform every frame.
+// Two-player co-op. Both players share one world: player 2 is a second
+// CSpongeBobEnt (spongebob_puppet.hpp) and the engine is made to cope with it
+// in spongebob_shared_world.hpp. Player 2's controls come from:
+//  * Local: a second controller on this computer.
+//  * Host / Join (online): lockstep. Both computers run the same game from
+//    boot and only exchange controls; the game is deterministic, so enemies,
+//    pickups and progress match without being sent. Each VBlank wait is a
+//    tick; what a player presses on tick t is used on tick t + delay, and no
+//    computer runs a tick before it has both players' controls for it.
 //
-// Roles: host (binds a port and waits), join (sends to host:port), loopback
-// (talks to itself through a local socket with a delay and an offset, to test
-// the whole path with one instance). Started from F1 > Co-op or with
-// PSPRECOMP_COOP=host[:port] | join:<address>[:port] | loopback | local.
+// Started from F1 > Co-op, which restarts the game (a session has to begin at
+// boot), or with PSPRECOMP_COOP=host[:port] | join:<address>[:port] | local[@<frame>].
 //
-// Puppet: a second CSpongeBobEnt spawned at each level load while a session
-// is on (spongebob_puppet.hpp), walked towards the remote player's position
-// with the remote buttons.
+// The guest plays with a copy of the host's save and never touches its own.
 
 #include "psprecomp/runtime.hpp"
 
 #include <cstdint>
 #include <string>
 
+#include "display_window.hpp"
 #include "spongebob_puppet.hpp"
 
 namespace spongebob {
 
-// Local: two players on this computer; no network.
-enum class CoopRole : std::uint8_t { Off, Host, Join, Loopback, Local };
+enum class CoopRole : std::uint8_t { Off, Host, Join, Local };
+enum class CoopPhase : std::uint8_t { Off, Connecting, Playing, Ended };
 
 inline constexpr std::uint16_t kCoopDefaultPort = 27450u;
 
 struct CoopStatus {
     CoopRole role{CoopRole::Off};
-    bool socket_open{};
-    bool peer_connected{};       // packets received in the last 3 s
-    std::string error;           // last socket error, if any
-    std::string peer_address;    // "ip:port"
+    CoopPhase phase{CoopPhase::Off};
+    std::string error;         // why the session could not start, or ended
+    std::string peer_address;  // "ip:port"
     std::string peer_name;
-    double ping_ms{};            // round trip, from echoed timestamps
-    std::uint64_t packets_sent{}, packets_received{}, packets_dropped{};
-    bool remote_has_player{};    // the peer is in a level
-    float remote_position[3]{};
-    std::string local_level, remote_level;  // CPathMgr names ("sl07")
-    bool same_level{};           // the puppet only follows within one level
+    double ping_ms{};
+    std::uint32_t delay{};     // input delay, in ticks
+    bool stalled{};            // waiting for the other computer right now
+    bool desynced{};           // the two games no longer match
+    std::uint64_t ticks{};
+    std::uint64_t packets_sent{}, packets_received{};
 };
-
-// Start a session (closes any previous one). `address` is used by Join.
-bool coop_start(CoopRole role, const std::string &address, std::uint16_t port, const std::string &name);
-void coop_stop();
-
-// Once per VBlank wait, on the game thread: send our state, receive the
-// peer's, drive the puppet.
-void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame, std::uint32_t local_buttons);
-
 [[nodiscard]] const CoopStatus &coop_status();
-
-// What the puppet should follow this frame.
-[[nodiscard]] PuppetTarget coop_puppet_target();
-
-// Reads PSPRECOMP_COOP, else [Coop] Local (and the legacy PSPRECOMP_PUPPET_TEST = loopback).
-void coop_start_from_environment();
-
 [[nodiscard]] const char *coop_role_name(CoopRole role) noexcept;
+
+// Reads PSPRECOMP_COOP, else [Coop] Local. Before the game boots.
+void coop_start_from_environment();
+// Online: waits (pumping the window) for the other player. Before the game boots.
+void coop_connect();
+
+void coop_start_local();
+void coop_stop();
+void coop_shutdown();  // at exit
+
+// Online sessions begin at boot: ask for the program to be started again
+// (main.cpp does it once the game has stopped).
+void coop_request_session(CoopRole role, const std::string &address, std::uint16_t port);
+[[nodiscard]] bool coop_restart_requested() noexcept;
+
+// Once per VBlank wait, on the game thread.
+void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame);
+
+// Online from boot on, also after it ended: nothing on this computer alone
+// (cheats, pause, settings) may change the game.
+[[nodiscard]] bool coop_online() noexcept;
+// The controls player 1 uses on this tick. Only when coop_online().
+[[nodiscard]] HostInputState coop_player1_input();
+[[nodiscard]] PuppetTarget coop_puppet_target();
+[[nodiscard]] bool coop_wants_player2(std::uint64_t frame);
+
+// The host's settings that change the simulation; only when coop_online().
+[[nodiscard]] std::uint32_t coop_frame_rate() noexcept;
+[[nodiscard]] std::uint32_t coop_draw_distance() noexcept;
+
+// Something to tell the player over the game ("" = nothing).
+[[nodiscard]] std::string coop_message();
 
 }  // namespace spongebob

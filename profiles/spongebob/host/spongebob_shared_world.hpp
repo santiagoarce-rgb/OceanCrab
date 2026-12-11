@@ -12,7 +12,7 @@
 //    still belong to player 1.
 //  * CCameraStory's update: while it runs, the player's position is shifted so
 //    the camera frames the midpoint, and it sits further back the more they
-//    are apart (local co-op only).
+//    are apart.
 //
 // The trampolines do not nest a host call: they tail-call the original with
 // $ra pointing to a second trampoline that undoes the change, so the game may
@@ -28,9 +28,7 @@ namespace spongebob {
 void shared_world_install(psprecomp::Runtime &rt);
 
 // Once per VBlank wait. `puppet` = the second player's entity, 0 = none.
-// `local` = both play here: share the camera and the enemies. Online only the
-// puppet's own update is hooked (each PC still runs its own enemies).
-void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool local);
+void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet);
 
 struct SharedWorldStatus {
     std::uint64_t swapped_updates{};  // entity updates run for player 2

@@ -106,7 +106,7 @@ else()
 endif()
 
 set(OCEANCRAB_VERSION "0.10.0")
-set_source_files_properties(host/spongebob_menu.cpp PROPERTIES
+set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp PROPERTIES
     COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\"")
 
 # SPONGEBOB_LAUNCHER: the distributable build (packaging/appimage). Nothing from

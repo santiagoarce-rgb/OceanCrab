@@ -299,11 +299,11 @@ void coop_menu() {
     };
     ImGui::SeparatorText("Same screen (2 players)");
     bool local = s.role == CoopRole::Local;
-    ImGui::BeginDisabled(s.role != CoopRole::Off && !local);
+    ImGui::BeginDisabled(coop_online());
     if (ImGui::Checkbox("Local co-op", &local)) {
         cfg.local = local;
         save_spongebob_setting("Coop", "Local", local ? "true" : "false");
-        if (local) coop_start(CoopRole::Local, {}, 0u, cfg.name);
+        if (local) coop_start_local();
         else coop_stop();
     }
     ImGui::EndDisabled();
@@ -319,53 +319,54 @@ void coop_menu() {
         if (puppet_status().entity == 0u) ImGui::TextDisabled("Player 2 joins at the next level load.");
         return;
     }
-    ImGui::SeparatorText("Online");
-    ImGui::TextDisabled("Early test: the other player appears as a second SpongeBob after a level load.");
-    ImGui::BeginDisabled(s.role != CoopRole::Off);
+    ImGui::SeparatorText("Online (2 players)");
+    const bool in_session = s.phase == CoopPhase::Playing || s.phase == CoopPhase::Connecting;
+    if (in_session) {
+        ImGui::Text("%s: %s", s.role == CoopRole::Host ? "You are the host, player 1" : "You are the guest, player 2",
+                    s.phase == CoopPhase::Playing ? "playing" : "connecting");
+        if (!s.peer_name.empty()) ImGui::Text("With %s (%s)", s.peer_name.c_str(), s.peer_address.c_str());
+        if (s.phase == CoopPhase::Playing)
+            ImGui::Text("Ping %.0f ms, controls delayed %u frames", s.ping_ms, s.delay);
+        if (s.desynced) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "The two games no longer match: connect again.");
+        if (ImGui::Button("Disconnect")) coop_stop();
+        return;
+    }
+    if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", s.error.c_str());
     ImGui::SetNextItemWidth(200.0f);
     ImGui::InputText("Your name", name, sizeof name);
     ImGui::SetNextItemWidth(200.0f);
-    ImGui::InputText("Host address", address, sizeof address);
-    ImGui::SetNextItemWidth(200.0f);
     ImGui::InputInt("Port", &port);
-    if (ImGui::Button("Host")) { save(); coop_start(CoopRole::Host, {}, static_cast<std::uint16_t>(cfg.port), cfg.name); }
+    if (ImGui::Button("Host a game")) {
+        save();
+        coop_request_session(CoopRole::Host, {}, static_cast<std::uint16_t>(cfg.port));
+    }
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::InputText("Host's address", address, sizeof address);
     ImGui::SameLine();
-    if (ImGui::Button("Join")) { save(); coop_start(CoopRole::Join, cfg.address, static_cast<std::uint16_t>(cfg.port), cfg.name); }
-    ImGui::SameLine();
-    if (ImGui::Button("Loopback test")) coop_start(CoopRole::Loopback, {}, 0u, cfg.name);
+    ImGui::BeginDisabled(address[0] == '\0');
+    if (ImGui::Button("Join")) {
+        save();
+        coop_request_session(CoopRole::Join, cfg.address, static_cast<std::uint16_t>(cfg.port));
+    }
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(s.role == CoopRole::Off);
-    ImGui::SameLine();
-    if (ImGui::Button("Disconnect")) coop_stop();
-    ImGui::EndDisabled();
+    ImGui::TextDisabled("Both buttons restart the game: save first.");
+    ImGui::TextDisabled("Both play the host's saved game; the host's port (UDP) must be reachable.");
+}
 
-    ImGui::SeparatorText("Status");
-    if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", s.error.c_str());
-    if (s.role == CoopRole::Off) {
-        ImGui::TextDisabled("Not connected. Host shares port %d (UDP); the other player joins your IP.", port);
-        return;
+// Online co-op messages, over the game.
+void coop_overlay() {
+    const std::string message = coop_message();
+    if (message.empty()) return;
+    const ImGuiIO &io = ImGui::GetIO();
+    const bool connecting = coop_status().phase == CoopPhase::Connecting;
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * (connecting ? 0.5f : 0.9f)),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (ImGui::Begin("##coop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::TextUnformatted(message.c_str());
+        if (connecting && ImGui::Button("Cancel and play alone")) coop_stop();
     }
-    ImGui::Text("Role: %s", coop_role_name(s.role));
-    if (s.peer_connected) {
-        ImGui::Text("Connected to %s (%s)", s.peer_name.c_str(), s.peer_address.c_str());
-        if (s.role != CoopRole::Loopback) ImGui::Text("Ping: %.0f ms", s.ping_ms);
-        if (s.remote_has_player)
-            ImGui::Text("Remote at %.1f %.1f %.1f in '%s'%s", s.remote_position[0], s.remote_position[1],
-                        s.remote_position[2], s.remote_level.c_str(), s.same_level ? "" : " (another level)");
-        else
-            ImGui::TextDisabled("The other player is not in a level.");
-        const PuppetStatus &puppet = puppet_status();
-        if (puppet.entity != 0u)
-            ImGui::Text("Shown by SpongeBob 0x%08X (%.1f away, %llu teleports)", puppet.entity, puppet.distance,
-                        static_cast<unsigned long long>(puppet.teleports));
-        else if (s.remote_has_player)
-            ImGui::TextDisabled("They appear here after the next level load.");
-    } else {
-        ImGui::TextDisabled(s.role == CoopRole::Host ? "Waiting for someone to join..." : "Waiting for the host...");
-    }
-    ImGui::TextDisabled("Packets: %llu sent, %llu received, %llu dropped",
-                        static_cast<unsigned long long>(s.packets_sent), static_cast<unsigned long long>(s.packets_received),
-                        static_cast<unsigned long long>(s.packets_dropped));
+    ImGui::End();
 }
 
 // Colors of each player's SpongeBob, applied live (spongebob_appearance.hpp).
@@ -629,12 +630,13 @@ void menu_handle_event(const SDL_Event &event) {
 }
 
 void menu_render() {
-    if (!g_ready || (!g_open && !tools_overlay_visible())) return;
+    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty())) return;
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
     if (g_open) draw_menu_bar();
     tools_render(g_open);
+    coop_overlay();
     if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
         bool keep = true;

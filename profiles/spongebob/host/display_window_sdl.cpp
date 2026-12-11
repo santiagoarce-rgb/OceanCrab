@@ -218,7 +218,7 @@ void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, in
 
 // Draw the current game texture (letterboxed) and the menu, then present.
 void compose_and_present() {
-    if (g_renderer == nullptr || g_texture == nullptr) return;
+    if (g_renderer == nullptr) return;
     SDL_RenderClear(g_renderer);
     // Honour Display.AspectRatio / IntegerScale (the image used to be stretched).
     int output_width = 0, output_height = 0;
@@ -229,7 +229,7 @@ void compose_and_present() {
         g_texture_width, g_texture_height,
         display.aspect_mode, display.integer_scale);
     const SDL_Rect destination{rect.x, rect.y, rect.width, rect.height};
-    SDL_RenderCopy(g_renderer, g_texture, nullptr, rect.width > 0 ? &destination : nullptr);
+    if (g_texture != nullptr) SDL_RenderCopy(g_renderer, g_texture, nullptr, rect.width > 0 ? &destination : nullptr);
     menu_render();
     // PSPRECOMP_WINDOW_SHOT=<file.bmp>: save the composed window (game + menu)
     // once, at the 600th presented window frame (PSPRECOMP_WINDOW_SHOT_AT=<n>

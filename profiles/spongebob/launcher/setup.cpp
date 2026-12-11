@@ -115,7 +115,8 @@ Compiler find_compiler(const Locations &where) {
         compile = {program};
         link = {program};
     }
-    for (const char *flag : {"-std=c++20", "-O1", "-DNDEBUG", "-march=native", "-fPIC", "-w"}) compile.push_back(flag);
+    for (const char *flag : {"-std=c++20", "-O1", "-DNDEBUG", "-march=native", "-fPIC", "-w",
+                             "-ffp-contract=off" /* online co-op: the same arithmetic on every CPU */}) compile.push_back(flag);
     for (const std::string &flag : lines_of(where.share / "game-flags.txt")) compile.push_back(flag);
     compile.push_back("-I" + (where.share / "include").string());
     // Nothing to link against: the game's library uses the engine's symbols.
@@ -130,7 +131,7 @@ std::string build_key(const Locations &where) {
     for (const auto &entry : fs::recursive_directory_iterator(where.share / "include", error))
         if (entry.is_regular_file()) inputs.push_back(entry.path());
     std::sort(inputs.begin(), inputs.end());
-    std::string text = "-O1\n";
+    std::string text = "-O1 -ffp-contract=off\n";
     for (const fs::path &input : inputs) text += psprecomp::sha256_file(input) + "\n";
     // -march=native: a data folder moved to another computer is compiled again.
     for (const std::string &line : lines_of("/proc/cpuinfo")) {

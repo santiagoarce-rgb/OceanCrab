@@ -689,7 +689,8 @@ void register_other_stubs(psprecomp::Runtime &rt) {
             ctx.set_gpr(2, 0x80000103u);
             return;
         }
-        const HostInputState input = display_window_input();
+        const bool online = coop_online();  // both players' controls come from the session
+        const HostInputState input = online ? coop_player1_input() : display_window_input();
         // Headless testing: OR in a synthetic button so the game can advance
         // past "press any button" without a real keyboard.
         std::uint32_t buttons = input.buttons;
@@ -698,7 +699,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         // PSPRECOMP_INPUT_SCRIPT (spongebob_input_script.hpp): so menus see press/release edges.
         static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT"));
         std::uint8_t analog_x = input.analog_x, analog_y = input.analog_y;
-        apply_input_script(script, frame_present_count, buttons, analog_x, analog_y);
+        if (!online) apply_input_script(script, frame_present_count, buttons, analog_x, analog_y);
         for (std::uint32_t i = 0u; i < count; ++i) {
             const std::uint32_t sample = destination + i * kSampleSize;
             rt.memory().store32(sample, 0u);              // TimeStamp
@@ -2168,7 +2169,8 @@ void entity_draw_distance_tick(psprecomp::Runtime &rt) {
     static std::array<float, 2> base{};
     static std::array<std::uint32_t, 2> written{};
     static std::array<bool, 2> known{};
-    const float scale = static_cast<float>(spongebob_render_configuration().rendering.draw_distance_scale);
+    const float scale = static_cast<float>(coop_online() ? coop_draw_distance()
+                                                         : spongebob_render_configuration().rendering.draw_distance_scale);
     for (std::size_t i = 0u; i < kEntityCullDistance.size(); ++i) {
         const std::uint32_t current = rt.memory().load32(kEntityCullDistance[i]);
         if (!known[i] || current != written[i]) {
@@ -2203,6 +2205,7 @@ void frame_rate_tick(psprecomp::Runtime &rt) {
         return at != nullptr ? std::strtoull(at + 1, nullptr, 10) : 0ull;
     }();
     const int wanted = env != nullptr ? std::atoi(env)
+                       : coop_online() ? static_cast<int>(coop_frame_rate())
                                       : static_cast<int>(spongebob_render_configuration().timing.frame_rate);
     if (wanted < 60 || frame_present_count < from_frame) return;
     auto &mem = rt.memory();
@@ -2413,6 +2416,10 @@ void register_display_hle(psprecomp::Runtime &rt) {
             rt.stop("window closed");
             return;
         }
+        if (coop_restart_requested()) {
+            rt.stop("starting over");
+            return;
+        }
         // F1 > Game: park here while paused (the window keeps showing the last
         // frame and the menu). Virtual time does not move, so the game is frozen;
         // the pacer re-anchors afterwards.
@@ -2426,7 +2433,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
                       << " virtual=" << virtual_time_us << "\n";
         }
         int pause_test_ticks = 0;
-        while (game_should_pause()) {
+        while (!coop_online() && !coop_restart_requested() && game_should_pause()) {
             if (pause_test && ++pause_test_ticks == 60) {
                 std::cerr << "[pause-test] resumed at vblank wait " << vblank_wait_count
                           << " virtual=" << virtual_time_us << "\n";
@@ -2441,14 +2448,14 @@ void register_display_hle(psprecomp::Runtime &rt) {
         }
         world_tick(rt, frame_present_count);
         object_dump_tick(rt);
-        cheats_tick(rt);
+        coop_tick(rt, frame_present_count);
+        if (!coop_online()) cheats_tick(rt);
         entity_draw_distance_tick(rt);
         frame_rate_tick(rt);
         player_log_tick(rt);
         player_record_tick(rt);
         object_record_tick(rt);
-        coop_tick(rt, frame_present_count, last_pad_buttons);
-        puppet_tick(rt, ctx, frame_present_count, coop_status().role != CoopRole::Off, coop_puppet_target());
+        puppet_tick(rt, ctx, coop_wants_player2(frame_present_count), coop_puppet_target());
         {
             // PSPRECOMP_FLY=<frame>: start flying there (headless runs).
             static const std::uint64_t fly_from = [] {
@@ -2462,8 +2469,8 @@ void register_display_hle(psprecomp::Runtime &rt) {
             fly_tick(rt.memory(), last_pad_buttons, last_pad_lx, last_pad_ly, dt);
         }
         appearance_tick(rt.memory(), game::find_player(rt.memory()), puppet_status().entity);
-        shared_world_tick(rt, puppet_status().entity, coop_status().role == CoopRole::Local);
-        if (coop_status().role == CoopRole::Local && frame_present_count % (std::getenv("PSPRECOMP_PLAYER_LOG") != nullptr ? 30u : 300u) == 0u) {
+        shared_world_tick(rt, puppet_status().entity);
+        if (coop_status().phase == CoopPhase::Playing && frame_present_count % (std::getenv("PSPRECOMP_PLAYER_LOG") != nullptr ? 30u : 300u) == 0u) {
             const SharedWorldStatus &shared = shared_world_status();
             std::cerr << "[coop] frame " << frame_present_count << " level=" << world_level_name() << " p2="
                       << psprecomp::hex32(puppet_status().entity) << " dist=" << puppet_status().distance
@@ -2628,6 +2635,7 @@ void register_game_log(psprecomp::Runtime &rt) {
     // PSPRECOMP_GAME_LOG prints to stderr; Diagnostics.CaptureGameLog (F1 >
     // Developer > Game log) only fills the menu console.
     static const bool print = std::getenv("PSPRECOMP_GAME_LOG") != nullptr;
+    if (coop_online()) return;  // the hook changes the game's timing
     if (!print && !spongebob_render_configuration().diagnostics.capture_game_log) return;
     world_log_set_capturing(true);
     rt.register_function(0x089C9E34u,
@@ -2726,7 +2734,7 @@ FrameStats frame_stats() {
 
 void install_spongebob_profile(psprecomp::Runtime &rt) {
     install_symbols(rt);  // phase-2 names in crash dumps, traces and the game log.
-    coop_start_from_environment();  // PSPRECOMP_COOP=host|join:<addr>|loopback
+    coop_start_from_environment();  // PSPRECOMP_COOP=host|join:<addr>|local
     shared_world_install(rt);  // co-op trampolines
     // Registrar module_start como uid 1 (por si acaso).  En el PSP real el
     // module_start es un thread del kernel; aquí no estaba en la tabla, así que

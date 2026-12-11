@@ -20,4 +20,7 @@ void savedata_install(psprecomp::Runtime &rt);
 // Empty when no stick is inserted.
 [[nodiscard]] const std::filesystem::path &memory_stick_root();
 
+// Online co-op: the guest plays on a copy of the host's stick (empty = none).
+void set_memory_stick_root(const std::filesystem::path &root);
+
 }  // namespace spongebob

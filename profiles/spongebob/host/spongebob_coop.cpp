@@ -1,25 +1,35 @@
 #include "spongebob_coop.hpp"
 
-#include "display_window.hpp"
-#include "game/spongebob_player.hpp"
+#include "spongebob_appearance.hpp"
+#include "spongebob_cheats.hpp"
 #include "spongebob_input_script.hpp"
-#include "spongebob_puppet.hpp"
 #include "spongebob_render_config.hpp"
+#include "spongebob_savedata.hpp"
 #include "spongebob_world.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <random>
+#include <thread>
 #include <type_traits>
+#include <vector>
 
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <process.h>
+#define getpid _getpid
 using socket_t = SOCKET;
+using socklen_t = int;
 constexpr socket_t kNoSocket = INVALID_SOCKET;
 #else
 #include <arpa/inet.h>
@@ -35,57 +45,130 @@ constexpr socket_t kNoSocket = -1;
 namespace spongebob {
 namespace {
 
-namespace g = game;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
 
 // --- wire format -------------------------------------------------------------
-// Fixed-size, little-endian (all current targets are). Bump kVersion on any change.
-constexpr std::uint32_t kMagic = 0x3142434Fu;  // "OCB1"
-constexpr std::uint16_t kVersion = 3u;
-constexpr std::uint16_t kTypeState = 1u;
-constexpr std::uint16_t kTypeBye = 2u;
+// Little-endian plain structs. Bump kProtocol on any change.
+constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
+constexpr std::uint16_t kProtocol = 4u;
+enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye };
 
-struct StatePacket {
+struct Header {
     std::uint32_t magic{kMagic};
-    std::uint16_t version{kVersion};
-    std::uint16_t type{kTypeState};
-    std::uint32_t sequence{};
-    std::uint32_t frame{};
-    std::uint64_t send_time_us{};   // sender clock
-    std::uint64_t echo_time_us{};   // last send_time_us received from the peer (for ping)
-    std::uint32_t flags{};          // kFlagHasPlayer
-    float matrix[16]{};             // player world matrix (row-major, translation in row 3)
-    float velocity[3]{};
-    std::uint32_t move_state{};
-    std::uint32_t action{};
-    std::uint32_t anim_frame{};
-    float anim_time{};
-    std::uint32_t health{};
-    std::uint32_t buttons{};        // PSP button mask held this frame
-    char level[16]{};               // CPathMgr level name ("sl07"), "" outside levels
-    char name[16]{};
+    std::uint16_t protocol{kProtocol};
+    std::uint16_t type{};
+    std::uint64_t session{};  // chosen by the host; 0 = not known yet
 };
-static_assert(std::is_trivially_copyable_v<StatePacket>);
-constexpr std::uint32_t kFlagHasPlayer = 1u;
+
+struct Hello {  // guest -> host, until the session starts
+    Header header{.type = kHello};
+    std::uint64_t send_time{}, echo_time{};
+    char build[16]{};
+    char name[16]{};
+    std::array<PlayerColors, 2> colors{};
+};
+
+struct Welcome {  // host -> guest
+    Header header{.type = kWelcome};
+    std::uint64_t send_time{}, echo_time{};
+    char build[16]{};
+    char name[16]{};
+    PlayerColors colors{};
+    std::uint32_t ready{};  // the fields below are final, and the chunks follow
+    std::uint32_t delay{};
+    std::uint32_t frame_rate{}, draw_distance{};
+    std::uint32_t save_bytes{};
+};
+
+constexpr std::size_t kChunkBytes = 1024u;
+struct Chunk {  // host -> guest: a piece of the host's save
+    Header header{.type = kChunk};
+    std::uint32_t index{}, size{};
+    std::uint8_t data[kChunkBytes]{};
+};
+
+struct Pad {
+    std::uint16_t buttons{};
+    std::uint8_t x{128u}, y{128u};
+};
+
+constexpr std::uint32_t kMaxInputs = 64u;
+struct Input {  // both ways, every tick
+    Header header{.type = kInput};
+    std::uint64_t send_time{}, echo_time{};
+    std::uint64_t received{};    // the sender has the receiver's inputs below this tick
+    std::uint64_t first{};       // tick of pads[0]
+    std::uint64_t check_tick{};  // game state checksum at that tick
+    std::uint64_t check{};
+    std::uint32_t count{};
+    std::uint32_t reserved{};
+    Pad pads[kMaxInputs]{};
+};
+
+struct Bye { Header header{.type = kBye}; };
+
+union Packet {
+    Packet() : header{} {}
+    Header header;
+    Hello hello;
+    Welcome welcome;
+    Chunk chunk;
+    Input input;
+    Bye bye;
+};
+static_assert(std::is_trivially_copyable_v<Packet> && sizeof(Packet) < 1200u);
 
 // --- session state -----------------------------------------------------------
+constexpr auto kPeerTimeout = std::chrono::seconds(15);
+constexpr std::uint32_t kMinDelay = 2u, kMaxDelay = 12u;
+constexpr std::uint64_t kCheckEvery = 120u;  // ticks
+constexpr std::size_t kMaxSaveBytes = 64u * 1024u;
+
 CoopStatus g_status;
 std::uint64_t g_local_from = 0u;  // PSPRECOMP_COOP=local@<frame>
+bool g_online = false;
+bool g_restart = false;
 socket_t g_socket = kNoSocket;
 sockaddr_in g_peer{};
 bool g_peer_known = false;
-std::string g_name = "Player";
-std::uint32_t g_sequence = 0u;
-std::uint32_t g_last_peer_sequence = 0u;
-std::uint64_t g_last_peer_send_time = 0u;
-std::chrono::steady_clock::time_point g_last_receive{};
-StatePacket g_remote{};
-bool g_have_remote = false;
-std::deque<StatePacket> g_loopback_delay;  // loopback: echo our own state 30 frames late
+std::uint16_t g_port = kCoopDefaultPort;
+std::uint64_t g_session = 0u;
+std::uint64_t g_peer_time = 0u;  // last send_time received, echoed back
+Clock::time_point g_last_receive{}, g_last_send{}, g_ended_at{};
+std::uint32_t g_frame_rate = 60u, g_draw_distance = 1u;
+fs::path g_guest_stick;
 
+// Each player's controls by tick.
+class PadTrack {
+public:
+    void reset(std::uint64_t neutral_ticks) {
+        pads_.fill(Pad{});
+        end_ = neutral_ticks;
+    }
+    void push(Pad pad) { pads_[end_++ % pads_.size()] = pad; }
+    [[nodiscard]] const Pad &at(std::uint64_t tick) const { return pads_[tick % pads_.size()]; }
+    [[nodiscard]] std::uint64_t end() const { return end_; }  // ticks below this are known
+
+private:
+    std::array<Pad, 256> pads_{};
+    std::uint64_t end_{};
+};
+PadTrack g_mine, g_theirs;
+std::uint64_t g_peer_has = 0u;  // the peer has my inputs below this tick
+Pad g_player1, g_player2;       // for the current tick
+
+struct Check { std::uint64_t tick{}, value{}; };
+std::array<Check, 4> g_checks{};  // mine, by tick / kCheckEvery
+Check g_peer_check;
+
+// PSPRECOMP_COOP_TEST_LAG=<ms>[:<loss %>]: a bad connection, for tests.
+struct Delayed { Clock::time_point due; std::vector<char> bytes; };
+std::deque<Delayed> g_delayed;
 
 std::uint64_t now_us() {
-    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
 }
 
 std::string address_text(const sockaddr_in &address) {
@@ -94,6 +177,16 @@ std::string address_text(const sockaddr_in &address) {
     return std::string(ip) + ":" + std::to_string(ntohs(address.sin_port));
 }
 
+template <std::size_t N>
+void put_text(char (&out)[N], const std::string &text) { std::strncpy(out, text.c_str(), N - 1u); }
+template <std::size_t N>
+std::string get_text(const char (&in)[N]) {
+    std::string text(in, strnlen(in, N));
+    std::erase_if(text, [](char c) { return c < 0x20 || c == 0x7F; });
+    return text;
+}
+
+// --- socket ------------------------------------------------------------------
 void close_socket() {
     if (g_socket == kNoSocket) return;
 #ifdef _WIN32
@@ -104,140 +197,22 @@ void close_socket() {
     g_socket = kNoSocket;
 }
 
-bool fail(const std::string &what) {
-    g_status.error = what;
-    std::cerr << "[coop] " << what << "\n";
+void end_session(const std::string &why) {
+    std::cerr << "[coop] " << why << "\n";
+    g_status.error = why;
+    g_status.phase = CoopPhase::Ended;
+    g_status.stalled = false;
+    g_ended_at = Clock::now();
     close_socket();
-    g_status.socket_open = false;
-    return false;
 }
 
-bool resolve(const std::string &host, std::uint16_t port, sockaddr_in &out) {
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
-    addrinfo *result = nullptr;
-    if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) return false;
-    out = *reinterpret_cast<const sockaddr_in *>(result->ai_addr);
-    out.sin_port = htons(port);
-    freeaddrinfo(result);
-    return true;
-}
-
-void send_packet(const StatePacket &packet) {
-    if (g_socket == kNoSocket || !g_peer_known) return;
-    const auto sent = sendto(g_socket, reinterpret_cast<const char *>(&packet), sizeof packet, 0,
-                             reinterpret_cast<const sockaddr *>(&g_peer), sizeof g_peer);
-    if (sent == static_cast<decltype(sent)>(sizeof packet)) ++g_status.packets_sent;
-}
-
-void receive_packets() {
-    for (;;) {
-        StatePacket packet;
-        sockaddr_in from{};
-        socklen_t from_size = sizeof from;
-        const auto got = recvfrom(g_socket, reinterpret_cast<char *>(&packet), sizeof packet, 0,
-                                  reinterpret_cast<sockaddr *>(&from), &from_size);
-        if (got < 0) break;  // would block: nothing more this frame
-        if (got != static_cast<decltype(got)>(sizeof packet) || packet.magic != kMagic ||
-            packet.version != kVersion) {
-            ++g_status.packets_dropped;
-            continue;
-        }
-        // Host: the first peer that talks to us becomes the partner (2 players for now).
-        if (!g_peer_known && g_status.role == CoopRole::Host) {
-            g_peer = from;
-            g_peer_known = true;
-            std::cerr << "[coop] peer joined from " << address_text(from) << "\n";
-        }
-        if (from.sin_addr.s_addr != g_peer.sin_addr.s_addr || from.sin_port != g_peer.sin_port) {
-            ++g_status.packets_dropped;  // a third instance; ignored for now
-            continue;
-        }
-        if (packet.type == kTypeBye) {
-            std::cerr << "[coop] peer left\n";
-            g_have_remote = false;
-            g_status.peer_connected = false;
-            if (g_status.role == CoopRole::Host) g_peer_known = false;
-            continue;
-        }
-        // UDP may reorder: keep only newer states.
-        if (g_have_remote && static_cast<std::int32_t>(packet.sequence - g_last_peer_sequence) <= 0) {
-            ++g_status.packets_dropped;
-            continue;
-        }
-        g_last_peer_sequence = packet.sequence;
-        g_last_peer_send_time = packet.send_time_us;
-        if (packet.echo_time_us != 0u && g_status.role != CoopRole::Loopback)
-            g_status.ping_ms = static_cast<double>(now_us() - packet.echo_time_us) / 1000.0;
-        g_remote = packet;
-        g_have_remote = true;
-        g_last_receive = std::chrono::steady_clock::now();
-        ++g_status.packets_received;
-        g_status.peer_address = address_text(from);
-        g_status.peer_name.assign(packet.name, strnlen(packet.name, sizeof packet.name));
-        g_status.remote_level.assign(packet.level, strnlen(packet.level, sizeof packet.level));
-    }
-}
-
-StatePacket capture_local(const psprecomp::GuestMemory &mem, std::uint32_t player, std::uint64_t frame,
-                          std::uint32_t buttons) {
-    StatePacket p;
-    p.buttons = buttons;
-    const std::string level = world_level_name();
-    std::strncpy(p.level, level.c_str(), sizeof p.level - 1u);
-    p.sequence = ++g_sequence;
-    p.frame = static_cast<std::uint32_t>(frame);
-    p.send_time_us = now_us();
-    p.echo_time_us = g_last_peer_send_time;
-    std::strncpy(p.name, g_name.c_str(), sizeof p.name - 1u);
-    if (player == 0u) return p;
-    p.flags |= kFlagHasPlayer;
-    const auto f = [&](std::uint32_t address) {
-        const std::uint32_t bits = mem.load32(address);
-        float value;
-        std::memcpy(&value, &bits, 4u);
-        return value;
-    };
-    for (std::uint32_t i = 0u; i < 16u; ++i) p.matrix[i] = f(player + g::player::kWorldMatrix + i * 4u);
-    for (std::uint32_t i = 0u; i < 3u; ++i) p.velocity[i] = f(player + g::player::kVelocity + i * 4u);
-    const std::uint32_t controller = player + g::player::kController;
-    p.move_state = mem.load32(controller + g::controller::kMoveState);
-    p.action = mem.load32(controller + g::controller::kAction);
-    p.anim_frame = mem.load32(player + g::player::kAnimFrame);
-    p.anim_time = f(player + g::player::kAnimTime);
-    p.health = mem.load32(controller + g::controller::kHealth);
-    return p;
-}
-
-}  // namespace
-
-const char *coop_role_name(CoopRole role) noexcept {
-    switch (role) {
-    case CoopRole::Host: return "host";
-    case CoopRole::Join: return "join";
-    case CoopRole::Loopback: return "loopback";
-    case CoopRole::Local: return "local";
-    default: return "off";
-    }
-}
-
-bool coop_start(CoopRole role, const std::string &address, std::uint16_t port, const std::string &name) {
-    coop_stop();
-    g_status = CoopStatus{};
-    g_status.role = role;
-    if (role == CoopRole::Off) return true;
-    if (role == CoopRole::Local) {
-        std::cerr << "[coop] local co-op on: player 2 joins at the next level load\n";
-        return true;
-    }
-    if (!name.empty()) g_name = name;
+bool open_socket(std::uint16_t port) {
 #ifdef _WIN32
     static const bool wsa = [] { WSADATA data; return WSAStartup(MAKEWORD(2, 2), &data) == 0; }();
-    if (!wsa) return fail("WSAStartup failed");
+    if (!wsa) return false;
 #endif
     g_socket = socket(AF_INET, SOCK_DGRAM, 0);
-    if (g_socket == kNoSocket) return fail("cannot create a UDP socket");
+    if (g_socket == kNoSocket) return false;
 #ifdef _WIN32
     u_long nonblocking = 1;
     ioctlsocket(g_socket, FIONBIO, &nonblocking);
@@ -246,127 +221,621 @@ bool coop_start(CoopRole role, const std::string &address, std::uint16_t port, c
 #endif
     sockaddr_in local{};
     local.sin_family = AF_INET;
-    local.sin_addr.s_addr = htonl(role == CoopRole::Loopback ? INADDR_LOOPBACK : INADDR_ANY);
-    local.sin_port = htons(role == CoopRole::Host ? port : 0u);
-    if (bind(g_socket, reinterpret_cast<const sockaddr *>(&local), sizeof local) != 0)
-        return fail("cannot bind UDP port " + std::to_string(role == CoopRole::Host ? port : 0u) +
-                    " (already in use?)");
-    if (role == CoopRole::Join) {
-        if (!resolve(address, port, g_peer)) return fail("cannot resolve '" + address + "'");
-        g_peer_known = true;
-    } else if (role == CoopRole::Loopback) {
-        socklen_t size = sizeof g_peer;
-        getsockname(g_socket, reinterpret_cast<sockaddr *>(&g_peer), &size);
-        g_peer_known = true;
-    }
-    g_status.socket_open = true;
-    std::cerr << "[coop] " << coop_role_name(role) << " started"
-              << (role == CoopRole::Host ? " on port " + std::to_string(port) : "")
-              << (role == CoopRole::Join ? " -> " + address_text(g_peer) : "") << "\n";
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    local.sin_port = htons(port);
+    return bind(g_socket, reinterpret_cast<const sockaddr *>(&local), sizeof local) == 0;
+}
+
+bool resolve(const std::string &host, std::uint16_t port, sockaddr_in &out) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo *result = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) return false;
+    std::memcpy(&out, result->ai_addr, sizeof out);
+    out.sin_port = htons(port);
+    freeaddrinfo(result);
     return true;
+}
+
+void transmit(const char *bytes, std::size_t size) {
+    (void)sendto(g_socket, bytes, size, 0, reinterpret_cast<const sockaddr *>(&g_peer), sizeof g_peer);
+    ++g_status.packets_sent;
+}
+
+void flush_delayed() {
+    while (!g_delayed.empty() && g_delayed.front().due <= Clock::now()) {
+        transmit(g_delayed.front().bytes.data(), g_delayed.front().bytes.size());
+        g_delayed.pop_front();
+    }
+}
+
+template <typename T>
+void send(T &packet) {
+    if (g_socket == kNoSocket || !g_peer_known) return;
+    packet.header.session = g_session;
+    const char *bytes = reinterpret_cast<const char *>(&packet);
+    static const char *spec = std::getenv("PSPRECOMP_COOP_TEST_LAG");
+    static const int lag = spec != nullptr ? std::atoi(spec) : 0;
+    static const int loss = spec != nullptr && std::strchr(spec, ':') != nullptr ? std::atoi(std::strchr(spec, ':') + 1) : 0;
+    if (lag > 0 || loss > 0) {
+        static std::minstd_rand random{std::random_device{}()};
+        if (static_cast<int>(random() % 100u) < loss) return;
+        g_delayed.push_back({Clock::now() + std::chrono::milliseconds(lag), std::vector<char>(bytes, bytes + sizeof packet)});
+        flush_delayed();
+        return;
+    }
+    transmit(bytes, sizeof packet);
+}
+
+// The next packet of this protocol, of the right size for its type.
+bool receive(Packet &packet, sockaddr_in &from) {
+    flush_delayed();
+    for (int tries = 0; tries < 256 && g_socket != kNoSocket; ++tries) {
+        socklen_t from_size = sizeof from;
+        const auto got = recvfrom(g_socket, reinterpret_cast<char *>(&packet), sizeof packet, 0,
+                                  reinterpret_cast<sockaddr *>(&from), &from_size);
+        if (got < 0) {
+#ifndef _WIN32
+            if (errno == ECONNREFUSED) continue;  // the host is not up yet
+#endif
+            return false;
+        }
+        const auto size = static_cast<std::size_t>(got);
+        if (size < sizeof(Header) || packet.header.magic != kMagic) continue;
+        if (packet.header.protocol != kProtocol) {
+            g_status.error = "The other player has a different version of Ocean Crab";
+            continue;
+        }
+        static constexpr std::size_t kSizes[] = {0u, sizeof(Hello), sizeof(Welcome), sizeof(Chunk), sizeof(Input), sizeof(Bye)};
+        const std::uint16_t type = packet.header.type;
+        if (type < kHello || type > kBye || size != kSizes[type]) continue;
+        const bool is_peer = g_peer_known && from.sin_addr.s_addr == g_peer.sin_addr.s_addr && from.sin_port == g_peer.sin_port;
+        if (!is_peer && (g_peer_known || type != kHello)) continue;
+        ++g_status.packets_received;
+        if (is_peer) g_last_receive = Clock::now();
+        return true;
+    }
+    return false;
+}
+
+void note_ping(std::uint64_t echo) {
+    if (echo == 0u) return;
+    const double ms = static_cast<double>(now_us() - echo) / 1000.0;
+    if (ms < 0.0 || ms > 10000.0) return;
+    g_status.ping_ms = g_status.ping_ms == 0.0 ? ms : g_status.ping_ms * 0.9 + ms * 0.1;
+}
+
+// --- the host's save ---------------------------------------------------------
+constexpr std::array<const char *, 2> kSaveFiles = {"SB09SAV0.DAT", "SB09SAV0.DAT.bak"};
+
+fs::path save_folder(const fs::path &stick) { return stick / "PSP" / "SAVEDATA" / "ULUS10478SBTOS"; }
+
+// Byte 0: has a memory stick. Then each file: u32 size (~0 = missing) + bytes.
+std::vector<std::uint8_t> pack_save() {
+    std::vector<std::uint8_t> out{static_cast<std::uint8_t>(memory_stick_root().empty() ? 0u : 1u)};
+    if (out[0] == 0u) return out;
+    for (const char *name : kSaveFiles) {
+        std::ifstream file(save_folder(memory_stick_root()) / name, std::ios::binary);
+        std::vector<char> bytes;
+        std::uint32_t size = ~0u;
+        if (file) {
+            bytes.assign(std::istreambuf_iterator<char>(file), {});
+            if (bytes.size() <= kMaxSaveBytes / 4u) size = static_cast<std::uint32_t>(bytes.size());
+            else bytes.clear();
+        }
+        for (int shift = 0; shift < 32; shift += 8) out.push_back(static_cast<std::uint8_t>(size >> shift));
+        out.insert(out.end(), bytes.begin(), bytes.end());
+    }
+    return out;
+}
+
+bool unpack_save(const std::vector<std::uint8_t> &in) {
+    if (in.empty()) return false;
+    if (in[0] == 0u) {
+        set_memory_stick_root({});
+        return true;
+    }
+    std::error_code error;
+    g_guest_stick = fs::temp_directory_path(error) / ("oceancrab-coop-" + std::to_string(getpid()));
+    fs::remove_all(g_guest_stick, error);
+    fs::create_directories(save_folder(g_guest_stick), error);
+    if (error) return false;
+    std::size_t at = 1u;
+    bool any = false;
+    for (const char *name : kSaveFiles) {
+        if (at + 4u > in.size()) return false;
+        std::uint32_t size = 0u;
+        for (int i = 0; i < 4; ++i) size |= static_cast<std::uint32_t>(in[at + static_cast<std::size_t>(i)]) << (8 * i);
+        at += 4u;
+        if (size == ~0u) continue;
+        if (size > in.size() - at) return false;
+        std::ofstream file(save_folder(g_guest_stick) / name, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(in.data() + at), static_cast<std::streamsize>(size));
+        at += size;
+        any = true;
+    }
+    if (!any) fs::remove_all(save_folder(g_guest_stick), error);  // as on a stick with no save yet
+    set_memory_stick_root(g_guest_stick);
+    return true;
+}
+
+// --- controls ----------------------------------------------------------------
+Pad sample_pad(std::uint64_t frame) {
+    const HostInputState input = display_window_input();
+    static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT"));
+    std::uint32_t buttons = input.buttons;
+    Pad pad;
+    pad.x = input.analog_x;
+    pad.y = input.analog_y;
+    apply_input_script(script, frame, buttons, pad.x, pad.y);
+    pad.buttons = static_cast<std::uint16_t>(buttons);
+    return pad;
+}
+
+void send_inputs() {
+    Input packet;
+    packet.send_time = now_us();
+    packet.echo_time = g_peer_time;
+    packet.received = g_theirs.end();
+    packet.first = g_peer_has;
+    packet.count = static_cast<std::uint32_t>(std::min<std::uint64_t>(g_mine.end() - g_peer_has, kMaxInputs));
+    for (std::uint32_t i = 0u; i < packet.count; ++i) packet.pads[i] = g_mine.at(packet.first + i);
+    const Check &check = g_checks[(g_status.ticks / kCheckEvery) % g_checks.size()];
+    packet.check_tick = check.tick;
+    packet.check = check.value;
+    send(packet);
+    g_last_send = Clock::now();
+}
+
+void compare_checks() {
+    if (g_status.desynced || g_peer_check.tick == 0u) return;
+    const Check &mine = g_checks[(g_peer_check.tick / kCheckEvery) % g_checks.size()];
+    if (mine.tick != g_peer_check.tick || mine.value == g_peer_check.value) return;
+    g_status.desynced = true;
+    std::cerr << "[coop] DESYNC at tick " << mine.tick << ": the two games differ\n";
+}
+
+void on_input(const Input &packet) {
+    if (packet.header.session != g_session) return;
+    g_peer_time = packet.send_time;
+    note_ping(packet.echo_time);
+    g_peer_has = std::clamp(packet.received, g_peer_has, g_mine.end());
+    const std::uint32_t count = std::min(packet.count, kMaxInputs);
+    for (std::uint32_t i = 0u; i < count; ++i)
+        if (packet.first + i == g_theirs.end()) g_theirs.push(packet.pads[i]);
+    if (packet.check_tick > g_peer_check.tick) g_peer_check = {packet.check_tick, packet.check};
+    compare_checks();
+}
+
+// All of the game's RAM: anything that differs shows up here sooner or later.
+std::uint64_t checksum(const psprecomp::GuestMemory &mem) {
+    constexpr std::uint32_t kBegin = 0x08800000u, kBytes = 0x01800000u;
+    const std::uint8_t *ram = mem.raw_pointer(kBegin, kBytes);
+    if (ram == nullptr) return 0u;
+    std::array<std::uint64_t, 4> lanes = {1u, 2u, 3u, 4u};
+    for (std::uint32_t off = 0u; off < kBytes; off += 32u) {
+        std::uint64_t words[4];
+        std::memcpy(words, ram + off, sizeof words);
+        for (int i = 0; i < 4; ++i) lanes[i] = (lanes[i] ^ words[i]) * 0x9E3779B97F4A7C15ull;
+    }
+    std::uint64_t hash = 0u;
+    for (const std::uint64_t lane : lanes) hash = (hash ^ lane ^ (lane >> 29)) * 0xBF58476D1CE4E5B9ull;
+    return hash;
+}
+
+// PSPRECOMP_COOP_DUMP=<folder>@<tick>: write RAM there, to compare two games.
+void dump_ram(const psprecomp::GuestMemory &mem, std::uint64_t tick) {
+    static const char *spec = std::getenv("PSPRECOMP_COOP_DUMP");
+    if (spec == nullptr) return;
+    static const std::string text = spec;
+    static const std::size_t at = text.rfind('@');
+    if (at == std::string::npos || tick != std::strtoull(text.c_str() + at + 1u, nullptr, 0)) return;
+    std::ofstream file(fs::path(text.substr(0u, at)) / (std::string(coop_role_name(g_status.role)) + ".ram"), std::ios::binary);
+    if (const std::uint8_t *ram = mem.raw_pointer(0x08800000u, 0x01800000u))
+        file.write(reinterpret_cast<const char *>(ram), 0x01800000);
+}
+
+// --- connecting --------------------------------------------------------------
+void use_colors(const PlayerColors &host, const std::array<PlayerColors, 2> &guest) {
+    // The guest looks as it does when alone, unless that cannot be told apart.
+    appearance_set_session({host, guest[0] != host ? guest[0] : guest[1]});
+}
+
+void start_playing(std::uint32_t delay) {
+    g_status.delay = delay;
+    g_status.phase = CoopPhase::Playing;
+    g_status.error.clear();
+    g_status.ticks = 0u;
+    g_mine.reset(delay);
+    g_theirs.reset(delay);
+    g_peer_has = delay;
+    g_checks = {};
+    g_peer_check = {};
+    g_last_receive = Clock::now();
+    std::cerr << "[coop] playing with " << g_status.peer_name << " (" << g_status.peer_address << "), ping "
+              << g_status.ping_ms << " ms, input delay " << delay << "\n";
+}
+
+class HostConnector {
+public:
+    void poll() {
+        Packet packet;
+        sockaddr_in from{};
+        while (g_status.phase == CoopPhase::Connecting && receive(packet, from)) {
+            if (packet.header.type == kHello) on_hello(packet.hello, from);
+            else if (packet.header.type == kInput && ready_ && packet.header.session == g_session) {
+                // The guest has everything and is playing: so do we.
+                start_playing(delay_);
+                on_input(packet.input);
+            } else if (packet.header.type == kBye) forget_guest();
+        }
+        if (g_peer_known && Clock::now() - g_last_receive > std::chrono::seconds(5)) forget_guest();
+    }
+
+private:
+    void forget_guest() {
+        g_peer_known = ready_ = false;
+        samples_ = 0u;
+        g_status.peer_name.clear();
+        g_status.ping_ms = 0.0;
+        g_peer_time = 0u;
+    }
+
+    void on_hello(const Hello &hello, const sockaddr_in &from) {
+        if (get_text(hello.build) != OCEANCRAB_VERSION) {
+            g_status.error = "The other player has Ocean Crab " + get_text(hello.build) + ", and this is " OCEANCRAB_VERSION;
+            // Answer anyway: the guest sees our version and tells its player.
+        }
+        if (!g_peer_known) {
+            g_peer = from;
+            g_peer_known = true;
+            g_last_receive = Clock::now();
+            g_session = std::uniform_int_distribution<std::uint64_t>(1u)(random_);
+        }
+        g_status.peer_name = get_text(hello.name);
+        g_status.peer_address = address_text(from);
+        g_peer_time = hello.send_time;
+        const auto &config = spongebob_render_configuration();
+        if (hello.echo_time != 0u) {
+            note_ping(hello.echo_time);
+            ++samples_;
+        }
+        if (!ready_ && samples_ >= 10u && get_text(hello.build) == OCEANCRAB_VERSION) {
+            // One way plus a tick and a half for jitter.
+            const char *forced = std::getenv("PSPRECOMP_COOP_DELAY");
+            delay_ = forced != nullptr ? static_cast<std::uint32_t>(std::atoi(forced))
+                                       : static_cast<std::uint32_t>(std::ceil(g_status.ping_ms * 0.5 / 16.7 + 1.5));
+            delay_ = std::clamp(delay_, kMinDelay, kMaxDelay);
+            save_ = pack_save();
+            g_frame_rate = config.timing.frame_rate;
+            g_draw_distance = config.rendering.draw_distance_scale;
+            use_colors(config.appearance.players[0], hello.colors);
+            ready_ = true;
+        }
+        Welcome welcome;
+        welcome.send_time = now_us();
+        welcome.echo_time = g_peer_time;
+        put_text(welcome.build, OCEANCRAB_VERSION);
+        put_text(welcome.name, config.coop.name);
+        welcome.colors = config.appearance.players[0];
+        welcome.ready = ready_ ? 1u : 0u;
+        welcome.delay = delay_;
+        welcome.frame_rate = g_frame_rate;
+        welcome.draw_distance = g_draw_distance;
+        welcome.save_bytes = static_cast<std::uint32_t>(save_.size());
+        send(welcome);
+        if (!ready_) return;
+        for (std::size_t at = 0u; at < save_.size(); at += kChunkBytes) {
+            Chunk chunk;
+            chunk.index = static_cast<std::uint32_t>(at / kChunkBytes);
+            chunk.size = static_cast<std::uint32_t>(std::min(kChunkBytes, save_.size() - at));
+            std::memcpy(chunk.data, save_.data() + at, chunk.size);
+            send(chunk);
+        }
+    }
+
+    std::mt19937_64 random_{std::random_device{}()};
+    std::uint32_t samples_{}, delay_{};
+    bool ready_{};
+    std::vector<std::uint8_t> save_;
+};
+
+class GuestConnector {
+public:
+    void poll() {
+        const auto &config = spongebob_render_configuration();
+        if (Clock::now() - g_last_send > std::chrono::milliseconds(50)) {
+            Hello hello;
+            hello.send_time = now_us();
+            hello.echo_time = g_peer_time;
+            put_text(hello.build, OCEANCRAB_VERSION);
+            put_text(hello.name, config.coop.name);
+            hello.colors = config.appearance.players;
+            send(hello);
+            g_last_send = Clock::now();
+        }
+        Packet packet;
+        sockaddr_in from{};
+        while (g_status.phase == CoopPhase::Connecting && receive(packet, from)) {
+            if (packet.header.type == kWelcome) on_welcome(packet.welcome);
+            else if (packet.header.type == kChunk) on_chunk(packet.chunk);
+            else continue;
+            if (!welcome_.ready || got_ < save_.size() || save_.empty()) continue;
+            if (!unpack_save(save_)) {
+                end_session("Could not use the host's save");
+                return;
+            }
+            g_frame_rate = welcome_.frame_rate;
+            g_draw_distance = std::clamp(welcome_.draw_distance, 1u, 1000u);
+            use_colors(welcome_.colors, config.appearance.players);
+            start_playing(std::clamp(welcome_.delay, kMinDelay, kMaxDelay));
+        }
+    }
+
+private:
+    void on_welcome(const Welcome &welcome) {
+        g_peer_time = welcome.send_time;
+        note_ping(welcome.echo_time);
+        g_status.peer_name = get_text(welcome.name);
+        g_status.peer_address = address_text(g_peer);
+        if (get_text(welcome.build) != OCEANCRAB_VERSION) {
+            g_status.error = "The host has Ocean Crab " + get_text(welcome.build) + ", and this is " OCEANCRAB_VERSION;
+            return;
+        }
+        if (welcome.header.session != g_session) {  // the host started over
+            g_session = welcome.header.session;
+            welcome_ = {};
+            save_.clear();
+        }
+        if (!welcome.ready || welcome_.ready || welcome.save_bytes == 0u || welcome.save_bytes > kMaxSaveBytes) return;
+        welcome_ = welcome;
+        save_.assign(welcome.save_bytes, 0u);
+        have_.assign((welcome.save_bytes + kChunkBytes - 1u) / kChunkBytes, false);
+        got_ = 0u;
+    }
+
+    void on_chunk(const Chunk &chunk) {
+        if (chunk.header.session != g_session || chunk.index >= have_.size() || !welcome_.ready || have_[chunk.index]) return;
+        const std::size_t at = chunk.index * kChunkBytes;
+        if (chunk.size != std::min(kChunkBytes, save_.size() - at)) return;
+        std::memcpy(save_.data() + at, chunk.data, chunk.size);
+        have_[chunk.index] = true;
+        got_ += chunk.size;
+    }
+
+    Welcome welcome_{};
+    std::vector<std::uint8_t> save_;
+    std::vector<bool> have_;
+    std::size_t got_{};
+};
+
+void remove_guest_stick() {
+    if (g_guest_stick.empty()) return;
+    std::error_code error;
+    fs::remove_all(g_guest_stick, error);
+}
+
+}  // namespace
+
+const char *coop_role_name(CoopRole role) noexcept {
+    switch (role) {
+    case CoopRole::Host: return "host";
+    case CoopRole::Join: return "join";
+    case CoopRole::Local: return "local";
+    default: return "off";
+    }
+}
+
+const CoopStatus &coop_status() { return g_status; }
+bool coop_online() noexcept { return g_online; }
+bool coop_restart_requested() noexcept { return g_restart; }
+std::uint32_t coop_frame_rate() noexcept { return g_frame_rate; }
+std::uint32_t coop_draw_distance() noexcept { return g_draw_distance; }
+
+void coop_start_local() {
+    coop_stop();
+    g_status = CoopStatus{};
+    g_status.role = CoopRole::Local;
+    g_status.phase = CoopPhase::Playing;
+    std::cerr << "[coop] local co-op on: player 2 joins at the next level load\n";
 }
 
 void coop_stop() {
     if (g_socket != kNoSocket && g_peer_known) {
-        StatePacket bye;
-        bye.type = kTypeBye;
-        send_packet(bye);
+        Bye bye;
+        for (int i = 0; i < 3; ++i) send(bye);
+        flush_delayed();
     }
+    if (g_status.role == CoopRole::Local) g_status = CoopStatus{};
+    else if (g_status.phase == CoopPhase::Playing || g_status.phase == CoopPhase::Connecting) end_session("Disconnected");
     close_socket();
-    g_peer_known = false;
-    g_have_remote = false;
-    g_sequence = g_last_peer_sequence = 0u;
-    g_last_peer_send_time = 0u;
-    g_loopback_delay.clear();
-    const CoopRole role = g_status.role;
-    g_status = CoopStatus{};
-    if (role != CoopRole::Off) std::cerr << "[coop] stopped\n";
 }
 
-void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame, std::uint32_t local_buttons) {
-    if (g_local_from != 0u && frame >= g_local_from) {
-        g_local_from = 0u;
-        coop_start(CoopRole::Local, {}, 0u, {});
-    }
-    if (g_socket == kNoSocket) return;
-    auto &mem = rt.memory();
-    StatePacket local = capture_local(mem, g::find_player(mem), frame, local_buttons);
-    if (g_status.role == CoopRole::Loopback) {
-        // Talk to ourselves: our state from 30 frames ago, 1.5 units to the side.
-        local.matrix[14] += 1.5f;
-        g_loopback_delay.push_back(local);
-        if (g_loopback_delay.size() > 30u) {
-            send_packet(g_loopback_delay.front());
-            g_loopback_delay.pop_front();
-        }
-    } else {
-        send_packet(local);
-    }
-    receive_packets();
-    g_status.peer_connected = g_have_remote && std::chrono::steady_clock::now() - g_last_receive < std::chrono::seconds(3);
-    g_status.remote_has_player = g_have_remote && (g_remote.flags & kFlagHasPlayer) != 0u;
-    std::copy(g_remote.matrix + 12, g_remote.matrix + 15, g_status.remote_position);
-    g_status.local_level = world_level_name();
-    g_status.same_level = !g_status.local_level.empty() && g_status.local_level == g_status.remote_level;
-    if (frame % 300u == 0u)
-        std::cerr << "[coop] frame " << frame << " sent=" << g_status.packets_sent
-                  << " recv=" << g_status.packets_received << " peer=" << (g_status.peer_connected ? "yes" : "no")
-                  << " remote=(" << g_status.remote_position[0] << ", " << g_status.remote_position[1] << ", "
-                  << g_status.remote_position[2] << ") puppet=0x" << std::hex << puppet_status().entity << std::dec
-                  << " level=" << g_status.local_level << "/" << g_status.remote_level
-                  << " dist=" << puppet_status().distance << " teleports=" << puppet_status().teleports << "\n";
+void coop_shutdown() {
+    coop_stop();
+    remove_guest_stick();
 }
 
-const CoopStatus &coop_status() { return g_status; }
-
-PuppetTarget coop_puppet_target() {
-    PuppetTarget target;
-    if (g_status.role == CoopRole::Local) {
-        static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT2"));
-        HostInputState input = display_window_input_player2();
-        apply_input_script(script, world_frame(), input.buttons, input.analog_x, input.analog_y);
-        target.active = target.local = true;
-        // Start pauses and L/R turn the (shared) camera: player 1 only.
-        target.held_buttons = input.buttons & (0x00F0u /* d-pad */ | 0xF000u /* face buttons */);
-        target.stick[0] = static_cast<float>(input.analog_x - 128) / 127.0f;
-        target.stick[1] = static_cast<float>(128 - input.analog_y) / 127.0f;
-        return target;
-    }
-    target.active = g_status.peer_connected && g_status.remote_has_player && g_status.same_level;
-    std::copy(g_remote.matrix + 12, g_remote.matrix + 15, target.position);
-    target.held_buttons = g_remote.buttons;
-    return target;
+void coop_request_session(CoopRole role, const std::string &address, std::uint16_t port) {
+    std::string spec = coop_role_name(role);
+    if (role == CoopRole::Join) spec += ":" + address;
+    spec += ":" + std::to_string(port);
+#ifdef _WIN32
+    _putenv_s("PSPRECOMP_COOP", spec.c_str());
+#else
+    setenv("PSPRECOMP_COOP", spec.c_str(), 1);
+#endif
+    g_restart = true;
 }
 
 void coop_start_from_environment() {
     std::string spec;
     if (const char *env = std::getenv("PSPRECOMP_COOP")) spec = env;
-    else if (std::getenv("PSPRECOMP_PUPPET_TEST") != nullptr) spec = "loopback";
     else if (spongebob_render_configuration().coop.local) spec = "local";
     if (spec.empty()) return;
-    // host[:port] | join:<address>[:port] | loopback
     const std::size_t colon = spec.find(':');
     const std::string mode = spec.substr(0u, colon);
     std::string rest = colon == std::string::npos ? std::string{} : spec.substr(colon + 1u);
-    std::uint16_t port = kCoopDefaultPort;
-    if (mode == "host") {
-        if (!rest.empty()) port = static_cast<std::uint16_t>(std::atoi(rest.c_str()));
-        coop_start(CoopRole::Host, {}, port, "Host");
-    } else if (mode == "join") {
-        const std::size_t port_colon = rest.rfind(':');
-        if (port_colon != std::string::npos) {
-            port = static_cast<std::uint16_t>(std::atoi(rest.c_str() + port_colon + 1));
-            rest.resize(port_colon);
-        }
-        coop_start(CoopRole::Join, rest.empty() ? "127.0.0.1" : rest, port, "Guest");
-    } else if (mode.rfind("local@", 0u) == 0u) {  // after a recorded input replay reaches a level
+    if (mode == "local") return coop_start_local();
+    if (mode.rfind("local@", 0u) == 0u) {  // after a recorded input replay reaches a level
         g_local_from = std::strtoull(mode.c_str() + 6u, nullptr, 0);
-    } else if (mode == "local") {
-        coop_start(CoopRole::Local, {}, 0u, {});
-    } else if (mode == "loopback") {
-        coop_start(CoopRole::Loopback, {}, 0u, "Loopback");
+        return;
+    }
+    if (mode != "host" && mode != "join") {
+        std::cerr << "[coop] PSPRECOMP_COOP: expected host[:port], join:<address>[:port] or local\n";
+        return;
+    }
+    g_online = true;
+    g_status.role = mode == "host" ? CoopRole::Host : CoopRole::Join;
+    g_status.phase = CoopPhase::Connecting;
+    if (mode == "host") {
+        if (!rest.empty()) g_port = static_cast<std::uint16_t>(std::atoi(rest.c_str()));
+        if (!open_socket(g_port))
+            end_session("Cannot open UDP port " + std::to_string(g_port) + " (is another copy running?)");
+        return;
+    }
+    if (const std::size_t at = rest.rfind(':'); at != std::string::npos) {
+        g_port = static_cast<std::uint16_t>(std::atoi(rest.c_str() + at + 1));
+        rest.resize(at);
+    }
+    if (rest.empty()) rest = "127.0.0.1";
+    g_peer_known = resolve(rest, g_port, g_peer);
+    if (!g_peer_known) end_session("There is no computer called '" + rest + "'");
+    else if (!open_socket(0u)) end_session("Cannot open a UDP socket");
+}
+
+void coop_connect() {
+    HostConnector host;
+    GuestConnector guest;
+    while (g_status.phase == CoopPhase::Connecting && !display_window_closed() && !g_restart) {
+        if (g_status.role == CoopRole::Host) host.poll();
+        else guest.poll();
+        display_window_redraw();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // Alone after all: play normally.
+    if (g_status.phase == CoopPhase::Ended) {
+        g_online = false;
+        g_status.role = CoopRole::Off;
+    }
+}
+
+void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame) {
+    if (g_local_from != 0u && frame >= g_local_from) {
+        g_local_from = 0u;
+        coop_start_local();
+    }
+    if (!g_online) return;
+    cheats().fly = false;
+    if (g_status.phase != CoopPhase::Playing) {  // ended: go on alone, as player 1
+        g_player1 = sample_pad(frame);
+        g_player2 = {};
+        return;
+    }
+    const std::uint64_t tick = g_status.ticks;
+    if (tick != 0u && tick % kCheckEvery == 0u) {
+        g_checks[(tick / kCheckEvery) % g_checks.size()] = {tick, checksum(rt.memory())};
+        compare_checks();
+    }
+    dump_ram(rt.memory(), tick);
+    g_mine.push(sample_pad(frame));
+    send_inputs();
+    const auto started = Clock::now();
+    auto last_redraw = started;
+    for (;;) {
+        Packet packet;
+        sockaddr_in from{};
+        while (receive(packet, from)) {
+            if (packet.header.type == kInput) on_input(packet.input);
+            else if (packet.header.type == kBye && packet.header.session == g_session) {
+                end_session(g_status.peer_name + " left the game");
+                break;
+            }
+        }
+        if (g_status.phase != CoopPhase::Playing || g_theirs.end() > tick) break;
+        const auto now = Clock::now();
+        if (now - g_last_receive > kPeerTimeout) {
+            end_session("Lost the connection with " + g_status.peer_name);
+            break;
+        }
+        if (now - g_last_send > std::chrono::milliseconds(10)) send_inputs();
+        if (now - started > std::chrono::milliseconds(150) && now - last_redraw > std::chrono::milliseconds(16)) {
+            g_status.stalled = now - started > std::chrono::milliseconds(1000);
+            last_redraw = now;
+            display_window_redraw();
+            if (display_window_closed() || g_restart) break;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(300));
+    }
+    g_status.stalled = false;
+    if (g_status.phase != CoopPhase::Playing || g_theirs.end() <= tick) {
+        g_player1 = sample_pad(frame);
+        g_player2 = {};
+        return;
+    }
+    const bool host = g_status.role == CoopRole::Host;
+    g_player1 = (host ? g_mine : g_theirs).at(tick);
+    g_player2 = (host ? g_theirs : g_mine).at(tick);
+    g_status.ticks = tick + 1u;
+    if (tick % 300u == 0u)
+        std::cerr << "[coop] tick " << tick << " frame " << frame << " ping=" << g_status.ping_ms << " check="
+                  << g_checks[(tick / kCheckEvery) % g_checks.size()].value << (g_status.desynced ? " DESYNCED" : "") << "\n";
+}
+
+HostInputState coop_player1_input() {
+    HostInputState input;
+    input.buttons = g_player1.buttons;
+    input.analog_x = g_player1.x;
+    input.analog_y = g_player1.y;
+    return input;
+}
+
+PuppetTarget coop_puppet_target() {
+    PuppetTarget target;
+    HostInputState input;
+    if (g_online && g_status.phase == CoopPhase::Playing) {
+        input.buttons = g_player2.buttons;
+        input.analog_x = g_player2.x;
+        input.analog_y = g_player2.y;
+    } else if (g_status.role == CoopRole::Local) {
+        static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT2"));
+        input = display_window_input_player2();
+        apply_input_script(script, world_frame(), input.buttons, input.analog_x, input.analog_y);
     } else {
-        std::cerr << "[coop] PSPRECOMP_COOP: expected host[:port], join:<address>[:port], loopback or local\n";
+        return target;
+    }
+    target.active = true;
+    // Start pauses and L/R turn the (shared) camera: player 1 only.
+    target.held_buttons = input.buttons & (0x00F0u /* d-pad */ | 0xF000u /* face buttons */);
+    target.stick[0] = static_cast<float>(input.analog_x - 128) / 127.0f;
+    target.stick[1] = static_cast<float>(128 - input.analog_y) / 127.0f;
+    return target;
+}
+
+bool coop_wants_player2(std::uint64_t frame) {
+    // PSPRECOMP_COOP_FROM=<frame>: player 2 joins from then on (an input replay
+    // recorded alone has to reach its level first).
+    static const char *from = std::getenv("PSPRECOMP_COOP_FROM");
+    static const std::uint64_t first = from != nullptr ? std::strtoull(from, nullptr, 0) : 0u;
+    return g_status.phase == CoopPhase::Playing && frame >= first;
+}
+
+std::string coop_message() {
+    const std::string who = g_status.peer_name.empty() ? "the other player" : g_status.peer_name;
+    switch (g_status.phase) {
+    case CoopPhase::Connecting:
+        if (!g_status.error.empty()) return g_status.error;
+        if (!g_status.peer_name.empty()) return "Starting with " + who + "...";
+        return g_status.role == CoopRole::Host ? "Waiting for someone to join on port " + std::to_string(g_port) + "..."
+                                               : "Looking for the host...";
+    case CoopPhase::Playing:
+        if (g_status.stalled) return "Waiting for " + who + "...";
+        if (g_status.desynced) return "The two games no longer match. Both players: F1 > Co-op, and connect again.";
+        return {};
+    case CoopPhase::Ended:
+        return Clock::now() - g_ended_at < std::chrono::seconds(8) ? g_status.error : std::string{};
+    default: return {};
     }
 }
 

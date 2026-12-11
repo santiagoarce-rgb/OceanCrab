@@ -85,6 +85,8 @@ struct Callback {
 std::map<std::uint32_t, Callback> g_callbacks;
 std::uint32_t g_next_callback = 0x6000u;
 
+std::optional<fs::path> g_stick;
+
 bool has_text(const char *text) { return text != nullptr && *text != '\0'; }
 
 fs::path find_memory_stick() {
@@ -377,9 +379,11 @@ void install_directories(Runtime &rt) {
 }  // namespace
 
 const fs::path &memory_stick_root() {
-    static const fs::path root = find_memory_stick();
-    return root;
+    if (!g_stick) g_stick = find_memory_stick();
+    return *g_stick;
 }
+
+void set_memory_stick_root(const fs::path &root) { g_stick = root; }
 
 void savedata_install(Runtime &rt) {
     std::error_code error;

@@ -5,6 +5,7 @@
 #include "display_window.hpp"
 #include "ge_gpu_backend.hpp"
 #include "spongebob_audio_output.hpp"
+#include "spongebob_coop.hpp"
 #include "spongebob_profile.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
@@ -15,6 +16,10 @@
 #include <iostream>
 #include <limits>
 #include <string>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #ifdef SPONGEBOB_GAME_LIBRARY
 #include <dlfcn.h>
@@ -179,7 +184,8 @@ int main(int argc, char **argv) {
         // 6. Boot. elf.runtime_entry() == 0x08804124 for ULUS-10478.
         const std::uint64_t max_dispatches = configured_max_dispatches();
         std::cout << "Dispatch cap: " << max_dispatches << "\n";
-        runtime.run(elf.runtime_entry(), max_dispatches);
+        spongebob::coop_connect();  // online co-op: wait for the other player
+        if (!spongebob::coop_restart_requested()) runtime.run(elf.runtime_entry(), max_dispatches);
 
         std::cout << "Runtime stopped: " << runtime.stop_reason() << "\n";
 
@@ -188,10 +194,19 @@ int main(int argc, char **argv) {
         runtime.report_hle_histogram(100u);
 
         // 7. Cleanup.
+        spongebob::coop_shutdown();
         spongebob::audio_output_shutdown();
         spongebob::display_window_shutdown();
         spongebob::shutdown_ge_gpu_backend();
         spongebob::runtime_log_shutdown();
+#ifndef _WIN32
+        if (spongebob::coop_restart_requested()) {  // F1 > Co-op: again, with PSPRECOMP_COOP set
+            std::cout.flush();
+            execv("/proc/self/exe", argv);
+            std::cerr << "Cannot start again\n";
+            return 1;
+        }
+#endif
         return runtime.stop_reason().empty() ? 0 : 4;
     } catch (const std::exception &e) {
         std::cerr << "SpongeBobNative error: " << e.what() << "\n";

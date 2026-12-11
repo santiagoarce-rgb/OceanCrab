@@ -25,6 +25,9 @@ struct AppearanceConfiguration {
     std::array<PlayerColors, 2> players{kOriginalColors, kOriginalColors};
 };
 
+// Online co-op: what both players look like, instead of the settings.
+void appearance_set_session(const std::array<PlayerColors, 2> &players);
+
 // Once per frame: note where the players are (0 = none).
 void appearance_tick(const psprecomp::GuestMemory &mem, std::uint32_t player1, std::uint32_t player2);
 

@@ -1,5 +1,5 @@
 #pragma once
-// Co-op puppet: a second, real CSpongeBobEnt that stands for the remote player.
+// Co-op puppet: a second, real CSpongeBobEnt: player 2.
 //
 // How it is made (see NOTES.md, session 17):
 //  * Spawned the way the level loader spawns the player (0x0880DAE0):
@@ -11,8 +11,7 @@
 //  * The constructor registers itself as the session's player; we put the real
 //    player back.
 //  * During its own update the game's input state (CInputMgr) is swapped for
-//    puppet_input(): a stick that walks it towards the remote player (online)
-//    or player 2's controller (local), see spongebob_shared_world.hpp. So it
+//    puppet_input(), player 2's controls: see spongebob_shared_world.hpp. So it
 //    moves, jumps and attacks with the game's own animations.
 
 #include "psprecomp/runtime.hpp"
@@ -23,17 +22,15 @@ namespace spongebob {
 
 // What the puppet should do this frame (filled by co-op).
 struct PuppetTarget {
-    bool active{};              // a remote player is in a level
-    float position[3]{};        // remote player position
-    std::uint32_t held_buttons{};  // remote PSP button mask
-    bool local{};               // local co-op: use `stick` as is, stay near player 1
+    bool active{};              // someone is playing it
+    std::uint32_t held_buttons{};  // PSP button mask
     float stick[2]{};           // x right, y forward, -1..1
 };
 
 struct PuppetStatus {
     std::uint32_t entity{};     // 0 = none in this level
     bool driving{};
-    float distance{};           // to the target
+    float distance{};           // to player 1
     std::uint64_t updates{};    // updates run
     std::uint64_t teleports{};
     std::uint64_t hits{};       // health lost so far (it is refilled: it cannot die)
@@ -44,12 +41,11 @@ struct PuppetInput {
     float stick_x{}, stick_y{};  // -1..1, y = forward
     std::uint32_t held{};        // PSP button mask
 };
-[[nodiscard]] PuppetInput puppet_input(const psprecomp::GuestMemory &mem);
+[[nodiscard]] PuppetInput puppet_input();
 
 // Once per VBlank wait. `want_puppet`: spawn one at the next level load.
 // `caller` is the waiting guest thread's context (host calls run on its stack).
-void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std::uint64_t frame,
-                 bool want_puppet, const PuppetTarget &target);
+void puppet_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, bool want_puppet, const PuppetTarget &target);
 
 [[nodiscard]] const PuppetStatus &puppet_status();
 

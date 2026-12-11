@@ -63,7 +63,6 @@ constexpr std::uint32_t kReturnTrampoline = 0x08B6F310u;
 std::array<std::uint32_t, kHooks.size()> g_original_update{};
 std::uint32_t g_original_camera = 0u;
 std::uint32_t g_puppet = 0u;
-bool g_local = false;
 float g_camera_offset[3] = {};  // smoothed, from player 1 towards the midpoint
 float g_solo_left = 0.0f;       // seconds left following player 1 alone
 SharedWorldStatus g_status;
@@ -126,7 +125,7 @@ bool puppet_valid(const psprecomp::GuestMemory &mem) {
 std::uint32_t swap_input(psprecomp::GuestMemory &mem, InputState &saved) {
     const std::uint32_t mgr = mem.load32(kInputMgrPtr);
     if (mgr == 0u || mem.raw_pointer(mgr, 0x118u) == nullptr) return 0u;
-    const PuppetInput input = puppet_input(mem);
+    const PuppetInput input = puppet_input();
     for (std::uint32_t i = 0u; i < kButtons.size(); ++i) {
         const std::uint32_t address = mgr + kInputButtons + i * 4u;
         saved.buttons[i] = mem.load32(address);
@@ -163,7 +162,7 @@ void update_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) 
     }
     const bool for_player2 =
         puppet_valid(mem) && player != 0u && player != g_puppet && entity != player &&
-        (entity == g_puppet || (g_local && distance2(mem, entity, g_puppet) < distance2(mem, entity, player)));
+        (entity == g_puppet || distance2(mem, entity, g_puppet) < distance2(mem, entity, player));
     if (!for_player2) {
         ctx.pc = original;
         return;
@@ -183,7 +182,7 @@ void camera_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) 
         ctx.pc = kCameraCommit;
         return;
     }
-    const bool both = g_local && puppet_valid(mem) && player != 0u &&
+    const bool both = puppet_valid(mem) && player != 0u &&
                       mem.load32(ctx.gpr[4] + kCameraFollowed) == player;
     // Ease the offset so a teleporting player does not jerk the camera.
     const float dt = std::fmin(std::fmax(ctx.fpr[12], 0.0f), 0.1f);
@@ -272,10 +271,9 @@ void shared_world_install(psprecomp::Runtime &rt) {
     rt.register_function(kReturnTrampoline, &return_trampoline, "shared_world_return");
 }
 
-void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool local) {
+void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet) {
     auto &mem = rt.memory();
     g_puppet = puppet;
-    g_local = local;
     if (puppet == 0u && !cheats().fly) return;
     // Point the slots at the trampolines (they pass straight through when there
     // is no second player, so they can stay).
