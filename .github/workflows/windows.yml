@@ -1,0 +1,79 @@
+name: Windows
+
+# Builds the launcher for Windows. On a version tag it is also attached to that
+# release. Nothing from the game is here: players compile their own copy.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build glslang-tools spirv-tools nsis
+
+      - name: Build
+        run: |
+          set -o pipefail
+          if ! packaging/windows/build.sh out/windows 2>&1 | tee build.log; then
+            # Shown on the run's page, without opening the log.
+            summary=$(grep -iE -A3 'error|not found|cannot|No such' build.log | cut -c1-400 | head -40)
+            summary="${summary:-$(tail -15 build.log)}"
+            echo "::error title=Windows build::${summary//$'\n'/%0A}"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OceanCrab-Setup
+          path: out/windows/OceanCrab-Setup.exe
+
+  check:
+    # On a real Windows: install it, and compile and load a stand-in for the game.
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OceanCrab-Setup
+
+      - name: Check
+        shell: pwsh
+        run: |
+          Start-Process -Wait .\OceanCrab-Setup.exe /S
+          packaging\windows\check.ps1 "$env:LOCALAPPDATA\Programs\OceanCrab"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # attach to the release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OceanCrab-Setup
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Ocean Crab ${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" OceanCrab-Setup.exe --clobber

@@ -1,6 +1,7 @@
 #include "setup.hpp"
 
 #include "iso_image.hpp"
+#include "platform.hpp"
 
 #include "psprecomp/sha256.hpp"
 
@@ -10,17 +11,10 @@
 #include <cstring>
 #include <fstream>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
 #include <vector>
-
-#include <fcntl.h>
-#include <signal.h>
-#include <sys/prctl.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 namespace oceancrab {
 namespace {
@@ -31,6 +25,11 @@ using Command = std::vector<std::string>;
 constexpr const char *kDiscId = "ULUS10478";
 constexpr const char *kExecutableSha256 = "89339ba4b9bdaf22eb670c60a03c57313809fcfd8b293d221cd69e1c7972f4aa";
 constexpr std::uintmax_t kExecutableSize = 3566388u;
+#ifdef _WIN32
+constexpr const char *kLibrarySuffix = ".dll";
+#else
+constexpr const char *kLibrarySuffix = ".so";
+#endif
 constexpr std::uint64_t kMemoryPerCompile = 1200ull * 1024u * 1024u;
 
 [[noreturn]] void fail(const std::string &message) { throw std::runtime_error(message); }
@@ -41,36 +40,12 @@ bool is_the_executable(const fs::path &path) {
            psprecomp::sha256_file(path) == kExecutableSha256;
 }
 
-pid_t start(const Command &command, int output) {
-    std::vector<char *> arguments;
-    for (const std::string &argument : command) arguments.push_back(const_cast<char *>(argument.c_str()));
-    arguments.push_back(nullptr);
-    const pid_t parent = getpid();
-    const pid_t pid = fork();
-    if (pid != 0) return pid;
-    prctl(PR_SET_PDEATHSIG, SIGKILL);  // closing the launcher stops its compilers
-    if (getppid() != parent) _exit(127);
-    if (output >= 0) {
-        dup2(output, STDOUT_FILENO);
-        dup2(output, STDERR_FILENO);
-    }
-    execvp(arguments[0], arguments.data());
-    _exit(127);
-}
-
-int open_log(const Locations &where, int flags) {
-    return open(where.log().c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | flags, 0644);
-}
+void empty_file(const fs::path &path) { std::ofstream(path, std::ios::trunc); }
 
 void run(const Locations &where, const Command &command, const std::string &what) {
-    const int log = open_log(where, O_APPEND);
-    const pid_t pid = start(command, log);
-    if (log >= 0) close(log);
-    int status = -1;
-    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        fail(what + " failed. Details: " + where.log().string());
+    const ProcessId process = start_process(command, where.log());
+    if (process == 0 || wait_process(process) != 0) fail(what + " failed. Details: " + where.log().string());
 }
-
 
 std::vector<std::string> lines_of(const fs::path &path) {
     std::vector<std::string> lines;
@@ -85,17 +60,19 @@ struct Compiler {
     Command link;     // everything but the objects and -o <library>
 };
 
-bool on_path(const std::string &program) {
-    std::istringstream path(std::getenv("PATH") != nullptr ? std::getenv("PATH") : "");
-    for (std::string folder; std::getline(path, folder, ':');)
-        if (access((fs::path(folder) / program).c_str(), X_OK) == 0) return true;
-    return false;
-}
-
 Compiler find_compiler(const Locations &where) {
-    const fs::path bundled = where.toolchain / "bin" / "clang++";
     Command compile;
     Command link;
+#ifdef _WIN32
+    const fs::path bin = where.toolchain / "bin";
+    if (!fs::exists(bin / "clang++.exe")) fail("The compiler is missing: install Ocean Crab again.");
+    const Command launch{(bin / "clang++.exe").string(), "--no-default-config", "--target=x86_64-w64-mingw32",
+                         "-stdlib=libc++"};
+    compile = launch;
+    link = launch;
+    for (const char *flag : {"-rtlib=compiler-rt", "-unwindlib=libunwind", "-fuse-ld=lld"}) link.push_back(flag);
+#else
+    const fs::path bundled = where.toolchain / "bin" / "clang++";
     if (fs::exists(bundled)) {
         // Only the compiler sees the libraries that came with it.
         const Command launch{"env", "CLANG_NO_DEFAULT_CONFIG=1",
@@ -115,12 +92,19 @@ Compiler find_compiler(const Locations &where) {
         compile = {program};
         link = {program};
     }
-    for (const char *flag : {"-std=c++20", "-O1", "-DNDEBUG", "-march=native", "-fPIC", "-w",
+    compile.push_back("-fPIC");
+#endif
+    for (const char *flag : {"-std=c++20", "-O1", "-DNDEBUG", "-march=native", "-w",
                              "-ffp-contract=off" /* online co-op: the same arithmetic on every CPU */}) compile.push_back(flag);
     for (const std::string &flag : lines_of(where.share / "game-flags.txt")) compile.push_back(flag);
     compile.push_back("-I" + (where.share / "include").string());
-    // Nothing to link against: the game's library uses the engine's symbols.
-    for (const char *flag : {"-shared", "-nostdlib", "-Wl,-Bsymbolic-functions"}) link.push_back(flag);
+    // The game's library uses the engine's symbols.
+    link.push_back("-shared");
+#ifdef _WIN32
+    link.push_back(where.engine.parent_path().append("game-imports.a").string());
+#else
+    for (const char *flag : {"-nostdlib", "-Wl,-Bsymbolic-functions"}) link.push_back(flag);
+#endif
     return Compiler{compile, link};
 }
 
@@ -134,20 +118,11 @@ std::string build_key(const Locations &where) {
     std::string text = "-O1 -ffp-contract=off\n";
     for (const fs::path &input : inputs) text += psprecomp::sha256_file(input) + "\n";
     // -march=native: a data folder moved to another computer is compiled again.
-    for (const std::string &line : lines_of("/proc/cpuinfo")) {
-        if (line.starts_with("model name") || line.starts_with("flags")) text += line + "\n";
-        if (line.starts_with("flags")) break;
-    }
+    text += processor_identity();
     fs::create_directories(where.data / "build");
     const fs::path file = where.data / "build" / "key.txt";
     std::ofstream(file, std::ios::trunc) << text;
     return psprecomp::sha256_file(file).substr(0u, 16u);
-}
-
-std::uint64_t available_memory() {
-    for (const std::string &line : lines_of("/proc/meminfo"))
-        if (line.starts_with("MemAvailable:")) return std::strtoull(line.c_str() + 13, nullptr, 10) * 1024u;
-    return 0u;
 }
 
 std::string minutes_left(double seconds) {
@@ -159,19 +134,22 @@ std::string minutes_left(double seconds) {
 
 Locations find_locations() {
     Locations where;
-    const fs::path usr = fs::read_symlink("/proc/self/exe").parent_path().parent_path();
+#ifdef _WIN32
+    const fs::path root = executable_path().parent_path();
+    where.engine = root / "engine" / "SpongeBobNative.exe";
+    where.translator = root / "engine" / "psp_recomp.exe";
+    where.share = root / "share";
+    where.toolchain = root / "toolchain";
+#else
+    const fs::path usr = executable_path().parent_path().parent_path();
     where.engine = usr / "libexec" / "oceancrab" / "SpongeBobNative";
     where.translator = usr / "libexec" / "oceancrab" / "psp_recomp";
     where.share = usr / "share" / "oceancrab";
     where.toolchain = usr / "toolchain";
-    const auto set = [](const char *name) -> const char * {
-        const char *value = std::getenv(name);
-        return value != nullptr && *value != '\0' ? value : nullptr;
-    };
-    if (const char *data = set("OCEANCRAB_DATA")) where.data = data;
-    else if (const char *xdg = set("XDG_DATA_HOME")) where.data = fs::path(xdg) / "oceancrab";
-    else if (const char *home = set("HOME")) where.data = fs::path(home) / ".local" / "share" / "oceancrab";
-    else fail("HOME is not set.");
+#endif
+    const char *data = std::getenv("OCEANCRAB_DATA");
+    where.data = data != nullptr && *data != '\0' ? fs::path(data) : default_data_folder();
+    if (where.data.empty()) fail("HOME is not set.");
     where.data = fs::absolute(where.data);
     fs::create_directories(where.data);
     return where;
@@ -179,7 +157,7 @@ Locations find_locations() {
 
 fs::path game_library(const Locations &where) {
     static const std::string key = build_key(where);
-    return where.data / "build" / ("game-" + key + ".so");
+    return where.data / "build" / ("game-" + key + kLibrarySuffix);
 }
 
 Need what_is_missing(const Locations &where) {
@@ -247,12 +225,9 @@ void import_executable(const Locations &where, const fs::path &file) {
 }
 
 bool find_executable(const Locations &where) {
-    const char *home = std::getenv("HOME");
-    if (home == nullptr) return false;
-    for (const char *folder : {".config/ppsspp/PSP/SYSTEM/DUMP", ".ppsspp/PSP/SYSTEM/DUMP",
-                               ".var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/DUMP"}) {
+    for (const fs::path &folder : dump_folders()) {
         std::error_code error;
-        for (fs::directory_iterator it(fs::path(home) / folder, error), end; !error && it != end; it.increment(error)) {
+        for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
             if (!is_the_executable(it->path())) continue;
             import_executable(where, it->path());
             return true;
@@ -262,8 +237,7 @@ bool find_executable(const Locations &where) {
 }
 
 void build_game(const Locations &where, Progress &progress) {
-    const int log = open_log(where, O_TRUNC);
-    if (log >= 0) close(log);
+    empty_file(where.log());
     const fs::path library = game_library(where);
     const fs::path build = where.data / "build" / library.stem();
     const fs::path sources = build / "source";
@@ -297,15 +271,13 @@ void build_game(const Locations &where, Progress &progress) {
     const std::size_t jobs = std::min({cores, by_memory, 32u});
 
     struct Job {
-        pid_t pid;
+        ProcessId process;
         fs::path object;
     };
     std::vector<Job> running;
     const auto stop_all = [&] {
-        for (const Job &job : running) {
-            kill(job.pid, SIGKILL);
-            waitpid(job.pid, nullptr, 0);
-        }
+        for (const Job &job : running) kill_process(job.process);
+        running.clear();
     };
     std::size_t next = 0u;
     std::size_t done = 0u;
@@ -318,26 +290,24 @@ void build_game(const Locations &where, Progress &progress) {
             Command command = compiler.compile;
             for (const std::string &argument : {std::string("-c"), source.string(), std::string("-o"), object.string() + ".tmp"})
                 command.push_back(argument);
-            const int output = open_log(where, O_APPEND);
-            const pid_t pid = start(command, output);
-            if (output >= 0) close(output);
-            if (pid < 0) {
+            const ProcessId process = start_process(command, where.log());
+            if (process == 0) {
                 stop_all();
                 fail("Cannot start the compiler.");
             }
-            running.push_back(Job{pid, object});
+            running.push_back(Job{process, object});
         }
         for (std::size_t i = 0u; i < running.size();) {
-            int status = 0;
-            if (waitpid(running[i].pid, &status, WNOHANG) != running[i].pid) {
+            const std::optional<int> code = poll_process(running[i].process);
+            if (!code) {
                 ++i;
                 continue;
             }
             const Job job = running[i];
             running.erase(running.begin() + static_cast<std::ptrdiff_t>(i));
-            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            if (*code != 0) {
                 stop_all();
-                fail(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL
+                fail(*code == kProcessKilled
                          ? "The compiler was stopped: the computer may have run out of memory. Close other programs and try again."
                          : "Compiling the game failed. Details: " + where.log().string());
             }
@@ -378,43 +348,16 @@ void build_game(const Locations &where, Progress &progress) {
 }
 
 bool play(const Locations &where) {
-    setenv("PSPRECOMP_AUDIO", "1", 0);
-    const int log = open(( where.data / "game.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    const pid_t pid = start({where.engine.string(), "--eboot", where.eboot().string(), "--game-dir", where.game().string(),
-                             "--config", (where.data / "OceanCrab.ini").string(), "--game-library",
-                             game_library(where).string()},
-                            log);
-    if (log >= 0) close(log);
-    int status = -1;
-    if (pid < 0 || waitpid(pid, &status, 0) != pid) return false;
-    // 4: the window was closed.
-    return WIFEXITED(status) && (WEXITSTATUS(status) == 0 || WEXITSTATUS(status) == 4);
-}
-
-std::string capture(const Command &command) {
-    int ends[2];
-    if (pipe2(ends, O_CLOEXEC) != 0) return {};
-    const pid_t parent = getpid();
-    const pid_t pid = fork();
-    if (pid == 0) {
-        prctl(PR_SET_PDEATHSIG, SIGTERM);
-        if (getppid() != parent) _exit(127);
-        dup2(ends[1], STDOUT_FILENO);
-        std::vector<char *> arguments;
-        for (const std::string &argument : command) arguments.push_back(const_cast<char *>(argument.c_str()));
-        arguments.push_back(nullptr);
-        execvp(arguments[0], arguments.data());
-        _exit(127);
-    }
-    close(ends[1]);
-    std::string text;
-    char block[512];
-    for (ssize_t count; (count = read(ends[0], block, sizeof block)) > 0;) text.append(block, static_cast<std::size_t>(count));
-    close(ends[0]);
-    int status = -1;
-    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
-    while (!text.empty() && text.back() == '\n') text.pop_back();
-    return text;
+    set_default_environment("PSPRECOMP_AUDIO", "1");
+    const fs::path log = where.data / "game.log";
+    empty_file(log);
+    const ProcessId process = start_process(
+        {where.engine.string(), "--eboot", where.eboot().string(), "--game-dir", where.game().string(), "--config",
+         (where.data / "OceanCrab.ini").string(), "--game-library", game_library(where).string()},
+        log);
+    if (process == 0) return false;
+    const int code = wait_process(process);
+    return code == 0 || code == 4;  // 4: the window was closed
 }
 
 }  // namespace oceancrab

@@ -24,12 +24,17 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <process.h>
 #define getpid _getpid
 using socket_t = SOCKET;
-using socklen_t = int;
 constexpr socket_t kNoSocket = INVALID_SOCKET;
 #else
 #include <arpa/inet.h>
@@ -239,7 +244,7 @@ bool resolve(const std::string &host, std::uint16_t port, sockaddr_in &out) {
 }
 
 void transmit(const char *bytes, std::size_t size) {
-    (void)sendto(g_socket, bytes, size, 0, reinterpret_cast<const sockaddr *>(&g_peer), sizeof g_peer);
+    (void)sendto(g_socket, bytes, static_cast<int>(size), 0, reinterpret_cast<const sockaddr *>(&g_peer), sizeof g_peer);
     ++g_status.packets_sent;
 }
 
@@ -276,8 +281,11 @@ bool receive(Packet &packet, sockaddr_in &from) {
         const auto got = recvfrom(g_socket, reinterpret_cast<char *>(&packet), sizeof packet, 0,
                                   reinterpret_cast<sockaddr *>(&from), &from_size);
         if (got < 0) {
-#ifndef _WIN32
-            if (errno == ECONNREFUSED) continue;  // the host is not up yet
+            // The other side is not up yet.
+#ifdef _WIN32
+            if (WSAGetLastError() == WSAECONNRESET) continue;
+#else
+            if (errno == ECONNREFUSED) continue;
 #endif
             return false;
         }

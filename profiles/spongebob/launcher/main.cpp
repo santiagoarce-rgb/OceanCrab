@@ -1,6 +1,7 @@
 // OceanCrab: the launcher's window, and the same steps from a terminal:
 //   OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
 
+#include "platform.hpp"
 #include "setup.hpp"
 
 #include <SDL.h>
@@ -18,8 +19,6 @@
 #include <iostream>
 #include <string>
 #include <thread>
-
-#include <unistd.h>
 
 namespace {
 
@@ -105,9 +104,9 @@ ImFont *step_font = nullptr;
 void style(float scale, const fs::path &font) {
     ImGuiIO &io = ImGui::GetIO();
     if (fs::exists(font)) {
-        io.Fonts->AddFontFromFileTTF(font.c_str(), std::floor(18.f * scale));
-        title_font = io.Fonts->AddFontFromFileTTF(font.c_str(), std::floor(44.f * scale));
-        step_font = io.Fonts->AddFontFromFileTTF(font.c_str(), std::floor(24.f * scale));
+        io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale));
+        title_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(44.f * scale));
+        step_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(24.f * scale));
     }
     ImGui::StyleColorsDark();
     ImGuiStyle &s = ImGui::GetStyle();
@@ -157,6 +156,7 @@ private:
 };
 
 bool Window::open() {
+    SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) return false;
     SDL_Rect screen{0, 0, 1280, 800};
     SDL_GetDisplayUsableBounds(0, &screen);
@@ -166,12 +166,12 @@ bool Window::open() {
     if (window_ != nullptr) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_PRESENTVSYNC);
     if (renderer_ == nullptr && window_ != nullptr) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (renderer_ == nullptr) return false;
-    if (SDL_Surface *icon = SDL_LoadBMP((where_.share / "icon.bmp").c_str())) {
+    if (SDL_Surface *icon = SDL_LoadBMP((where_.share / "icon.bmp").string().c_str())) {
         SDL_SetWindowIcon(window_, icon);
         SDL_FreeSurface(icon);
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
-    if (SDL_Surface *logo = SDL_LoadBMP((where_.share / "logo.bmp").c_str())) {
+    if (SDL_Surface *logo = SDL_LoadBMP((where_.share / "logo.bmp").string().c_str())) {
         logo_ = SDL_CreateTextureFromSurface(renderer_, logo);
         logo_size_ = {static_cast<float>(logo->w), static_cast<float>(logo->h)};
         SDL_FreeSurface(logo);
@@ -226,15 +226,7 @@ void Window::browse(const char *title, const char *pattern) {
     if (dialog_.valid()) return;
     message_.clear();
     dialog_ = std::async(std::launch::async, [title = std::string(title), pattern = std::string(pattern)] {
-        const std::vector<std::string> zenity{"zenity", "--file-selection", "--title=" + title, "--file-filter=" + pattern,
-                                              "--file-filter=*"};
-        const std::vector<std::string> kdialog{"kdialog", "--title", title, "--getopenfilename", ".", pattern};
-        const char *desktop = std::getenv("XDG_CURRENT_DESKTOP");
-        const bool kde = desktop != nullptr && std::string(desktop).find("KDE") != std::string::npos;
-        if (kde && access("/usr/bin/kdialog", X_OK) == 0) return capture(kdialog);
-        if (access("/usr/bin/zenity", X_OK) == 0) return capture(zenity);
-        if (access("/usr/bin/kdialog", X_OK) == 0) return capture(kdialog);
-        return std::string("?");
+        return choose_file(title, pattern);
     });
 }
 
@@ -336,7 +328,7 @@ void Window::frame() {
     }
     ImGui::PopTextWrapPos();
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 32 * scale_ - ImGui::GetTextLineHeight());
-    ImGui::TextDisabled("%s", where_.data.c_str());
+    ImGui::TextDisabled("%s", where_.data.string().c_str());
     ImGui::End();
 }
 

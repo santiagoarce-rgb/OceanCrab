@@ -1,8 +1,6 @@
 #include "spongebob_keymap.hpp"
 #include "display_window.hpp"
 
-#if !defined(_WIN32)
-
 #include "ge_gpu_backend.hpp"
 #include "spongebob_controls.hpp"
 #include "spongebob_coop.hpp"
@@ -278,6 +276,7 @@ void display_window_init() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     if (g_window != nullptr) return;
     g_window_thread = std::this_thread::get_id();
+    SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::cerr << "[window] SDL_Init failed: " << SDL_GetError() << "\n";
         return;
@@ -545,5 +544,3 @@ int display_window_gamepad_count() {
 }
 
 }  // namespace spongebob
-
-#endif

@@ -1,8 +1,8 @@
 #pragma once
 // Turns the player's disc image into a playable game, in the player's data
-// folder ($XDG_DATA_HOME/oceancrab, or OCEANCRAB_DATA):
+// folder (~/.local/share/oceancrab, %LOCALAPPDATA%\\OceanCrab, or OCEANCRAB_DATA):
 //   game/    the disc's files and the decrypted executable
-//   build/   the compiled game, game-<key>.so
+//   build/   the compiled game, game-<key>.so (or .dll)
 // <key> covers everything the compiled code depends on, so an update of the
 // launcher recompiles only when the translated code would change. Compiled
 // pieces are kept until the end: closing the launcher half way loses nothing.
@@ -61,8 +61,5 @@ bool find_executable(const Locations &where);
 
 // Runs the game and waits for it. False if it failed.
 bool play(const Locations &where);
-
-// Runs a program and returns what it printed (empty if it failed).
-std::string capture(const std::vector<std::string> &command);
 
 }  // namespace oceancrab

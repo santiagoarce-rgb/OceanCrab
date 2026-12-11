@@ -99,6 +99,9 @@ fs::path find_memory_stick() {
                              "PSPRECOMP_INPUT_SCRIPT2", "PSPRECOMP_SIMULATE_BUTTON"}) {
         if (has_text(std::getenv(name))) return {};
     }
+#ifdef _WIN32
+    if (const char *data = std::getenv("LOCALAPPDATA"); has_text(data)) return fs::path(data) / "OceanCrab" / "memstick";
+#endif
     if (const char *data = std::getenv("XDG_DATA_HOME"); has_text(data)) return fs::path(data) / "oceancrab" / "memstick";
     if (const char *home = std::getenv("HOME"); has_text(home))
         return fs::path(home) / ".local" / "share" / "oceancrab" / "memstick";

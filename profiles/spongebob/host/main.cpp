@@ -17,12 +17,17 @@
 #include <limits>
 #include <string>
 
-#ifndef _WIN32
-#include <unistd.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
-
-#ifdef SPONGEBOB_GAME_LIBRARY
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -38,9 +43,17 @@ struct BootstrapPaths {
 // library, whose undefined symbols are this executable's (psprecomp_core).
 void load_game_library(const std::filesystem::path &path, psprecomp::Runtime &runtime) {
     if (path.empty()) throw psprecomp::Error("No --game-library given: start the game from the launcher");
+    constexpr const char *kEntry = "_ZN9psprecomp28register_generated_functionsERNS_7RuntimeE";
+#ifdef _WIN32
+    const HMODULE library = LoadLibraryW(path.c_str());
+    if (library == nullptr)
+        throw psprecomp::Error("Cannot load the game: " + path.string() + ", error " + std::to_string(GetLastError()));
+    void *symbol = reinterpret_cast<void *>(GetProcAddress(library, kEntry));
+#else
     void *library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (library == nullptr) throw psprecomp::Error(std::string("Cannot load the game: ") + dlerror());
-    void *symbol = dlsym(library, "_ZN9psprecomp28register_generated_functionsERNS_7RuntimeE");
+    void *symbol = dlsym(library, kEntry);
+#endif
     if (symbol == nullptr) throw psprecomp::Error("Not a game library: " + path.string());
     reinterpret_cast<void (*)(psprecomp::Runtime &)>(symbol)(runtime);
 }
@@ -48,11 +61,7 @@ void load_game_library(const std::filesystem::path &path, psprecomp::Runtime &ru
 
 // Same helper VCS uses, simplified for SpongeBob's Linux/Vulkan target.
 std::filesystem::path native_executable_directory(const char *argv0) {
-#ifdef _WIN32
-    return std::filesystem::current_path();
-#else
     return std::filesystem::absolute(argv0 != nullptr ? argv0 : "SpongeBobNative").parent_path();
-#endif
 }
 
 // Optional args: --eboot <path>, --game-dir <path>, --config <path>, --game-library <path>.
@@ -199,14 +208,29 @@ int main(int argc, char **argv) {
         spongebob::display_window_shutdown();
         spongebob::shutdown_ge_gpu_backend();
         spongebob::runtime_log_shutdown();
-#ifndef _WIN32
         if (spongebob::coop_restart_requested()) {  // F1 > Co-op: again, with PSPRECOMP_COOP set
             std::cout.flush();
+#ifdef _WIN32
+            // There is no exec: wait for the new copy, as whoever started us does.
+            STARTUPINFOA startup{};
+            startup.cb = sizeof startup;
+            startup.dwFlags = STARTF_USESTDHANDLES;
+            startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+            startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+            PROCESS_INFORMATION process{};
+            if (CreateProcessA(nullptr, GetCommandLineA(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+                WaitForSingleObject(process.hProcess, INFINITE);
+                DWORD code = 1u;
+                GetExitCodeProcess(process.hProcess, &code);
+                return static_cast<int>(code);
+            }
+#else
             execv("/proc/self/exe", argv);
+#endif
             std::cerr << "Cannot start again\n";
             return 1;
         }
-#endif
         return runtime.stop_reason().empty() ? 0 : 4;
     } catch (const std::exception &e) {
         std::cerr << "SpongeBobNative error: " << e.what() << "\n";

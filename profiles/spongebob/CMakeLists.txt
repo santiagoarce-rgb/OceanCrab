@@ -1,6 +1,6 @@
 # SpongeBob's Truth or Square (ULUS-10478) profile.
 #
-# Linux/Vulkan build. The renderer, SDL platform layer and SAS audio are adapted
+# Linux and Windows, Vulkan. The renderer, SDL platform layer and SAS audio are adapted
 # from elmasas/lcs-recomp (MIT). Opción A: no FFmpeg — sceAtrac3plus is stubbed.
 
 set(SPONGEBOB_PROFILE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -46,64 +46,87 @@ if(MSVC)
     target_link_options(SpongeBobNative PRIVATE /STACK:67108864)
 endif()
 
+find_package(Threads REQUIRED)
 if(WIN32)
-    # Windows/DX12 path is not in scope for the Linux build. When needed, mirror
-    # the lcs-recomp Windows branch (d3d12 dxgi d3dcompiler dxguid + FFmpeg).
-    message(WARNING "SpongeBob profile currently targets Linux/Vulkan; Windows build not wired.")
+    # Cross-compiled from Linux with llvm-mingw: packaging/windows/build.sh.
+    if(NOT MINGW)
+        message(FATAL_ERROR "The Windows build needs llvm-mingw: packaging/windows/build.sh")
+    endif()
+    find_package(SDL2 REQUIRED CONFIG)
+    set(SPONGEBOB_SDL2 SDL2::SDL2-static)
+    include(FetchContent)
+    FetchContent_Declare(vulkan_headers
+        GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+        GIT_TAG v1.3.296
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(vulkan_headers)
+    # The loader itself comes with the player's graphics driver.
+    set(SPONGEBOB_VULKAN_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/libvulkan-1.a)
+    add_custom_command(OUTPUT ${SPONGEBOB_VULKAN_IMPORTS}
+        COMMAND ${CMAKE_DLLTOOL} -m i386:x86-64 -d ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/vulkan-1.def -l ${SPONGEBOB_VULKAN_IMPORTS}
+        DEPENDS host/vulkan/vulkan-1.def VERBATIM)
+    add_custom_target(spongebob_vulkan_imports DEPENDS ${SPONGEBOB_VULKAN_IMPORTS})
+    add_dependencies(SpongeBobNative spongebob_vulkan_imports)
+    set(SPONGEBOB_VULKAN Vulkan::Headers ${SPONGEBOB_VULKAN_IMPORTS})
+    add_compile_definitions(SDL_MAIN_HANDLED)
+    target_compile_definitions(SpongeBobNative PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(SpongeBobNative PRIVATE ws2_32)
+    target_link_options(SpongeBobNative PRIVATE -mwindows -Wl,--stack,67108864)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
     pkg_check_modules(VULKAN REQUIRED IMPORTED_TARGET vulkan)
-    find_package(Threads REQUIRED)
-
-    # Enable the Vulkan GE backend (ge_gpu_backend_vulkan.cpp is guarded by this).
-    target_compile_definitions(SpongeBobNative PRIVATE SPONGEBOB_VULKAN_GE_BACKEND=1)
-    target_link_libraries(SpongeBobNative PRIVATE
-        PkgConfig::SDL2 PkgConfig::VULKAN Threads::Threads)
-
-    # Dear ImGui (MIT) for the F1 enhancements menu, drawn with the SDL2 +
-    # SDL_Renderer backends on top of the presented frame. Pinned tag.
-    include(FetchContent)
-    FetchContent_Declare(imgui
-        GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.91.9b
-        GIT_SHALLOW TRUE)
-    FetchContent_MakeAvailable(imgui)
-    add_library(spongebob_imgui STATIC
-        ${imgui_SOURCE_DIR}/imgui.cpp
-        ${imgui_SOURCE_DIR}/imgui_draw.cpp
-        ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp)
-    target_include_directories(spongebob_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-    target_link_libraries(spongebob_imgui PUBLIC PkgConfig::SDL2)
-    target_link_libraries(SpongeBobNative PRIVATE spongebob_imgui)
-
-    # Compile ge.vert/ge.frag to SPIR-V with glslangValidator and embed them as
-    # a generated header (ge_spv.hpp) that ge_gpu_backend_vulkan.cpp includes.
-    find_program(SPONGEBOB_GLSLANG NAMES glslangValidator glslang REQUIRED)
-    set(SPONGEBOB_GE_SPV_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan/ge_spv.hpp)
-    add_custom_command(
-        OUTPUT ${SPONGEBOB_GE_SPV_HEADER}
-        COMMAND ${CMAKE_COMMAND}
-            -DGLSLANG=${SPONGEBOB_GLSLANG}
-            -DVERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
-            -DFRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
-            -DOUT=${SPONGEBOB_GE_SPV_HEADER}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
-        DEPENDS
-            ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
-            ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
-            ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
-        COMMENT "Compiling Vulkan GE shaders"
-        VERBATIM)
-    add_custom_target(spongebob_ge_spirv DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
-    add_dependencies(SpongeBobNative spongebob_ge_spirv)
-    target_include_directories(SpongeBobNative BEFORE PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
-    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
-        PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
+    set(SPONGEBOB_SDL2 PkgConfig::SDL2)
+    set(SPONGEBOB_VULKAN PkgConfig::VULKAN)
 endif()
+
+# Enable the Vulkan GE backend (ge_gpu_backend_vulkan.cpp is guarded by this).
+target_compile_definitions(SpongeBobNative PRIVATE SPONGEBOB_VULKAN_GE_BACKEND=1)
+target_link_libraries(SpongeBobNative PRIVATE
+    ${SPONGEBOB_SDL2} ${SPONGEBOB_VULKAN} Threads::Threads)
+
+# Dear ImGui (MIT) for the F1 enhancements menu, drawn with the SDL2 +
+# SDL_Renderer backends on top of the presented frame. Pinned tag.
+include(FetchContent)
+FetchContent_Declare(imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.91.9b
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(imgui)
+add_library(spongebob_imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp)
+target_include_directories(spongebob_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(spongebob_imgui PUBLIC ${SPONGEBOB_SDL2})
+target_link_libraries(SpongeBobNative PRIVATE spongebob_imgui)
+
+# Compile ge.vert/ge.frag to SPIR-V with glslangValidator and embed them as
+# a generated header (ge_spv.hpp) that ge_gpu_backend_vulkan.cpp includes.
+find_program(SPONGEBOB_GLSLANG NAMES glslangValidator glslang REQUIRED)
+set(SPONGEBOB_GE_SPV_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan/ge_spv.hpp)
+add_custom_command(
+    OUTPUT ${SPONGEBOB_GE_SPV_HEADER}
+    COMMAND ${CMAKE_COMMAND}
+        -DGLSLANG=${SPONGEBOB_GLSLANG}
+        -DVERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
+        -DFRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
+        -DOUT=${SPONGEBOB_GE_SPV_HEADER}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
+    DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
+        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
+        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
+    COMMENT "Compiling Vulkan GE shaders"
+    VERBATIM)
+add_custom_target(spongebob_ge_spirv DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
+add_dependencies(SpongeBobNative spongebob_ge_spirv)
+target_include_directories(SpongeBobNative BEFORE PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
+    PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
 
 set(OCEANCRAB_VERSION "0.10.0")
 set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp PROPERTIES
@@ -116,8 +139,12 @@ option(SPONGEBOB_LAUNCHER "Build the launcher, and the game to load its code at 
 if(SPONGEBOB_LAUNCHER)
     target_compile_definitions(SpongeBobNative PRIVATE SPONGEBOB_GAME_LIBRARY=1)
     set_target_properties(SpongeBobNative PROPERTIES ENABLE_EXPORTS ON)
-    target_link_libraries(SpongeBobNative PRIVATE
-        ${CMAKE_DL_LIBS} -Wl,--no-as-needed m)
+    if(WIN32)
+        # What the game's library links against (launcher/setup.cpp).
+        set_target_properties(SpongeBobNative PROPERTIES ARCHIVE_OUTPUT_NAME game-imports IMPORT_PREFIX "" IMPORT_SUFFIX ".a")
+    else()
+        target_link_libraries(SpongeBobNative PRIVATE ${CMAKE_DL_LIBS} -Wl,--no-as-needed m)
+    endif()
     add_subdirectory(launcher)
     return()
 endif()
