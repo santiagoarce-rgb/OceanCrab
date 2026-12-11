@@ -59,6 +59,7 @@ if(WIN32)
         GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
         GIT_TAG v1.3.296
         GIT_SHALLOW TRUE)
+    set(VULKAN_HEADERS_ENABLE_MODULE OFF)
     FetchContent_MakeAvailable(vulkan_headers)
     # The loader itself comes with the player's graphics driver.
     set(SPONGEBOB_VULKAN_IMPORTS ${CMAKE_CURRENT_BINARY_DIR}/libvulkan-1.a)
@@ -142,6 +143,7 @@ if(SPONGEBOB_LAUNCHER)
     if(WIN32)
         # What the game's library links against (launcher/setup.cpp).
         set_target_properties(SpongeBobNative PROPERTIES ARCHIVE_OUTPUT_NAME game-imports IMPORT_PREFIX "" IMPORT_SUFFIX ".a")
+        target_link_options(SpongeBobNative PRIVATE -Wl,--export-all-symbols)
     else()
         target_link_libraries(SpongeBobNative PRIVATE ${CMAKE_DL_LIBS} -Wl,--no-as-needed m)
     endif()

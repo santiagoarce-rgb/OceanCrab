@@ -53,6 +53,11 @@ Necesita `profiles/spongebob/original/ULUS10478_EBOOT.ELF` (descifrado, del usua
 Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --disc <iso> --eboot <elf> --build --play`,
 `OCEANCRAB_SHOT=<bmp>` (captura de la ventana).
 
+**Windows**: `packaging/windows/build.sh out/windows` compila desde Linux con llvm-mingw (lo descarga, versión fija) y mete
+en el paquete el compilador para Windows; el juego del usuario sale como `.dll` que enlaza contra `engine/game-imports.a`.
+`.github/workflows/windows.yml` arma `OceanCrab-Setup.exe` (NSIS) y lo prueba en un Windows real (`check.ps1`).
+Probar con Wine en un `WINEPREFIX` del scratchpad, sin `DISPLAY` (o con `gamescope --backend headless` para ver la ventana).
+
 ## Correr
 
 ```bash

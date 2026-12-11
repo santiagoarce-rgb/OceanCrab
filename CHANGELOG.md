@@ -4,6 +4,7 @@
 
 - Online co-op: both players share one world. It replaces the early test of 0.10.0.
 - Launcher and AppImage.
+- Windows version, with its installer. Linux and Windows players can play together.
 
 ## 0.10.0 — first release
 
