@@ -47,14 +47,15 @@ The long-term goal is a full PC port in the spirit of community projects such as
 | VFPU | 🚧 | Translated by the code generator; the instructions the Bink decoder uses all run. Remaining unlowered sites are being audited |
 | Bink videos | ✅ | Decoded natively, with correct colors and audio |
 | Local co-op | 🚧 | Playable; bosses and level events still follow player 1 only |
-| Saving | ❌ | **Progress is not saved yet** |
+| Saving | ✅ | The three story slots, with autosave |
 
 ### Current investigation
 
-- **Saving.** Progress is not saved yet: the Memory Stick is emulated without writing to disk.
 - **Co-op.** Online play with a shared world is next.
 
 ## Enhancements
+
+Progress is saved in `~/.local/share/oceancrab/memstick/PSP/SAVEDATA/`.
 
 Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the executable.
 

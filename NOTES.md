@@ -867,3 +867,22 @@ Otros pendientes:
   `0x08808628`, que arma la vista desde ojo `+0x08` y objetivo `+0x84`. Si se apaga bajo el mapa, Bob cae sin fin (no hay
   plano de muerte): para eso está "Back to where I took off".
 - Se quitó el "Show FPS" de Graphics: nunca se dibujaba.
+
+## Sesión 2026-12-10 (4) — 💾 guardado real
+
+- **Causa raíz**: el juego nunca intentaba guardar. `[0x08A82699]` ("hay Memory Stick", lo lee `0x08909C14`) solo lo pone el
+  callback `MemoryStickCallback` (`0x08909B70`), que el kernel dispara al registrarse (`sceIoDevctl` `0x02415821`) y nosotros
+  nunca entregábamos. Los `sceUtilitySavedata*` falsos eran código muerto, y con tarjeta habrían colgado el bucle de
+  `0x0890B088` (espera ver el estado 0, y respondían siempre 4).
+- **Ahora** (`host/spongebob_savedata.cpp`): callback entregado, capacidad por `sceIoDevctl`, `sceIoDopen/Dread/Dclose` de
+  `ms0:` y el diálogo con sus estados (Init → Visible → Quit → Finished → None).
+- **Qué pide el juego**: un archivo, `ULUS10478SBTOS/SB09SAV0.DAT`, 892 bytes (3 ranuras de 0x120 desde `+0x14`; cada una con checksum
+  en `+0x04..+0x0C`). Modos 8 (SIZES, primer guardado), 1 (AUTOSAVE), 0 (AUTOLOAD) y 9 (borrar). `Game.AutoSave` de Lua solo
+  apila un `CLayerSave` ("Saving...").
+- **Seguridad**: escribe a un temporal y renombra; el guardado anterior queda en `.bak`. El juego acepta un archivo recortado
+  (Bob nace muerto) y borra sin preguntar lo que ve dañado: se rechaza por tamaño, se usa el `.bak`, y lo borrado se mueve
+  a `memstick/deleted/`.
+- **Referencias** (MIT): PortableKit, Purun y Yakumo (TeamGDB) usan la misma carpeta estilo PSP. No ciframos ni escribimos
+  `PARAM.SFO`, así que una partida todavía no se puede intercambiar con una PSP o PPSSPP.
+- **Verificado en headless**: partida nueva, guardar, cerrar y continuar (la ranura dice "JELLY FIELDS 1", 1234 puntos), archivo
+  recortado con y sin respaldo, y borrar ranura. **Sin verificar**: guardado al terminar un nivel jugándolo.

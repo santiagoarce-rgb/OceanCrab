@@ -8,6 +8,7 @@ This release is **source code only**. A built game contains code translated from
 
 ### The game
 - All levels, bosses, minigames, cutscenes and credits, with music, effects and movie audio.
+- Progress saves to disk, in the three story slots.
 - Vulkan renderer, keyboard and gamepad support.
 
 ### Enhancements (F1 menu)
@@ -22,7 +23,6 @@ This release is **source code only**. A built game contains code translated from
 - Online: an early two-PC test.
 
 ### Known issues
-- **Progress is not saved.** Closing the game loses it.
 - Local co-op: bosses and level events (checkpoints, pits) only react to player 1, and the camera tilts too much when player 2 runs far ahead.
 - Not tested in co-op: bosses, minigames and cutscenes.
 - Linux only.
