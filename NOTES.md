@@ -927,3 +927,21 @@ Otros pendientes:
 - **Verificado**: con Wine, compilar el juego en una carpeta con espacio y ñ, llegar al hub, y co-op Linux (gcc) + Windows (clang)
   9 000 ticks sin diferencias de RAM; en un Windows real (GitHub), instalar y usar el compilador incluido.
   **Sin verificar**: jugar en un Windows real (imagen, sonido, control, diálogo de archivos).
+
+## Sesión 2026-12-11 — códigos de sala (online sin VPN) y ayuda de terminal en el launcher
+
+- **Launcher (niri):** arrastrar archivos no llega a la ventana en niri (también le pasa a Dusklight; probablemente
+  XWayland/xwayland-satellite). En Linux el launcher ahora muestra `./OceanCrab-x86_64.AppImage --disc|--eboot <ruta>`
+  con botón para copiar (ruta real del AppImage vía `$APPIMAGE`) y revisa cada segundo si se importó desde la terminal.
+- **Cómo lo hacen otros:** Anchor (HM64) manda todo por su servidor TCP; sm64coopdx usa CoopNet (señalización) +
+  libjuice (ICE/STUN, TURN de respaldo); Crests of Courage usa un Worker de Cloudflare que solo presenta + STUN + hole
+  punching por UDP, UPnP, y Tailscale si la red es estricta. Elegimos el modelo de Crests (sin relay).
+- **Implementado:** `server/rooms/` (Worker + Durable Object por código, API GET en texto plano: el juego habla
+  HTTP/1.0 sin TLS; `workers.dev` responde por http). Cliente en `host/spongebob_rooms.*` (STUN desde el socket del
+  juego, petición HTTP, endpoints) y en `spongebob_coop.cpp` (`room_poll`, paquete `kPunch`, protocolo 6). El invitado
+  manda Hello a todas las direcciones del host y fija la primera que conteste con Welcome (así ambos usan el mismo
+  camino). El host sigue aceptando invitados por dirección aunque el servidor falle.
+- **Probado** con `wrangler dev` y dos copias en esta PC: código → conexión por LAN, checksums iguales. Forzando solo
+  la IP pública no conecta (el router no hace hairpin): **falta probar entre dos redes de verdad**.
+- **Pendiente:** el usuario publica el Worker (`npx wrangler deploy`) y se pone la URL como default de
+  `OCEANCRAB_ROOM_SERVER` en `profiles/spongebob/CMakeLists.txt` antes de 0.11.1. UPnP no se implementó.

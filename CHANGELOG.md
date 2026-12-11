@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 (not released yet)
+
+### New
+- **Room codes for online co-op:** *Host a game* gives a six-letter code; the other player types it in *Join*. No IP addresses, open ports or VPN needed on most networks. When a network does not allow it (mobile data, some schools and offices), the game says so, and joining by address over Tailscale works as before.
+
+### Fixed
+- **Linux launcher:** on desktops where dropping the file does nothing (niri), it now shows the terminal command that imports it, and notices by itself when that finishes.
+
 ## 0.11.0 — launcher, Windows and online co-op
 
 Nothing to set up by hand anymore: download, choose your own disc image, and play.
