@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -16,6 +17,29 @@ namespace psprecomp {
 #else
 #define PSPRECOMP_CONTEXT_FORCEINLINE inline
 #endif
+
+// Sine and cosine that round the same on every system: the C libraries differ in
+// the last bit, enough for two computers playing in lockstep to drift apart.
+// Only + - * and floor, in double: exact IEEE results as long as the compiler
+// does not fuse them (-ffp-contract=off).
+inline double portable_sin_cos(double angle, unsigned quarter) noexcept {
+    if (!(std::fabs(angle) < 1.0e6)) return std::isfinite(angle) ? 0.0 : std::numeric_limits<double>::quiet_NaN();
+    const double turns = std::floor(angle * 0.63661977236758134308 + 0.5);
+    // pi/2 in two parts, so that subtracting it loses nothing.
+    const double x = (angle - turns * 1.57079632673412561417) - turns * 6.07710050650619224932e-11;
+    const double x2 = x * x;
+    quarter += static_cast<unsigned>(static_cast<std::int32_t>(turns));
+    double result;
+    if ((quarter & 1u) == 0u)
+        result = x + x * x2 * (-1.0 / 6.0 + x2 * (1.0 / 120.0 + x2 * (-1.0 / 5040.0 + x2 * (1.0 / 362880.0 +
+                 x2 * (-1.0 / 39916800.0 + x2 * (1.0 / 6227020800.0))))));
+    else
+        result = 1.0 + x2 * (-0.5 + x2 * (1.0 / 24.0 + x2 * (-1.0 / 720.0 + x2 * (1.0 / 40320.0 +
+                 x2 * (-1.0 / 3628800.0 + x2 * (1.0 / 479001600.0))))));
+    return (quarter & 2u) != 0u ? -result : result;
+}
+inline float portable_sin(float angle) noexcept { return static_cast<float>(portable_sin_cos(angle, 0u)); }
+inline float portable_cos(float angle) noexcept { return static_cast<float>(portable_sin_cos(angle, 1u)); }
 
 struct alignas(16) AllegrexContext {
     std::array<std::uint32_t, 32> gpr{};
@@ -1198,8 +1222,8 @@ struct alignas(16) AllegrexContext {
         const float original_source =
             std::bit_cast<float>(vfpu_scalar_bits(source_register & 0x7Fu));
         constexpr float half_pi = 1.57079632679489661923f;
-        float sine = std::sin(source[0] * half_pi);
-        const float original_cosine = std::cos(original_source * half_pi);
+        float sine = portable_sin(source[0] * half_pi);
+        const float original_cosine = portable_cos(original_source * half_pi);
         if ((immediate & 0x10u) != 0u)
             sine = std::bit_cast<float>(std::bit_cast<std::uint32_t>(sine) ^ 0x80000000u);
 
@@ -1217,7 +1241,7 @@ struct alignas(16) AllegrexContext {
             const std::size_t source_index = vfpu_scalar_index(source_register & 0x7Fu);
             for (std::uint32_t lane = 0u; lane < length && lane < 4u; ++lane) {
                 if (vfpu_vector_lane_index(destination_register, length, lane) == source_index) {
-                    cosine = std::cos(value[lane] * half_pi);
+                    cosine = portable_cos(value[lane] * half_pi);
                     break;
                 }
             }

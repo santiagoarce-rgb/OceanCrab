@@ -38,6 +38,11 @@ if(PSPRECOMP_NATIVE_CPU AND NOT MSVC)
     add_compile_options(-march=native)
 endif()
 
+# The same arithmetic on every CPU and compiler (online co-op is lockstep).
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # Instrument generated jr/jalr to trap null-target calls with a full register
 # dump. Defaults ON for debug builds (diagnostics) and OFF otherwise, so an
 # optimized upstream build is unaffected unless explicitly enabled.
