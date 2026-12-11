@@ -20,6 +20,7 @@
 #include "spongebob_shared_world.hpp"
 #include "spongebob_appearance.hpp"
 #include "spongebob_fly.hpp"
+#include "spongebob_savedata.hpp"
 #include "spongebob_puppet.hpp"
 #include "game/spongebob_enemy.hpp"
 
@@ -2750,30 +2751,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
     register_other_stubs(rt);    // everything else (IoFileMgrForUser, ...).
     register_audio_hle(rt);      // sceAudio (reserve + output + pacing) — Fase E.
 
-    // Fake Memory Stick: make the save-data (checkpoint) dialog finish
-    // instantly so the game initializes its save-data heap instead of treating
-    // the stick as "not inserted" (which left the heap pointer 0x08A8268C null
-    // and crashed "new" at 0x0898CF60). Overrides the generic return-0 stubs
-    // registered above (register_hle overwrites).
-    rt.register_hle("sceUtility", 0x8874DBE0u,  // sceUtilitySavedataGetStatus
-        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            std::cerr << "[savedata] GetStatus -> 4 (FINISHED, fake)\n";
-            ctx.set_gpr(2, 4u);  // PSP_UTILITY_DIALOG_FINISHED
-        });
-    rt.register_hle("sceUtility", 0x50C4CD57u,  // sceUtilitySavedataInitStart
-        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            std::cerr << "[savedata] InitStart -> 0 (fake)\n";
-            ctx.set_gpr(2, 0u);
-        });
-    rt.register_hle("sceUtility", 0x9790B33Cu,  // sceUtilitySavedataShutdownStart
-        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            std::cerr << "[savedata] ShutdownStart -> 0 (fake)\n";
-            ctx.set_gpr(2, 0u);
-        });
-    rt.register_hle("sceUtility", 0xD4B95FFBu,  // sceUtilitySavedataUpdate
-        [](psprecomp::Runtime &, psprecomp::AllegrexContext &ctx) {
-            ctx.set_gpr(2, 0u);
-        });
+    savedata_install(rt);        // Memory Stick: save data, presence, folders.
 
     register_game_log(rt);      // PSPRECOMP_GAME_LOG: print the engine's debug messages.
 
