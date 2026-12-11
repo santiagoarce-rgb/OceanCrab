@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.11.1 (not released yet)
+## 0.11.1 — room codes
+
+Online co-op needs this same version on both computers: 0.11.0 and 0.11.1 cannot play together.
 
 ### New
 - **Room codes for online co-op:** *Host a game* gives a six-letter code; the other player types it in *Join*. No IP addresses, open ports or VPN needed on most networks. When a network does not allow it (mobile data, some schools and offices), the game says so, and joining by address over Tailscale works as before.
