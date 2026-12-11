@@ -10,6 +10,7 @@
 #include <imgui_impl_sdlrenderer2.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -90,12 +91,29 @@ int terminal(const Locations &where, int argc, char **argv) {
                 return option == "--help" ? 0 : 2;
             }
         }
+        std::cout << "Done." << std::endl;
     } catch (const std::exception &e) {
         std::cerr << e.what() << "\n";
         return 1;
     }
     return 0;
 }
+
+#ifdef __linux__
+fs::path program_path() {
+    const char *image = std::getenv("APPIMAGE");
+    return image != nullptr ? fs::path(image) : executable_path();
+}
+
+std::string shell_quoted(const std::string &text) {
+    std::string quoted = "'";
+    for (const char c : text) {
+        if (c == '\'') quoted += "'\\''";
+        else quoted += c;
+    }
+    return quoted + "'";
+}
+#endif
 
 // Null (the first font) when the font file is missing.
 ImFont *title_font = nullptr;
@@ -136,6 +154,7 @@ private:
     void close();
     void frame();
     void step(const char *title);
+    void terminal_help(const char *arguments);
     void browse(const char *title, const char *pattern);
     void accept(const fs::path &file);
     void refresh();
@@ -146,6 +165,7 @@ private:
     std::future<std::string> dialog_;
     std::string message_;
     bool was_busy_{};
+    std::chrono::steady_clock::time_point next_look_{};
     bool play_{};
     bool quit_{};
     float scale_{1.f};
@@ -236,6 +256,18 @@ void Window::step(const char *title) {
     ImGui::PopFont();
 }
 
+// Some desktops (niri, for one) do not pass dropped files on.
+void Window::terminal_help([[maybe_unused]] const char *arguments) {
+#ifdef __linux__
+    const fs::path program = program_path();
+    ImGui::TextDisabled("If dropping or choosing the file does not work (as on niri), run this in a terminal "
+                        "with the path of your file:");
+    ImGui::TextWrapped("./%s %s", program.filename().c_str(), arguments);
+    if (ImGui::SmallButton("Copy command"))
+        SDL_SetClipboardText((shell_quoted(program.string()) + " " + arguments).c_str());
+#endif
+}
+
 void Window::frame() {
     if (was_busy_ && !worker_.busy()) {
         message_ = worker_.error;
@@ -244,9 +276,18 @@ void Window::frame() {
         if (message_.empty() && need_ == Need::Build) worker_.run([this](Progress &p) { build_game(where_, p); });
     }
     was_busy_ = worker_.busy();
+    // Imported from a terminal meanwhile?
+    if (const auto now = std::chrono::steady_clock::now();
+        !worker_.busy() && (need_ == Need::Disc || need_ == Need::Executable) && now >= next_look_) {
+        next_look_ = now + std::chrono::seconds(1);
+        if (const Need need = what_is_missing(where_); need != need_) {
+            need_ = need;
+            message_.clear();
+        }
+    }
     if (dialog_.valid() && dialog_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const std::string file = dialog_.get();
-        if (file == "?") message_ = "Drop the file on this window.";
+        if (file == "?") message_ = "To choose a file here, install zenity or kdialog.";
         else if (!file.empty()) accept(file);
     }
 
@@ -293,6 +334,7 @@ void Window::frame() {
         ImGui::BeginDisabled(picking);
         if (ImGui::Button("Choose .iso", button)) browse("Choose your game", "*.iso *.ISO");
         ImGui::EndDisabled();
+        terminal_help("--disc /path/to/game.iso");
     } else if (need_ == Need::Executable) {
         step("2. Choose the decrypted EBOOT");
         ImGui::TextWrapped("The program on your disc is encrypted. The PPSSPP emulator can save it decrypted: in its "
@@ -307,6 +349,7 @@ void Window::frame() {
         ImGui::SameLine();
         if (ImGui::Button("Choose file", button)) browse("Choose the decrypted EBOOT", "*.BIN *.ELF *.bin *.elf");
         ImGui::EndDisabled();
+        terminal_help("--eboot /path/to/EBOOT.BIN");
     } else if (need_ == Need::Build) {
         step("Ready to build");
         ImGui::TextWrapped("Your game will be translated and compiled for this computer. This happens once, "
