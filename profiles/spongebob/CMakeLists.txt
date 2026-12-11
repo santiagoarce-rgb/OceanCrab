@@ -109,6 +109,19 @@ set(OCEANCRAB_VERSION "0.10.0")
 set_source_files_properties(host/spongebob_menu.cpp PROPERTIES
     COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\"")
 
+# SPONGEBOB_LAUNCHER: the distributable build (packaging/appimage). Nothing from
+# the game is linked: the launcher compiles it on the player's machine as a shared
+# library that resolves psprecomp_core's symbols from SpongeBobNative.
+option(SPONGEBOB_LAUNCHER "Build the launcher, and the game to load its code at run time" OFF)
+if(SPONGEBOB_LAUNCHER)
+    target_compile_definitions(SpongeBobNative PRIVATE SPONGEBOB_GAME_LIBRARY=1)
+    set_target_properties(SpongeBobNative PROPERTIES ENABLE_EXPORTS ON)
+    target_link_libraries(SpongeBobNative PRIVATE
+        ${CMAKE_DL_LIBS} -Wl,--no-as-needed m)
+    add_subdirectory(launcher)
+    return()
+endif()
+
 # Generated AOT corpus (empty until Fase 5 runs the code generator).
 file(GLOB SPONGEBOB_GENERATED CONFIGURE_DEPENDS generated/*.cpp)
 if(SPONGEBOB_GENERATED)

@@ -16,12 +16,30 @@
 #include <limits>
 #include <string>
 
+#ifdef SPONGEBOB_GAME_LIBRARY
+#include <dlfcn.h>
+#endif
+
 namespace {
 
 struct BootstrapPaths {
     std::filesystem::path eboot;
     std::filesystem::path game_root;
+    std::filesystem::path game_library;  // the launcher's builds: the game's code, loaded at run time.
 };
+
+#ifdef SPONGEBOB_GAME_LIBRARY
+// The launcher compiles the game's code on the player's machine into a shared
+// library, whose undefined symbols are this executable's (psprecomp_core).
+void load_game_library(const std::filesystem::path &path, psprecomp::Runtime &runtime) {
+    if (path.empty()) throw psprecomp::Error("No --game-library given: start the game from the launcher");
+    void *library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (library == nullptr) throw psprecomp::Error(std::string("Cannot load the game: ") + dlerror());
+    void *symbol = dlsym(library, "_ZN9psprecomp28register_generated_functionsERNS_7RuntimeE");
+    if (symbol == nullptr) throw psprecomp::Error("Not a game library: " + path.string());
+    reinterpret_cast<void (*)(psprecomp::Runtime &)>(symbol)(runtime);
+}
+#endif
 
 // Same helper VCS uses, simplified for SpongeBob's Linux/Vulkan target.
 std::filesystem::path native_executable_directory(const char *argv0) {
@@ -32,7 +50,7 @@ std::filesystem::path native_executable_directory(const char *argv0) {
 #endif
 }
 
-// Optional args: --eboot <path>, --game-dir <path>, --config <path>.
+// Optional args: --eboot <path>, --game-dir <path>, --config <path>, --game-library <path>.
 BootstrapPaths resolve_bootstrap_paths(int argc, char **argv,
                                        const std::filesystem::path &exe_dir) {
     BootstrapPaths paths;
@@ -50,6 +68,8 @@ BootstrapPaths resolve_bootstrap_paths(int argc, char **argv,
             paths.eboot = next();
         } else if (arg == "--game-dir") {
             paths.game_root = next();
+        } else if (arg == "--game-library") {
+            paths.game_library = next();
         } else if (arg == "--config") {
             // initialize_spongebob_render_configuration already honors PSPRECOMP_CONFIG.
             const std::string value = next();
@@ -104,7 +124,9 @@ int main(int argc, char **argv) {
             elf.load_and_relocate(runtime.memory(), psprecomp::kDefaultPspUserLoadBase);
 
         // 3. Install profile: generated functions first, then the HLE.
-#ifndef SPONGEBOB_NO_GENERATED
+#if defined(SPONGEBOB_GAME_LIBRARY)
+        load_game_library(paths.game_library, runtime);
+#elif !defined(SPONGEBOB_NO_GENERATED)
         psprecomp::register_generated_functions(runtime);
 #endif
         spongebob::install_spongebob_profile(runtime);
