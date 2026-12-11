@@ -5,7 +5,7 @@ name: AppImage
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/launcher]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -52,7 +52,14 @@ jobs:
           chmod +x appimagetool
           export CXX=g++-12 CLANG=clang-15 LLD=ld.lld-15 PKG_CONFIG_PATH=/opt/sdl2/lib/pkgconfig
           export SDL2_LIBRARY=/opt/sdl2/lib/libSDL2-2.0.so.0 APPIMAGETOOL="$PWD/appimagetool" APPIMAGE_EXTRACT_AND_RUN=1
-          packaging/appimage/build.sh out/appimage
+          set -o pipefail
+          if ! packaging/appimage/build.sh out/appimage 2>&1 | tee build.log; then
+            # Shown on the run's page, without opening the log.
+            summary=$(grep -iE -A3 'error|not found|cannot|No such' build.log | cut -c1-400 | head -40)
+            summary="${summary:-$(tail -15 build.log)}"
+            echo "::error title=AppImage build::${summary//$'\n'/%0A}"
+            exit 1
+          fi
 
       - name: Check that it starts
         run: APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/OceanCrab-x86_64.AppImage --help
