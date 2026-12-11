@@ -1,0 +1,71 @@
+name: AppImage
+
+# Builds the launcher. On a version tag it is also attached to that release.
+# Nothing from the game is here: players compile their own copy.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appimage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SDL_VERSION: 2.32.10
+  APPIMAGETOOL_VERSION: 1.9.1
+
+jobs:
+  appimage:
+    # The oldest runner: the AppImage needs its glibc (2.35) or a newer one.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write  # attach to the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build g++-12 clang-15 lld-15 glslang-tools spirv-tools libvulkan-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxfixes-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev libgles-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev
+
+      - name: Build SDL
+        # The distribution's SDL needs every audio and video library at start;
+        # this one loads whichever the player has.
+        run: |
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz" | tar xz
+          cmake -S "SDL2-$SDL_VERSION" -B sdl -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sdl2 -DCMAKE_INSTALL_LIBDIR=lib
+          sudo cmake --build sdl --target install
+
+      - name: Build the AppImage
+        run: |
+          curl -fsSLo appimagetool "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool
+          export CXX=g++-12 CLANG=clang-15 LLD=ld.lld-15 PKG_CONFIG_PATH=/opt/sdl2/lib/pkgconfig
+          export SDL2_LIBRARY=/opt/sdl2/lib/libSDL2-2.0.so.0 APPIMAGETOOL="$PWD/appimagetool" APPIMAGE_EXTRACT_AND_RUN=1
+          packaging/appimage/build.sh out/appimage
+
+      - name: Check that it starts
+        run: APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/OceanCrab-x86_64.AppImage --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OceanCrab-x86_64.AppImage
+          path: out/appimage/OceanCrab-x86_64.AppImage
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Ocean Crab ${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" out/appimage/OceanCrab-x86_64.AppImage --clobber
