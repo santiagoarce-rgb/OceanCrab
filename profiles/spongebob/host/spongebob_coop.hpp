@@ -10,7 +10,8 @@
 //    computer runs a tick before it has both players' controls for it.
 //
 // Started from F1 > Co-op, which restarts the game (a session has to begin at
-// boot), or with PSPRECOMP_COOP=host[:port] | join:<address>[:port] | local[@<frame>].
+// boot), or with PSPRECOMP_COOP=host[:port] | join:<address or room code>[:port] | local[@<frame>].
+// A host also gets a room code when there is a room server (spongebob_rooms.hpp).
 //
 // The guest plays with a copy of the host's save and never touches its own.
 
@@ -35,6 +36,8 @@ struct CoopStatus {
     std::string error;         // why the session could not start, or ended
     std::string peer_address;  // "ip:port"
     std::string peer_name;
+    std::string room_code;     // the host's, to give out ("" = none yet)
+    std::string room_note;     // why the host has no room code
     double ping_ms{};
     std::uint32_t delay{};     // input delay, in ticks
     bool stalled{};            // waiting for the other computer right now

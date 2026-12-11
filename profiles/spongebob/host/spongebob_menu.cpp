@@ -325,6 +325,11 @@ void coop_menu() {
         ImGui::Text("%s: %s", s.role == CoopRole::Host ? "You are the host, player 1" : "You are the guest, player 2",
                     s.phase == CoopPhase::Playing ? "playing" : "connecting");
         if (!s.peer_name.empty()) ImGui::Text("With %s (%s)", s.peer_name.c_str(), s.peer_address.c_str());
+        if (s.phase == CoopPhase::Connecting && !s.room_code.empty()) {
+            ImGui::Text("Room code: %s", s.room_code.c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(s.room_code.c_str());
+        }
         if (s.phase == CoopPhase::Playing)
             ImGui::Text("Ping %.0f ms, controls delayed %u frames", s.ping_ms, s.delay);
         if (s.desynced) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "The two games no longer match: connect again.");
@@ -341,7 +346,7 @@ void coop_menu() {
         coop_request_session(CoopRole::Host, {}, static_cast<std::uint16_t>(cfg.port));
     }
     ImGui::SetNextItemWidth(200.0f);
-    ImGui::InputText("Host's address", address, sizeof address);
+    ImGui::InputText("Room code or address", address, sizeof address);
     ImGui::SameLine();
     ImGui::BeginDisabled(address[0] == '\0');
     if (ImGui::Button("Join")) {
@@ -350,7 +355,8 @@ void coop_menu() {
     }
     ImGui::EndDisabled();
     ImGui::TextDisabled("Both buttons restart the game: save first.");
-    ImGui::TextDisabled("Both play the host's saved game; the host's port (UDP) must be reachable.");
+    ImGui::TextDisabled("Hosting gives a room code to pass on. Both play the host's saved game.");
+    ImGui::TextDisabled("If the code cannot connect, use Tailscale and the host's address.");
 }
 
 // Online co-op messages, over the game.
@@ -364,6 +370,10 @@ void coop_overlay() {
     if (ImGui::Begin("##coop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextUnformatted(message.c_str());
+        if (const std::string &code = coop_status().room_code; connecting && !code.empty()) {
+            if (ImGui::Button("Copy code")) ImGui::SetClipboardText(code.c_str());
+            ImGui::SameLine();
+        }
         if (connecting && ImGui::Button("Cancel and play alone")) coop_stop();
     }
     ImGui::End();

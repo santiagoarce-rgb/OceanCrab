@@ -31,6 +31,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_menu_tools.cpp
     host/spongebob_texture_inspector.cpp
     host/spongebob_coop.cpp
+    host/spongebob_rooms.cpp
     host/spongebob_puppet.cpp
     host/spongebob_shared_world.cpp
 )
@@ -130,8 +131,10 @@ set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulk
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
 
 set(OCEANCRAB_VERSION "0.11.0")
-set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp PROPERTIES
-    COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\"")
+# Online co-op's room codes (server/rooms); empty = join by address only.
+set(OCEANCRAB_ROOM_SERVER "" CACHE STRING "Room server for online co-op codes, http://<name>.<account>.workers.dev")
+set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp PROPERTIES
+    COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${OCEANCRAB_ROOM_SERVER}\"")
 
 # SPONGEBOB_LAUNCHER: the distributable build (packaging/appimage). Nothing from
 # the game is linked: the launcher compiles it on the player's machine as a shared

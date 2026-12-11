@@ -4,6 +4,7 @@
 #include "spongebob_cheats.hpp"
 #include "spongebob_input_script.hpp"
 #include "spongebob_render_config.hpp"
+#include "spongebob_rooms.hpp"
 #include "spongebob_savedata.hpp"
 #include "spongebob_world.hpp"
 
@@ -16,6 +17,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <random>
@@ -56,8 +58,8 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 5u;
-enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye };
+constexpr std::uint16_t kProtocol = 6u;
+enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
     std::uint32_t magic{kMagic};
@@ -112,6 +114,8 @@ struct Input {  // both ways, every tick
 };
 
 struct Bye { Header header{.type = kBye}; };
+// Host -> a guest that joined by room code: only opens the host's router to it.
+struct Punch { Header header{.type = kPunch}; };
 
 union Packet {
     Packet() : header{} {}
@@ -121,6 +125,7 @@ union Packet {
     Chunk chunk;
     Input input;
     Bye bye;
+    Punch punch;
 };
 static_assert(std::is_trivially_copyable_v<Packet> && sizeof(Packet) < 1200u);
 
@@ -143,6 +148,23 @@ std::uint64_t g_peer_time = 0u, g_peer_time_at = 0u;  // last send_time received
 Clock::time_point g_last_receive{}, g_last_send{}, g_ended_at{};
 std::uint32_t g_frame_rate = 60u, g_draw_distance = 1u;
 fs::path g_guest_stick;
+
+// Room codes (spongebob_rooms.hpp). The host is also reachable by address.
+enum class RoomStep : std::uint8_t { Resolving, Asking, Registering, Ready, Failed };
+struct RoomState {
+    bool active{};
+    RoomStep step{RoomStep::Resolving};
+    std::string code, token;     // the host's code and secret; the guest's typed code
+    std::string self;            // "eps=...&port=..." to send
+    StunId stun_id{};
+    std::vector<Endpoint> stun_servers;
+    std::optional<Endpoint> public_endpoint;
+    std::vector<Endpoint> peers;  // host: the guests' addresses; guest: the host's
+    Clock::time_point step_at{}, last_stun{}, last_poll{}, last_punch{}, peers_at{};
+    std::future<std::vector<Endpoint>> resolving;
+    std::future<RoomReply> request;
+};
+RoomState g_room;
 
 // Each player's controls by tick.
 class PadTrack {
@@ -248,6 +270,22 @@ void transmit(const char *bytes, std::size_t size) {
     ++g_status.packets_sent;
 }
 
+void transmit_to(const Endpoint &to, const void *bytes, std::size_t size) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = to.address;
+    address.sin_port = to.port;
+    (void)sendto(g_socket, static_cast<const char *>(bytes), static_cast<int>(size), 0,
+                 reinterpret_cast<const sockaddr *>(&address), sizeof address);
+}
+
+std::uint16_t bound_port() {
+    sockaddr_in local{};
+    socklen_t size = sizeof local;
+    if (g_socket == kNoSocket || getsockname(g_socket, reinterpret_cast<sockaddr *>(&local), &size) != 0) return 0u;
+    return ntohs(local.sin_port);
+}
+
 void flush_delayed() {
     while (!g_delayed.empty() && g_delayed.front().due <= Clock::now()) {
         transmit(g_delayed.front().bytes.data(), g_delayed.front().bytes.size());
@@ -290,14 +328,30 @@ bool receive(Packet &packet, sockaddr_in &from) {
             return false;
         }
         const auto size = static_cast<std::size_t>(got);
+        if (g_room.active && !g_room.public_endpoint) {
+            const auto *bytes = reinterpret_cast<const std::uint8_t *>(&packet);
+            if (const auto mine = stun_answer(bytes, size, g_room.stun_id)) {
+                g_room.public_endpoint = mine;
+                continue;
+            }
+        }
         if (size < sizeof(Header) || packet.header.magic != kMagic) continue;
         if (packet.header.protocol != kProtocol) {
             g_status.error = "The other player has a different version of Ocean Crab";
             continue;
         }
-        static constexpr std::size_t kSizes[] = {0u, sizeof(Hello), sizeof(Welcome), sizeof(Chunk), sizeof(Input), sizeof(Bye)};
+        static constexpr std::size_t kSizes[] = {0u, sizeof(Hello), sizeof(Welcome), sizeof(Chunk), sizeof(Input),
+                                                 sizeof(Bye), sizeof(Punch)};
         const std::uint16_t type = packet.header.type;
-        if (type < kHello || type > kBye || size != kSizes[type]) continue;
+        if (type < kHello || type > kPunch || size != kSizes[type]) continue;
+        if (type == kPunch) continue;  // it already did its job: opening a router
+        // A guest that joined by code sent its Hello to all of the host's
+        // addresses: the host's answer says which one works, and from then on
+        // only that one is used (the one the host answers on, so both agree).
+        if (!g_peer_known && g_room.active && g_status.role == CoopRole::Join && type == kWelcome) {
+            g_peer = from;
+            g_peer_known = true;
+        }
         const bool is_peer = g_peer_known && from.sin_addr.s_addr == g_peer.sin_addr.s_addr && from.sin_port == g_peer.sin_port;
         if (!is_peer && (g_peer_known || type != kHello)) continue;
         ++g_status.packets_received;
@@ -458,6 +512,8 @@ void use_colors(const PlayerColors &host, const std::array<PlayerColors, 2> &gue
     appearance_set_session({host, guest[0] != host ? guest[0] : guest[1]});
 }
 
+void leave_room();
+
 void start_playing(std::uint32_t delay) {
     g_status.delay = delay;
     g_status.phase = CoopPhase::Playing;
@@ -469,8 +525,151 @@ void start_playing(std::uint32_t delay) {
     g_checks = {};
     g_peer_check = {};
     g_last_receive = Clock::now();
+    leave_room();  // a game has two players: the code is not needed anymore
     std::cerr << "[coop] playing with " << g_status.peer_name << " (" << g_status.peer_address << "), ping "
               << g_status.ping_ms << " ms, input delay " << delay << "\n";
+}
+
+// --- room codes ----------------------------------------------------------------
+constexpr auto kStunEvery = std::chrono::milliseconds(300);
+constexpr auto kStunWait = std::chrono::milliseconds(2500);  // then go on without the public address
+constexpr auto kRoomPollEvery = std::chrono::seconds(1);
+constexpr auto kPunchEvery = std::chrono::milliseconds(100);
+constexpr auto kPunchFor = std::chrono::seconds(20);
+constexpr auto kDirectWait = std::chrono::seconds(15);  // a guest that hears nothing by then is told why
+
+const char *const kTooStrict =
+    "Could not reach the host: one of your networks does not allow direct connections (mobile data, some schools "
+    "and offices do this). Use Tailscale, and join with the host's Tailscale address instead of the code.";
+
+void begin_room(const std::string &code) {
+    g_room = {};
+    g_room.active = true;
+    g_room.code = code;
+    std::random_device random;
+    for (std::uint8_t &byte : g_room.stun_id) byte = static_cast<std::uint8_t>(random());
+    g_room.step_at = Clock::now();
+    g_room.resolving = std::async(std::launch::async, stun_servers);
+}
+
+// The room server asks; the host keeps waiting by address if it fails.
+void room_failed(const std::string &why) {
+    g_room.step = RoomStep::Failed;
+    std::cerr << "[coop] room: " << why << "\n";
+    if (g_status.role == CoopRole::Join) end_session(why);
+    else g_status.room_note = why;
+}
+
+void leave_room() {
+    if (!g_room.active || g_room.token.empty()) return;
+    const std::string path = "/leave?code=" + g_room.code + "&token=" + g_room.token;
+    g_room.token.clear();
+    std::thread([path] { (void)room_request(path); }).detach();
+}
+
+void start_room_request(const std::string &path) {
+    g_room.request = std::async(std::launch::async, [path] { return room_request(path); });
+}
+
+bool ready(const auto &future) {
+    return future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+void room_poll() {
+    if (!g_room.active) return;
+    const auto now = Clock::now();
+    const auto &config = spongebob_render_configuration();
+    switch (g_room.step) {
+    case RoomStep::Resolving:
+        if (!ready(g_room.resolving)) return;
+        g_room.stun_servers = g_room.resolving.get();
+        g_room.step = RoomStep::Asking;
+        g_room.step_at = now;
+        [[fallthrough]];
+    case RoomStep::Asking: {
+        const bool waited = now - g_room.step_at > kStunWait || g_room.stun_servers.empty();
+        // One answer is enough; a moment more lets the request to the other one settle.
+        if (!waited && !(g_room.public_endpoint && now - g_room.step_at > std::chrono::milliseconds(300))) {
+            if (now - g_room.last_stun > kStunEvery) {
+                const auto request = stun_request(g_room.stun_id);
+                for (const Endpoint &server : g_room.stun_servers) transmit_to(server, request.data(), request.size());
+                g_room.last_stun = now;
+            }
+            return;
+        }
+        const std::uint16_t port = bound_port();
+        std::string endpoints;
+        if (g_room.public_endpoint) endpoints = endpoint_text(*g_room.public_endpoint);
+        if (const auto lan = local_address())
+            endpoints += (endpoints.empty() ? "" : ",") + endpoint_text({*lan, htons(port)});
+        std::cerr << "[coop] room: this computer is at " << (endpoints.empty() ? "?" : endpoints) << "\n";
+        g_room.self = "eps=" + endpoints + "&port=" + std::to_string(port);
+        const std::string who = "v=" + url_encode(OCEANCRAB_VERSION) + "&name=" + url_encode(config.coop.name) + "&";
+        start_room_request(g_status.role == CoopRole::Host ? "/host?" + who + g_room.self
+                                                           : "/join?code=" + g_room.code + "&" + who + g_room.self);
+        g_room.step = RoomStep::Registering;
+        return;
+    }
+    case RoomStep::Registering: {
+        if (!ready(g_room.request)) return;
+        const RoomReply reply = g_room.request.get();
+        if (const std::string why = reply.error(); !why.empty()) return room_failed(why);
+        if (g_status.role == CoopRole::Host) {
+            g_room.code = reply.get("code");
+            g_room.token = reply.get("token");
+            g_status.room_code = g_room.code;
+            std::cerr << "[coop] room code " << g_room.code << "\n";
+        } else {
+            g_room.peers = parse_endpoints(reply.get("host"));
+            if (g_room.peers.empty()) return room_failed("The room server gave no address for the host.");
+            g_status.peer_name = reply.get("name");
+            std::cerr << "[coop] room: the host is at " << reply.get("host") << "\n";
+        }
+        g_room.step = RoomStep::Ready;
+        g_room.peers_at = now;
+        g_room.last_poll = now;
+        return;
+    }
+    case RoomStep::Ready:
+        if (g_status.role == CoopRole::Join) {
+            if (!g_peer_known && now - g_room.peers_at > kDirectWait) g_status.error = kTooStrict;
+            return;
+        }
+        // The host: who has joined, and open the way to them.
+        if (ready(g_room.request)) {
+            const RoomReply reply = g_room.request.get();
+            if (reply.status == 404) {  // expired (the computer slept?): get a new code
+                g_status.room_code.clear();
+                g_room.token.clear();
+                g_room.step = RoomStep::Asking;
+                g_room.step_at = now - kStunWait;
+                return;
+            }
+            for (const auto &[key, value] : reply.lines) {
+                if (key != "guest") continue;
+                // "<id> <ip:port,...> <name>"
+                const std::size_t a = value.find(' '), b = value.find(' ', a + 1u);
+                if (a == std::string::npos) continue;
+                for (const Endpoint &endpoint : parse_endpoints(value.substr(a + 1u, b - a - 1u)))
+                    if (std::find(g_room.peers.begin(), g_room.peers.end(), endpoint) == g_room.peers.end()) {
+                        g_room.peers.push_back(endpoint);
+                        g_room.peers_at = now;
+                        std::cerr << "[coop] room: a guest is at " << endpoint_text(endpoint) << "\n";
+                    }
+            }
+        }
+        if (!g_room.request.valid() && now - g_room.last_poll > kRoomPollEvery) {
+            start_room_request("/poll?code=" + g_room.code + "&token=" + g_room.token);
+            g_room.last_poll = now;
+        }
+        if (!g_peer_known && now - g_room.peers_at < kPunchFor && now - g_room.last_punch > kPunchEvery) {
+            Punch punch;
+            for (const Endpoint &to : g_room.peers) transmit_to(to, &punch, sizeof punch);
+            g_room.last_punch = now;
+        }
+        return;
+    case RoomStep::Failed: return;
+    }
 }
 
 class HostConnector {
@@ -568,7 +767,12 @@ public:
             put_text(hello.build, OCEANCRAB_VERSION);
             put_text(hello.name, config.coop.name);
             hello.colors = config.appearance.players;
-            send(hello);
+            if (g_peer_known) {
+                send(hello);
+            } else {  // joined by code: every address the host has, until one answers
+                hello.header.session = g_session;
+                for (const Endpoint &to : g_room.peers) transmit_to(to, &hello, sizeof hello);
+            }
             g_last_send = Clock::now();
         }
         Packet packet;
@@ -658,6 +862,7 @@ void coop_start_local() {
 }
 
 void coop_stop() {
+    leave_room();
     if (g_socket != kNoSocket && g_peer_known) {
         Bye bye;
         for (int i = 0; i < 3; ++i) send(bye);
@@ -699,7 +904,7 @@ void coop_start_from_environment() {
         return;
     }
     if (mode != "host" && mode != "join") {
-        std::cerr << "[coop] PSPRECOMP_COOP: expected host[:port], join:<address>[:port] or local\n";
+        std::cerr << "[coop] PSPRECOMP_COOP: expected host[:port], join:<address or room code>[:port] or local\n";
         return;
     }
     g_online = true;
@@ -709,6 +914,7 @@ void coop_start_from_environment() {
         if (!rest.empty()) g_port = static_cast<std::uint16_t>(std::atoi(rest.c_str()));
         if (!open_socket(g_port))
             end_session("Cannot open UDP port " + std::to_string(g_port) + " (is another copy running?)");
+        else if (!room_server().empty()) begin_room({});
         return;
     }
     if (const std::size_t at = rest.rfind(':'); at != std::string::npos) {
@@ -716,6 +922,12 @@ void coop_start_from_environment() {
         rest.resize(at);
     }
     if (rest.empty()) rest = "127.0.0.1";
+    if (looks_like_room_code(rest)) {
+        for (char &c : rest) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (room_server().empty()) return end_session("This copy of Ocean Crab has no room server: join with the host's address.");
+        if (!open_socket(0u)) return end_session("Cannot open a UDP socket");
+        return begin_room(rest);
+    }
     g_peer_known = resolve(rest, g_port, g_peer);
     if (!g_peer_known) end_session("There is no computer called '" + rest + "'");
     else if (!open_socket(0u)) end_session("Cannot open a UDP socket");
@@ -725,6 +937,7 @@ void coop_connect() {
     HostConnector host;
     GuestConnector guest;
     while (g_status.phase == CoopPhase::Connecting && !display_window_closed() && !g_restart) {
+        room_poll();
         if (g_status.role == CoopRole::Host) host.poll();
         else guest.poll();
         display_window_redraw();
@@ -846,9 +1059,14 @@ std::string coop_message() {
     switch (g_status.phase) {
     case CoopPhase::Connecting:
         if (!g_status.error.empty()) return g_status.error;
-        if (!g_status.peer_name.empty()) return "Starting with " + who + "...";
-        return g_status.role == CoopRole::Host ? "Waiting for someone to join on port " + std::to_string(g_port) + "..."
-                                               : "Looking for the host...";
+        if (g_status.role == CoopRole::Host && !g_status.peer_address.empty()) return "Starting with " + who + "...";
+        if (g_status.role == CoopRole::Join && g_peer_known && !g_status.peer_name.empty()) return "Starting with " + who + "...";
+        if (g_status.role == CoopRole::Join) return g_room.active ? "Looking for " + who + "..." : "Looking for the host...";
+        if (!g_status.room_code.empty())
+            return "Room code: " + g_status.room_code + "\nGive it to the other player: they type it in F1 > Co-op > Join.";
+        if (g_room.active && g_room.step != RoomStep::Failed) return "Getting a room code...";
+        return (g_status.room_note.empty() ? std::string{} : "No room code (" + g_status.room_note + ").\n") +
+               "Waiting for someone to join by address, on port " + std::to_string(g_port) + "...";
     case CoopPhase::Playing:
         if (g_status.stalled) return "Waiting for " + who + "...";
         if (g_status.desynced) return "The two games no longer match. Both players: F1 > Co-op, and connect again.";
