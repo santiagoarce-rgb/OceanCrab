@@ -23,6 +23,15 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 
 Get it from the [**latest release**](https://github.com/santiagoarce-rgb/OceanCrab/releases/latest): `OceanCrab-Setup.exe` for Windows, `OceanCrab-x86_64.AppImage` for Linux. You need your own copy of the game (an `.iso` of the USA version and its decrypted EBOOT); the launcher guides you and compiles it once for your computer. To build from source instead, see [Getting started](#getting-started).
 
+On Linux, make the AppImage executable first (`chmod +x OceanCrab-x86_64.AppImage`). If dropping the files on the launcher does nothing (some desktops, such as niri, do not pass dropped files on), give them from a terminal; the launcher's window moves on by itself:
+
+```bash
+./OceanCrab-x86_64.AppImage --disc /path/to/game.iso
+./OceanCrab-x86_64.AppImage --eboot /path/to/EBOOT.BIN
+```
+
+`--build` and `--play` do the remaining steps from the terminal too.
+
 ## Why
 
 Ocean Crab takes your own decrypted copy of the game and turns its executable into a standalone native program. A small runtime stands in for the PSP's operating system and hardware. Graphics go through Vulkan, input and audio through SDL2.
@@ -35,7 +44,7 @@ The long-term goal is a full PC port in the spirit of community projects such as
 ## Status
 
 > [!NOTE]
-> **Completable and enhanced.** The game boots, plays its Bink videos natively with sound and can be played from New Game to the ending credits, minigames included. On top of that it already renders well beyond the PSP: up to 6x internal resolution (1080p and more), MSAA, anisotropic filtering, a draw distance up to 64x the original and **60 FPS** (the PSP version is capped at about 38), all from an in-game **F1 menu**. A second player can join on the same screen.
+> **Completable and enhanced.** The game boots, plays its Bink videos natively with sound and can be played from New Game to the ending credits, minigames included. On top of that it already renders well beyond the PSP: up to 6x internal resolution (1080p and more), MSAA, anisotropic filtering, a draw distance up to 64x the original and **60 FPS** (the PSP version is capped at about 38), all from an in-game **F1 menu**. A second player can join on the same screen, or online with a room code.
 
 | Area | | Notes |
 |---|:---:|---|
@@ -51,11 +60,12 @@ The long-term goal is a full PC port in the spirit of community projects such as
 | VFPU | 🚧 | Translated by the code generator; the instructions the Bink decoder uses all run. Remaining unlowered sites are being audited |
 | Bink videos | ✅ | Decoded natively, with correct colors and audio |
 | Local co-op | 🚧 | Playable; bosses and level events still follow player 1 only |
+| Online co-op | 🚧 | One shared world, joined with a six-letter room code (or an address); Linux and Windows play together |
 | Saving | ✅ | The three story slots, with autosave |
 
 ### Current investigation
 
-- **Co-op.** Online play with a shared world works; it still needs testing between real PCs, and its own camera for the guest.
+- **Co-op.** Room codes connect the two games directly; they still need testing between two different home networks. The guest still needs its own camera.
 
 ## Enhancements
 
@@ -205,7 +215,7 @@ Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11*
 | **1 · Correctness** | 🚧 | Done: VFPU translation, native Bink video and audio, real heap sizing, texture matrices, soft alpha, no workarounds. Left: audit the remaining unlowered VFPU sites, last texture glitches |
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
 | 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors. Left: widescreen, post-processing, texture replacement, gamepad remapping, Lua mod support |
-| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op (bosses and level events left), UDP link between two PCs |
+| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op (bosses and level events left), online co-op with a shared world and room codes (bosses and the guest's camera left) |
 | 5 · Platforms | 🚧 | Done: a launcher that builds the game from your own disc image, for Linux (`packaging/appimage`) and Windows (`packaging/windows`). Left: macOS |
 
 ## Project layout
@@ -222,6 +232,7 @@ profiles/spongebob/analysis/ Function, seed and import reports and the symbol ma
 tests/                       Framework test suite
 packaging/appimage/          AppImage build
 packaging/windows/           Windows installer build (cross-compiled from Linux)
+server/rooms/                Room server for online co-op codes (a Cloudflare Worker)
 docs/                        Architecture, profile guide, configuration reference
 ```
 
