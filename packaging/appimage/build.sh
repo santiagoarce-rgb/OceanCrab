@@ -60,7 +60,6 @@ done | tr -d '\\' | tr ' ' '\n' | sort -u | while read -r header; do
     cp -L "$path" "$tools/headers$folder/"
 done
 {
-    echo --no-default-config
     echo -nostdinc
     "$CLANG" -std=c++20 -v -E -x c++ /dev/null 2>&1 >/dev/null |
         sed -n '/#include <...>/,/End of search/p' | grep '^ ' | while read -r folder; do

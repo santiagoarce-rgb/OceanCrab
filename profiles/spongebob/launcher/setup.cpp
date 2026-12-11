@@ -98,7 +98,8 @@ Compiler find_compiler(const Locations &where) {
     Command link;
     if (fs::exists(bundled)) {
         // Only the compiler sees the libraries that came with it.
-        const Command launch{"env", "LD_LIBRARY_PATH=" + (where.toolchain / "lib").string(), bundled.string()};
+        const Command launch{"env", "CLANG_NO_DEFAULT_CONFIG=1",
+                             "LD_LIBRARY_PATH=" + (where.toolchain / "lib").string(), bundled.string()};
         compile = launch;
         // Standard headers, from the machine the launcher was packaged on.
         for (std::string flag : lines_of(where.toolchain / "flags.txt")) {
