@@ -8,7 +8,7 @@
 #include <imgui_impl_sdl2.h>
 #include <imgui_impl_sdlrenderer2.h>
 
-#include <cfloat>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -152,6 +152,8 @@ private:
     float scale_{1.f};
     SDL_Window *window_{};
     SDL_Renderer *renderer_{};
+    SDL_Texture *logo_{};  // null when its file is missing
+    ImVec2 logo_size_{};
 };
 
 bool Window::open() {
@@ -160,10 +162,20 @@ bool Window::open() {
     SDL_GetDisplayUsableBounds(0, &screen);
     scale_ = std::max(1.f, std::min(static_cast<float>(screen.h) / 900.f, 2.5f));
     window_ = SDL_CreateWindow("Ocean Crab", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                               static_cast<int>(820 * scale_), static_cast<int>(500 * scale_), SDL_WINDOW_RESIZABLE);
+                               static_cast<int>(900 * scale_), static_cast<int>(500 * scale_), SDL_WINDOW_RESIZABLE);
     if (window_ != nullptr) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_PRESENTVSYNC);
     if (renderer_ == nullptr && window_ != nullptr) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (renderer_ == nullptr) return false;
+    if (SDL_Surface *icon = SDL_LoadBMP((where_.share / "icon.bmp").c_str())) {
+        SDL_SetWindowIcon(window_, icon);
+        SDL_FreeSurface(icon);
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
+    if (SDL_Surface *logo = SDL_LoadBMP((where_.share / "logo.bmp").c_str())) {
+        logo_ = SDL_CreateTextureFromSurface(renderer_, logo);
+        logo_size_ = {static_cast<float>(logo->w), static_cast<float>(logo->h)};
+        SDL_FreeSurface(logo);
+    }
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
@@ -177,6 +189,8 @@ void Window::close() {
     ImGui_ImplSDLRenderer2_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
+    SDL_DestroyTexture(logo_);
+    logo_ = nullptr;
     SDL_DestroyRenderer(renderer_);
     SDL_DestroyWindow(window_);
     SDL_Quit();
@@ -256,15 +270,28 @@ void Window::frame() {
     ImGui::TextDisabled("SpongeBob's Truth or Square, native on your computer");
     ImGui::Dummy({0, 14 * scale_});
 
-    const ImVec2 button{240 * scale_, 52 * scale_};
+    // The logo on the right; the text wraps beside it.
+    const float margin = 40 * scale_;
+    float column = view->Size.x - 2 * margin;
+    if (logo_ != nullptr) {
+        const float width = std::min(290 * scale_, view->Size.x * 0.36f);
+        const float height = width * logo_size_.y / logo_size_.x;
+        const ImVec2 corner{view->Pos.x + view->Size.x - margin - width, view->Pos.y + (view->Size.y - height) * 0.5f};
+        ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(logo_), corner,
+                                             {corner.x + width, corner.y + height});
+        column -= width + margin;
+    }
+    ImGui::PushTextWrapPos(margin + column);
+
+    const ImVec2 button{std::min(220 * scale_, (column - 12 * scale_) * 0.5f), 52 * scale_};
     const bool picking = dialog_.valid();
     if (worker_.busy()) {
         const bool compiling = need_ == Need::Build;
         step(compiling ? "Building your copy of the game" : "Importing your game");
-        ImGui::ProgressBar(worker_.progress.fraction, {-FLT_MIN, 30 * scale_}, "");
+        ImGui::ProgressBar(worker_.progress.fraction, {column, 30 * scale_}, "");
         ImGui::TextUnformatted(worker_.progress.text().c_str());
         if (compiling)
-            ImGui::TextDisabled("This happens once, and can take from 5 to 40 minutes.\n"
+            ImGui::TextDisabled("This happens once, and can take from 5 to 40 minutes. "
                                 "You can close this window and continue later.");
         if (ImGui::Button("Cancel")) worker_.progress.cancel = true;
     } else if (need_ == Need::Disc) {
@@ -307,6 +334,7 @@ void Window::frame() {
         ImGui::TextWrapped("%s", message_.c_str());
         ImGui::PopStyleColor();
     }
+    ImGui::PopTextWrapPos();
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 32 * scale_ - ImGui::GetTextLineHeight());
     ImGui::TextDisabled("%s", where_.data.c_str());
     ImGui::End();

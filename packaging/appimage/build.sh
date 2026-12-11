@@ -78,8 +78,8 @@ if [ -n "${SDL2_LIBRARY:-}" ]; then cp -L "$SDL2_LIBRARY" "$usr/lib/libSDL2-2.0.
 mkdir -p "$usr/share/licenses/oceancrab"
 cp "$source_dir/LICENSE" "$usr/share/licenses/oceancrab/"
 cp "$source_dir/packaging/appimage/THIRD_PARTY.md" "$usr/share/licenses/oceancrab/"
-cp "$source_dir/packaging/appimage/oceancrab.desktop" "$source_dir/packaging/appimage/oceancrab.svg" "$app/"
-ln -s oceancrab.svg "$app/.DirIcon"
+cp "$source_dir/packaging/appimage/oceancrab.desktop" "$source_dir/packaging/appimage/oceancrab.png" "$app/"
+ln -s oceancrab.png "$app/.DirIcon"
 ln -s usr/bin/OceanCrab "$app/AppRun"
 
 # The bundled compiler must be able to read the headers it came with.
