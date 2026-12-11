@@ -916,3 +916,14 @@ Otros pendientes:
   **Sin verificar**: dos PCs reales (CPUs distintas), Internet, jefes, minijuegos.
 - Pendiente: cámara propia para el invitado (hoy ven lo mismo; la idea es cambiar la vista al dibujar, sin tocar la simulación);
   atravesar el router sin abrir puerto; volver a unirse a media partida.
+
+## Sesión 2026-12-10 (7) — 🪟 Windows
+
+- Se compila desde Linux con llvm-mingw; su compilador para Windows va dentro del instalador. El juego del usuario es un `.dll`
+  que enlaza contra lo que exporta `SpongeBobNative.exe` (`game-imports.a`, hace falta `--export-all-symbols`).
+- El manifiesto pone UTF-8 como página de códigos: rutas con acentos funcionan.
+- **Lockstep entre sistemas**: `sinf/cosf` de glibc y de Windows difieren en 1 bit (VROT del VFPU) y eso desincronizaba. Ahora
+  `portable_sin/cos` en `allegrex_context.hpp`.
+- **Verificado**: con Wine, compilar el juego en una carpeta con espacio y ñ, llegar al hub, y co-op Linux (gcc) + Windows (clang)
+  9 000 ticks sin diferencias de RAM; en un Windows real (GitHub), instalar y usar el compilador incluido.
+  **Sin verificar**: jugar en un Windows real (imagen, sonido, control, diálogo de archivos).
