@@ -900,3 +900,19 @@ Otros pendientes:
 - **Verificado**: ISO falso/cifrado/incorrecto rechazados, importar, compilar sin compilador en el PATH, jugar hasta el hub.
   **Sin verificar**: el diálogo de archivos, arrastrar y soltar, control en la ventana, otra distro, y un ISO de verdad (el de
   prueba se armó con `bsdtar` desde los archivos).
+
+## Sesión 2026-12-10 (6) — 🌐 co-op en línea con mundo compartido
+
+- **Lockstep**: el juego es determinista con la misma entrada, así que cada PC simula a los dos jugadores y solo viajan los
+  controles (UDP, protocolo 4). Cada `WaitVblank` es un tick; lo que se pulsa en el tick t se usa en t + retardo (2–12 cuadros,
+  según el ping) y nadie avanza sin los dos controles. Cada paquete repite lo no confirmado, así que perder paquetes no importa.
+- **Tiene que empezar en el arranque**: F1 › Co-op reinicia el programa (`execv`) con `PSPRECOMP_COOP` puesto. El anfitrión manda
+  su partida (el invitado usa una copia temporal), `FrameRate`, `DrawDistance` y colores. En línea no hay trucos ni pausa de F1.
+- **Detección**: checksum de los 24 MiB de RAM cada 120 ticks → `DESYNC`. Así salió el único fallo: la distancia de dibujo
+  (64) se recortaba a 16 en el invitado, dos palabras distintas en toda la RAM.
+- El juego del launcher se compila con `-ffp-contract=off`: con FMA o sin él los flotantes cambian (gcc con `-std=c++20` ya es así).
+- **Verificado** con dos procesos en esta PC: hub y `sl01` con ataques, imágenes idénticas en los dos, 0 desincronías, 40 ms por lado y 5 %
+  de pérdida, partida del anfitrión, ajustes distintos, 1.00× de velocidad, reinicio desde el menú y salida del anfitrión.
+  **Sin verificar**: dos PCs reales (CPUs distintas), Internet, jefes, minijuegos.
+- Pendiente: cámara propia para el invitado (hoy ven lo mismo; la idea es cambiar la vista al dibujar, sin tocar la simulación);
+  atravesar el router sin abrir puerto; volver a unirse a media partida.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Online co-op: both players share one world. It replaces the early test of 0.10.0.
+- Launcher and AppImage.
+
 ## 0.10.0 — first release
 
 SpongeBob's Truth or Square (PSP, `ULUS-10478`) running natively on Linux, playable from New Game to the credits.

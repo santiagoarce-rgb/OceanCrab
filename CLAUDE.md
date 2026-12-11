@@ -228,12 +228,15 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Chara
   escritorio del usuario).
 - `PSPRECOMP_GAME_SPEED=<porcentaje>`, `PSPRECOMP_PAUSE_TEST=1` (pausa en el VBlank 100, avanza 5, sigue).
 
-**Co-op** (`host/spongebob_coop.cpp`, `host/spongebob_puppet.cpp`, NOTES sesión 17): UDP par a par;
-`PSPRECOMP_COOP=local[@<frame>] | host[:port] | join:<addr>[:port] | loopback` o F1 › Co-op
-(`[Coop] Local/SwapPads/Name/Address/Port`). `local` = dos controles en una pantalla (`host/spongebob_shared_world.cpp`,
-NOTES 2026-12-10 (2)); `PSPRECOMP_INPUT_SCRIPT2` = guion del jugador 2.
-El remoto es un segundo `CSpongeBobEnt` creado en cada carga de nivel (nunca a mitad de nivel: rompe el
-checkpoint) y movido con un pad virtual vía trampolín en su vtable. Llamadas host→guest en
+**Co-op** (`host/spongebob_coop.cpp`, NOTES 2026-12-10 (6)): un solo mundo, jugador 2 = segundo `CSpongeBobEnt`
+(`spongebob_puppet.cpp` + `spongebob_shared_world.cpp`). `PSPRECOMP_COOP=local[@<frame>] | host[:port] | join:<addr>[:port]` o
+F1 › Co-op. **Online = lockstep**: las dos PCs corren el mismo juego desde el arranque y solo intercambian controles, así que
+**nada propio de una PC (ajustes, trucos, reloj) puede cambiar la memoria del juego** (`coop_online()`; si cambia el protocolo,
+subir `kProtocol`). Depuración: `PSPRECOMP_COOP_TEST_LAG=<ms>[:<% pérdida>]`, `PSPRECOMP_COOP_DELAY=<cuadros>`,
+`PSPRECOMP_COOP_DUMP=<carpeta>@<tick>` (RAM de cada lado, para comparar tras un `DESYNC`), `PSPRECOMP_COOP_FROM=<frame>`
+(el jugador 2 entra desde ahí; con `INPUT_REPLAY`), `PSPRECOMP_COOP_RESTART_TEST=<frame>`. `PSPRECOMP_INPUT_SCRIPT2` = guion
+del jugador 2 local. El puppet se crea en cada carga de nivel (nunca a mitad: rompe el checkpoint).
+Llamadas host→guest en
 `host/spongebob_guest_call.hpp`. Depuración: `PSPRECOMP_FIND_STRING`, `PSPRECOMP_OBJECT_STRINGS`,
 `PSPRECOMP_DUMP_WORDS` (ver `host/spongebob_world.cpp`).
 

@@ -134,7 +134,7 @@ sockaddr_in g_peer{};
 bool g_peer_known = false;
 std::uint16_t g_port = kCoopDefaultPort;
 std::uint64_t g_session = 0u;
-std::uint64_t g_peer_time = 0u;  // last send_time received, echoed back
+std::uint64_t g_peer_time = 0u, g_peer_time_at = 0u;  // last send_time received, and when
 Clock::time_point g_last_receive{}, g_last_send{}, g_ended_at{};
 std::uint32_t g_frame_rate = 60u, g_draw_distance = 1u;
 fs::path g_guest_stick;
@@ -299,6 +299,14 @@ bool receive(Packet &packet, sockaddr_in &from) {
     return false;
 }
 
+void note_peer_time(std::uint64_t sent) {
+    g_peer_time = sent;
+    g_peer_time_at = now_us();
+}
+
+// The peer's clock now, as far as we know: what we held its packet for is not ping.
+std::uint64_t echo_of_peer_time() { return g_peer_time == 0u ? 0u : g_peer_time + (now_us() - g_peer_time_at); }
+
 void note_ping(std::uint64_t echo) {
     if (echo == 0u) return;
     const double ms = static_cast<double>(now_us() - echo) / 1000.0;
@@ -376,7 +384,7 @@ Pad sample_pad(std::uint64_t frame) {
 void send_inputs() {
     Input packet;
     packet.send_time = now_us();
-    packet.echo_time = g_peer_time;
+    packet.echo_time = echo_of_peer_time();
     packet.received = g_theirs.end();
     packet.first = g_peer_has;
     packet.count = static_cast<std::uint32_t>(std::min<std::uint64_t>(g_mine.end() - g_peer_has, kMaxInputs));
@@ -398,7 +406,7 @@ void compare_checks() {
 
 void on_input(const Input &packet) {
     if (packet.header.session != g_session) return;
-    g_peer_time = packet.send_time;
+    note_peer_time(packet.send_time);
     note_ping(packet.echo_time);
     g_peer_has = std::clamp(packet.received, g_peer_has, g_mine.end());
     const std::uint32_t count = std::min(packet.count, kMaxInputs);
@@ -495,7 +503,7 @@ private:
         }
         g_status.peer_name = get_text(hello.name);
         g_status.peer_address = address_text(from);
-        g_peer_time = hello.send_time;
+        note_peer_time(hello.send_time);
         const auto &config = spongebob_render_configuration();
         if (hello.echo_time != 0u) {
             note_ping(hello.echo_time);
@@ -515,7 +523,7 @@ private:
         }
         Welcome welcome;
         welcome.send_time = now_us();
-        welcome.echo_time = g_peer_time;
+        welcome.echo_time = echo_of_peer_time();
         put_text(welcome.build, OCEANCRAB_VERSION);
         put_text(welcome.name, config.coop.name);
         welcome.colors = config.appearance.players[0];
@@ -548,7 +556,7 @@ public:
         if (Clock::now() - g_last_send > std::chrono::milliseconds(50)) {
             Hello hello;
             hello.send_time = now_us();
-            hello.echo_time = g_peer_time;
+            hello.echo_time = echo_of_peer_time();
             put_text(hello.build, OCEANCRAB_VERSION);
             put_text(hello.name, config.coop.name);
             hello.colors = config.appearance.players;
@@ -575,7 +583,7 @@ public:
 
 private:
     void on_welcome(const Welcome &welcome) {
-        g_peer_time = welcome.send_time;
+        note_peer_time(welcome.send_time);
         note_ping(welcome.echo_time);
         g_status.peer_name = get_text(welcome.name);
         g_status.peer_address = address_text(g_peer);
@@ -726,6 +734,10 @@ void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame) {
         g_local_from = 0u;
         coop_start_local();
     }
+    // PSPRECOMP_COOP_RESTART_TEST=<frame>: press F1 > Co-op > Host a game there.
+    static const char *restart_test = std::getenv("PSPRECOMP_COOP_RESTART_TEST");
+    if (restart_test != nullptr && !g_online && frame == std::strtoull(restart_test, nullptr, 0))
+        coop_request_session(CoopRole::Host, {}, static_cast<std::uint16_t>(spongebob_render_configuration().coop.port));
     if (!g_online) return;
     cheats().fly = false;
     if (g_status.phase != CoopPhase::Playing) {  // ended: go on alone, as player 1

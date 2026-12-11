@@ -51,7 +51,7 @@ The long-term goal is a full PC port in the spirit of community projects such as
 
 ### Current investigation
 
-- **Co-op.** Online play with a shared world is next.
+- **Co-op.** Online play with a shared world works; it still needs testing between real PCs, and its own camera for the guest.
 
 ## Enhancements
 
@@ -81,7 +81,7 @@ The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid l
 
 **Same screen.** Turn on F1 → Co-op → *Local co-op*; player 2 joins at the next level load. With one gamepad, player 2 gets it and player 1 uses the keyboard; with two, the first one connected is player 1. Both players move, fight and collect on their own, and the camera keeps both in view. Player 2 cannot die and returns to player 1 if left behind.
 
-**Online.** An early test: two PCs connect directly (UDP port 27450) and see each other as a second SpongeBob. Enemies and progress are not shared yet.
+**Online.** Both players share one world: enemies, pickups and progress are the same on both PCs. The host presses F1 → Co-op → *Host a game*; the guest types the host's address and presses *Join* (both games restart). The host is player 1 and the guest plays on a copy of the host's save, without touching its own. Both need the same version of Ocean Crab, and the host's UDP port 27450 must be reachable (same network, forwarded port, or a VPN such as Tailscale). Both PCs show the same camera for now.
 
 ## How it works
 
