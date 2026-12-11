@@ -1,3 +1,4 @@
+#include "spongebob_savedata.hpp"
 #include "spongebob_menu.hpp"
 
 #include "spongebob_render_config.hpp"
@@ -238,6 +239,11 @@ void game_menu() {
         if (changed) flag.store(value);
         return changed;
     };
+    ImGui::SeparatorText("Saved games");
+    if (memory_stick_root().empty())
+        ImGui::TextDisabled("No Memory Stick: this run does not save.");
+    else
+        ImGui::TextUnformatted((memory_stick_root() / "PSP" / "SAVEDATA").string().c_str());
     ImGui::SeparatorText("Pause");
     toggle("Paused", g.paused);
     ImGui::SameLine();
