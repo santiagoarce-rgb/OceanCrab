@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ocean Crab
+Comment=SpongeBob's Truth or Square, native on your computer
+Exec=OceanCrab
+Icon=oceancrab
+Categories=Game;
+Terminal=false
