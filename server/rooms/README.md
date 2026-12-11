@@ -23,8 +23,8 @@ npx wrangler deploy
 `wrangler deploy` prints the address, like `https://oceancrab-rooms.<your-account>.workers.dev`.
 Change `https` to `http` (the game speaks plain HTTP: nothing secret goes through it) and either:
 
-- make it the default of `OCEANCRAB_ROOM_SERVER` in `profiles/spongebob/CMakeLists.txt`, so every
-  copy built from then on (releases included) uses it, or
+- build the game with `-DOCEANCRAB_ROOM_SERVER=http://...` (the project's own server,
+  `http://oceancrab-rooms.oceancrab-rooms.workers.dev`, is the default; `off` builds without codes), or
 - point one copy at it: `[Coop] RoomServer = http://...` in `SpongebobNative.ini`, or
   `PSPRECOMP_COOP_ROOMS=http://...` (`RoomServer = off` turns codes off).
 

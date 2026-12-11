@@ -943,5 +943,6 @@ Otros pendientes:
   camino). El host sigue aceptando invitados por dirección aunque el servidor falle.
 - **Probado** con `wrangler dev` y dos copias en esta PC: código → conexión por LAN, checksums iguales. Forzando solo
   la IP pública no conecta (el router no hace hairpin): **falta probar entre dos redes de verdad**.
-- **Pendiente:** el usuario publica el Worker (`npx wrangler deploy`) y se pone la URL como default de
-  `OCEANCRAB_ROOM_SERVER` en `profiles/spongebob/CMakeLists.txt` antes de 0.11.1. UPnP no se implementó.
+- **Publicado** en la cuenta de Cloudflare del usuario: `http://oceancrab-rooms.oceancrab-rooms.workers.dev` (default de
+  `OCEANCRAB_ROOM_SERVER`; vacío = ese, `off` = sin códigos). Probado: dos copias en esta PC se unen con código a través
+  del servidor real. Redesplegar con `cd server/rooms && npx wrangler deploy`. UPnP no se implementó.
