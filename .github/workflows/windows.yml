@@ -5,7 +5,7 @@ name: Windows
 
 on:
   push:
-    branches: [main, feat/windows]
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: write  # attach to the release
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: OceanCrab-Setup
@@ -75,5 +76,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Ocean Crab ${GITHUB_REF_NAME#v}"
+          # The notes are this version's section of the changelog. The other
+          # workflow may be creating the release at the same time.
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Ocean Crab $version" --notes-file notes.md ||
+            gh release view "$GITHUB_REF_NAME" >/dev/null
           gh release upload "$GITHUB_REF_NAME" OceanCrab-Setup.exe --clobber

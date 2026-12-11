@@ -129,7 +129,7 @@ target_include_directories(SpongeBobNative BEFORE PRIVATE ${CMAKE_CURRENT_BINARY
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
 
-set(OCEANCRAB_VERSION "0.10.0")
+set(OCEANCRAB_VERSION "0.11.0")
 set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp PROPERTIES
     COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\"")
 

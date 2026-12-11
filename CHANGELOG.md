@@ -1,10 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — launcher, Windows and online co-op
 
-- Online co-op: both players share one world. It replaces the early test of 0.10.0.
-- Launcher and AppImage.
-- Windows version, with its installer. Linux and Windows players can play together.
+Nothing to set up by hand anymore: download, choose your own disc image, and play.
+
+| Your computer | Download |
+|---|---|
+| Windows 10 or 11 | `OceanCrab-Setup.exe` |
+| Linux | `OceanCrab-x86_64.AppImage` |
+
+You need **your own copy** of SpongeBob's Truth or Square for PSP (USA, `ULUS-10478`) as an `.iso`, and its decrypted EBOOT, which the PPSSPP emulator can save (the launcher explains how). The game is compiled once on your computer, which can take from 5 to 40 minutes. Nothing from the game is included in these files.
+
+- **Windows:** the installer is not signed. If a blue warning appears: *More info* → *Run anyway*.
+- **Linux:** make the AppImage executable before opening it.
+
+### New
+- **Launcher** for Linux and Windows.
+- **Windows version** (new, and little tested: please report what fails).
+- **Online co-op in one shared world:** enemies, pickups and progress are the same for both players. F1 → Co-op → *Host a game* or *Join*. The host's UDP port 27450 must be reachable, and both players need this same version.
+
+### Known issues
+- The Windows version has not been played on many computers yet.
+- Online co-op has only been tested on one computer. Both players see the same camera.
+- Bosses and level events only react to player 1; bosses and minigames are untested in co-op.
 
 ## 0.10.0 — first release
 
