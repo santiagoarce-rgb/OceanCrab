@@ -45,6 +45,14 @@ Necesita `profiles/spongebob/original/ULUS10478_EBOOT.ELF` (descifrado, del usua
 `psp_recomp` sirve.) Si `generated/` está vacío, el perfil compila con
 `SPONGEBOB_NO_GENERATED`.
 
+### Launcher / AppImage
+
+`packaging/appimage/build.sh out/appimage` arma el AppDir (motor + `psp_recomp` + clang, **nada del juego**);
+`.github/workflows/appimage.yml` lo empaca en GitHub (Ubuntu 22.04). El launcher (`profiles/spongebob/launcher/`,
+`-DSPONGEBOB_LAUNCHER=ON`) compila el juego del usuario como `.so` que el motor carga con `--game-library`.
+Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --disc <iso> --eboot <elf> --build --play`,
+`OCEANCRAB_SHOT=<bmp>` (captura de la ventana).
+
 ## Correr
 
 ```bash

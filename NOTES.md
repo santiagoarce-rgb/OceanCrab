@@ -886,3 +886,17 @@ Otros pendientes:
   `PARAM.SFO`, así que una partida todavía no se puede intercambiar con una PSP o PPSSPP.
 - **Verificado en headless**: partida nueva, guardar, cerrar y continuar (la ranura dice "JELLY FIELDS 1", 1234 puntos), archivo
   recortado con y sin respaldo, y borrar ranura. **Sin verificar**: guardado al terminar un nivel jugándolo.
+
+## Sesión 2026-12-10 (5) — 🚀 launcher y AppImage
+
+- **Idea**: el AppImage no puede llevar el juego traducido (copyright), así que lleva motor + `psp_recomp` + clang/lld + las
+  cabeceras estándar justas, y compila en la PC del jugador una sola vez: ISO → `game/` → C++ → `.o` → `game-<clave>.so`.
+- **El `.so` no enlaza contra nada** (`-nostdlib`): sus símbolos los pone el ejecutable (`ENABLE_EXPORTS`), por eso no hacen
+  falta bibliotecas de desarrollo. La clave cubre `psp_recomp`, las cabeceras, las banderas y la CPU (`-march=native`).
+- **Medido** (16 hilos): 6 min 37 s con clang `-O1` (gcc `-O2`: ~12), y el juego va igual: 1.6 ms/cuadro contra 1.75 del normal.
+- Trampa: hay cabeceras de glibc que solo se leen con `-O1` (`bits/stdlib-bsearch.h`); se juntan con las banderas reales.
+- `EBOOT.BIN` viene cifrado y `BOOT.BIN` en ceros: se pide el descifrado (PPSSPP lo vuelca; se busca solo en su carpeta `DUMP`).
+  No incluimos claves de la consola.
+- **Verificado**: ISO falso/cifrado/incorrecto rechazados, importar, compilar sin compilador en el PATH, jugar hasta el hub.
+  **Sin verificar**: el diálogo de archivos, arrastrar y soltar, control en la ventana, otra distro, y un ISO de verdad (el de
+  prueba se armó con `bsdtar` desde los archivos).

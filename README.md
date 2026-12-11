@@ -202,7 +202,7 @@ Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11*
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
 | 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors. Left: widescreen, post-processing, texture replacement, gamepad remapping, Lua mod support |
 | 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op (bosses and level events left), UDP link between two PCs |
-| 5 · Platforms | 🔭 | Windows and macOS builds |
+| 5 · Platforms | 🚧 | Done: a Linux launcher that builds the game from your own disc image (`packaging/appimage`), not released yet. Left: Windows and macOS builds |
 
 ## Project layout
 
@@ -212,9 +212,11 @@ tools/                       psp_analyze, psp_recomp (code generator), dump_func
 tools/symbolize/             Automatic symbolization and play-session analysis (phase 2)
 profiles/spongebob/host/     Game profile: HLE, Vulkan GE renderer, SDL2, audio, F1 menu
 profiles/spongebob/host/game/ Reverse-engineered game structures (player, camera, enemies)
+profiles/spongebob/launcher/ Launcher: imports the disc, compiles the game, starts it
 profiles/spongebob/config/   Runtime configuration
 profiles/spongebob/analysis/ Function, seed and import reports and the symbol map for ULUS-10478
 tests/                       Framework test suite
+packaging/appimage/          AppImage build
 docs/                        Architecture, profile guide, configuration reference
 ```
 
