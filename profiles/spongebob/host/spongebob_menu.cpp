@@ -498,6 +498,10 @@ void draw_menu_bar() {
     if (ImGui::BeginMenu("Ocean Crab")) {
         ImGui::TextDisabled("Ocean Crab " OCEANCRAB_VERSION);
         ImGui::TextDisabled("SpongeBob's Truth or Square, native PC recomp");
+        // Set by the launcher when it found a newer release (launcher/update.hpp).
+        if (const char *update = std::getenv("OCEANCRAB_UPDATE_AVAILABLE"); update != nullptr && *update != '\0')
+            ImGui::TextColored(ImVec4(1.f, 0.85f, 0.4f, 1.f), "Ocean Crab %s is available: quit, and update it from the launcher.",
+                               update);
         ImGui::Separator();
         if (ImGui::MenuItem("Close menu", "F1")) g_open = false;
         if (ImGui::MenuItem("Quit")) g_quit = true;
