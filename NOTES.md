@@ -1085,3 +1085,26 @@ Después: mods en Lua (los niveles ya usan Lua; 39 librerías mapeadas), randomi
   prioridad; el desalojado queda justo detrás. Resultado: 0 huecos a 30 y a 60 fps, velocidad 1.00×, y `hasta_nivel9.bin`
   da la misma trayectoria que antes (823 muestras idénticas a 30; `60@2700` llega al mismo sitio). Co-op `kProtocol` = 9.
   La lentitud de 30 fps que vio el usuario sigue sin reproducirse aquí; puede que fuera sobre todo el audio entrecortado.
+
+## 2026-12-12 (5) — actualizador en línea (pedido del usuario)
+
+- **Launcher**: botón "Check for updates" (y casilla "Check when Ocean Crab starts", apagada por defecto, en
+  `<data>/launcher.ini`). Consulta `api.github.com/repos/<OCEANCRAB_UPDATE_REPO>/releases/latest`; el modal "What's new"
+  muestra las notas del release. Terminal: `--check-update`, `--update`.
+- **Por qué `curl` del sistema**: GitHub exige HTTPS y el código de red propio (`spongebob_rooms.cpp`) solo habla HTTP.
+  Linux siempre lo trae y Windows 10 1803+ trae `curl.exe`; sin él, mensaje + enlace a la página. Solo `--proto =https`
+  (también en redirecciones) salvo con `OCEANCRAB_UPDATE_URL`. Se ofrece el paquete solo si GitHub publica su `digest`
+  SHA-256 y la descarga coincide (tamaño + hash).
+- **Rutas con acento en Windows**: `curl.exe` lee sus argumentos en la página ANSI, así que nunca recibe una ruta del
+  usuario: escribe a stdout y `start_process` abre el archivo con `CreateFileW`. `check.ps1` lo prueba en Windows real
+  (carpeta de datos `oceancrab-ñ`, release local por `file://`: la API limita a 60 consultas por hora e IP).
+- **Instalar**: Linux renombra la descarga (`.<nombre>.update`, misma carpeta) sobre `$APPIMAGE` (el proceso en marcha
+  conserva el archivo viejo) y "Restart now" arranca el nuevo con `start_detached` (doble fork + `setsid`, fuera del
+  `PR_SET_PDEATHSIG`). Windows: baja `OceanCrab-Setup-<v>.exe` a `%TEMP%`, lo abre con `ShellExecute` (fuera del job que
+  mata a los hijos) y el launcher se cierra para que el instalador pueda borrar su carpeta. El juego compilado no se
+  toca: la clave de `game-<key>` decide si hace falta recompilar.
+- **Juego**: el launcher pasa `OCEANCRAB_UPDATE_AVAILABLE=<versión>` y F1 › Ocean Crab lo avisa.
+- Probado: GitHub real (0.12.1 = última), release falso 9.9.9 (`file://`): digest malo rechazado sin tocar nada,
+  actualización con permisos de ejecución, carpeta de datos con acentos, build sin AppImage → solo página, 404 → mensaje,
+  `start_detached` sobrevive al padre. Windows: compila con llvm-mingw; Wine no trae `curl.exe` (sale el mensaje).
+  Sin probar: instalar de verdad en Windows y el aviso de F1 en pantalla.

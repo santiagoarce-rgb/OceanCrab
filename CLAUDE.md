@@ -51,7 +51,11 @@ Necesita `profiles/spongebob/original/ULUS10478_EBOOT.ELF` (descifrado, del usua
 `.github/workflows/appimage.yml` lo empaca en GitHub (Ubuntu 22.04). El launcher (`profiles/spongebob/launcher/`,
 `-DSPONGEBOB_LAUNCHER=ON`) compila el juego del usuario como `.so` que el motor carga con `--game-library`.
 Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --disc <iso> --eboot <elf> --build --play`,
-`OCEANCRAB_SHOT=<bmp>` (captura de la ventana).
+`OCEANCRAB_SHOT=<bmp>` (captura de la ventana; `OCEANCRAB_SHOT_AT=<cuadro>`, default 30).
+**Actualizador** (`launcher/update.*`): "Check for updates" consulta el último release de GitHub con el `curl` del sistema
+(CMake `OCEANCRAB_UPDATE_REPO`, `off` lo quita), verifica el SHA-256 que publica GitHub y reemplaza `$APPIMAGE` o abre
+`OceanCrab-Setup.exe`; sin AppImage solo enlaza la página. Probar con un release falso: `OCEANCRAB_UPDATE_URL=file://<json>`
+(con `browser_download_url` `file://` y `digest`), `APPIMAGE=<copia>`, `AppRun --check-update|--update`, `OCEANCRAB_SHOT_NOTES=1`.
 
 **Windows**: `packaging/windows/build.sh out/windows` compila desde Linux con llvm-mingw (lo descarga, versión fija) y mete
 en el paquete el compilador para Windows; el juego del usuario sale como `.dll` que enlaza contra `engine/game-imports.a`.
