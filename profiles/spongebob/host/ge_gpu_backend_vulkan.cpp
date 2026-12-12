@@ -1,5 +1,6 @@
 #include "ge_gpu_backend.hpp"
 #include "ge_diag.hpp"
+#include "ge_vulkan_ui.hpp"
 
 #if defined(SPONGEBOB_VULKAN_GE_BACKEND)
 
@@ -7,6 +8,8 @@
 #include "spongebob_runtime_log.hpp"
 #include "vulkan/ge_spv.hpp"
 
+#include <SDL.h>
+#include <SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -131,8 +134,44 @@ struct Staging {
     VkDeviceMemory memory{};
 };
 
+// Direct presentation: with a Vulkan window the displayed target is blitted to
+// the swapchain on the GPU and the menu drawn over it, instead of reading the
+// frame back for SDL to upload again (that cost a slow laptop several ms).
+struct Presenter {
+    VkSurfaceKHR surface{};
+    bool active{};
+    VkSwapchainKHR swapchain{};
+    VkFormat format{VK_FORMAT_UNDEFINED};
+    VkColorSpaceKHR color_space{VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    VkExtent2D extent{};
+    bool readable{};  // images allow TRANSFER_SRC: window shots
+    bool rebuild{};
+    std::uint32_t image_count{};
+    std::vector<VkImage> images;
+    std::vector<VkImageView> views;
+    std::vector<VkFramebuffer> framebuffers;
+    std::vector<VkSemaphore> rendered;  // per image
+    VkRenderPass render_pass{};         // the menu, over the blitted frame
+    static constexpr std::uint32_t kInFlight = 2u;
+    std::array<VkCommandBuffer, kInFlight> commands{};
+    std::array<VkFence, kInFlight> fences{};
+    std::array<VkSemaphore, kInFlight> acquired{};
+    std::array<bool, kInFlight> submitted{};
+    std::uint32_t frame{};
+    std::uint32_t shown_target{0xFFFFFFFFu};  // the display target on screen
+    // A frame the CPU made (guest VRAM before the GE drew anything).
+    bool show_cpu{};
+    bool cpu_dirty{};
+    GpuImage cpu_image{};
+    VkBuffer cpu_staging{};
+    VkDeviceMemory cpu_staging_memory{};
+    void *cpu_mapped{};
+    VkDeviceSize cpu_capacity{};
+};
+
 struct VulkanState {
     std::recursive_mutex mutex;
+    Presenter present{};
     GeGpuBackendReport report{};
     bool enabled{};
     VkInstance instance{};
@@ -1174,8 +1213,11 @@ void destroy_target(VulkanState &s, Target &target) noexcept {
     target.depth_memory = VK_NULL_HANDLE;
 }
 
+void destroy_presenter(VulkanState &s) noexcept;
+
 void destroy_backend(VulkanState &s) noexcept {
     if (s.device != VK_NULL_HANDLE) vkDeviceWaitIdle(s.device);
+    destroy_presenter(s);
     for (Staging &staging : s.staging) {
         if (staging.buffer) vkDestroyBuffer(s.device, staging.buffer, nullptr);
         if (staging.memory) vkFreeMemory(s.device, staging.memory, nullptr);
@@ -1413,6 +1455,259 @@ bool create_readback_buffer(VulkanState &s, VkDeviceSize size, std::string &erro
     return false;
 }
 
+// --- Direct presentation -----------------------------------------------------
+
+SDL_Window *g_native_window = nullptr;
+
+// The window was made for Vulkan (display_window decides; offscreen tests and
+// PSPRECOMP_PRESENT=sdl keep the SDL renderer).
+bool presenter_wanted() {
+    return g_native_window != nullptr && (SDL_GetWindowFlags(g_native_window) & SDL_WINDOW_VULKAN) != 0u;
+}
+
+void drop_swapchain_images(VulkanState &s) noexcept {
+    Presenter &p = s.present;
+    for (VkFramebuffer framebuffer : p.framebuffers) vkDestroyFramebuffer(s.device, framebuffer, nullptr);
+    for (VkImageView view : p.views) vkDestroyImageView(s.device, view, nullptr);
+    for (VkSemaphore semaphore : p.rendered) vkDestroySemaphore(s.device, semaphore, nullptr);
+    p.framebuffers.clear();
+    p.views.clear();
+    p.rendered.clear();
+    p.images.clear();
+}
+
+void destroy_presenter(VulkanState &s) noexcept {
+    Presenter &p = s.present;
+    if (s.device != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(s.device);
+        drop_swapchain_images(s);
+        if (p.swapchain) vkDestroySwapchainKHR(s.device, p.swapchain, nullptr);
+        if (p.render_pass) vkDestroyRenderPass(s.device, p.render_pass, nullptr);
+        for (std::uint32_t i = 0u; i < Presenter::kInFlight; ++i) {
+            if (p.fences[i]) vkDestroyFence(s.device, p.fences[i], nullptr);
+            if (p.acquired[i]) vkDestroySemaphore(s.device, p.acquired[i], nullptr);
+        }
+        if (p.commands[0] && s.pool) vkFreeCommandBuffers(s.device, s.pool, Presenter::kInFlight, p.commands.data());
+        if (p.cpu_image.image) destroy_image(s, p.cpu_image);
+        if (p.cpu_staging) vkDestroyBuffer(s.device, p.cpu_staging, nullptr);
+        if (p.cpu_staging_memory) vkFreeMemory(s.device, p.cpu_staging_memory, nullptr);
+    }
+    if (p.surface && s.instance) vkDestroySurfaceKHR(s.instance, p.surface, nullptr);
+    p = Presenter{};
+}
+
+bool create_present_pass(VulkanState &s) {
+    Presenter &p = s.present;
+    VkAttachmentDescription color{};
+    color.format = p.format;
+    color.samples = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;  // keep the blitted frame
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAttachmentReference reference{0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1u;
+    subpass.pColorAttachments = &reference;
+    VkSubpassDependency dependencies[2]{};
+    dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[0].dstSubpass = 0u;
+    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[1].srcSubpass = 0u;
+    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    VkRenderPassCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    info.attachmentCount = 1u;
+    info.pAttachments = &color;
+    info.subpassCount = 1u;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = 2u;
+    info.pDependencies = dependencies;
+    return vkCreateRenderPass(s.device, &info, nullptr, &p.render_pass) == VK_SUCCESS;
+}
+
+// (Re)create the swapchain for the window's current size. False while the
+// window has no area (minimized) or the surface refuses.
+bool create_swapchain(VulkanState &s) {
+    Presenter &p = s.present;
+    VkSurfaceCapabilitiesKHR caps{};
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, p.surface, &caps) != VK_SUCCESS) return false;
+    VkExtent2D extent = caps.currentExtent;
+    if (extent.width == 0xFFFFFFFFu) {
+        int width = 0, height = 0;
+        SDL_Vulkan_GetDrawableSize(g_native_window, &width, &height);
+        extent.width = std::clamp(static_cast<std::uint32_t>(std::max(width, 0)), caps.minImageExtent.width,
+                                  caps.maxImageExtent.width);
+        extent.height = std::clamp(static_cast<std::uint32_t>(std::max(height, 0)), caps.minImageExtent.height,
+                                   caps.maxImageExtent.height);
+    }
+    if (extent.width == 0u || extent.height == 0u) return false;
+    if ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0u) return false;
+    if (p.format == VK_FORMAT_UNDEFINED) {
+        std::uint32_t count = 0u;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, p.surface, &count, nullptr);
+        std::vector<VkSurfaceFormatKHR> formats(count);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, p.surface, &count, formats.data());
+        if (formats.empty()) return false;
+        // UNORM, as the SDL path showed it: an sRGB swapchain would brighten it.
+        VkSurfaceFormatKHR chosen = formats.front();
+        if (chosen.format == VK_FORMAT_UNDEFINED) chosen.format = VK_FORMAT_B8G8R8A8_UNORM;
+        for (const VkSurfaceFormatKHR &format : formats)
+            if (format.format == VK_FORMAT_B8G8R8A8_UNORM || format.format == VK_FORMAT_R8G8B8A8_UNORM) {
+                chosen = format;
+                break;
+            }
+        p.format = chosen.format;
+        p.color_space = chosen.colorSpace;
+    }
+    if (p.render_pass == VK_NULL_HANDLE && !create_present_pass(s)) return false;
+    // Display.VSync waits for the screen; otherwise the engine's pacer sets the
+    // rate and presenting must not block.
+    std::uint32_t mode_count = 0u;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(s.physical, p.surface, &mode_count, nullptr);
+    std::vector<VkPresentModeKHR> modes(mode_count);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(s.physical, p.surface, &mode_count, modes.data());
+    const auto has = [&](VkPresentModeKHR mode) { return std::find(modes.begin(), modes.end(), mode) != modes.end(); };
+    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+    if (!spongebob_render_configuration().display.vsync) {
+        if (has(VK_PRESENT_MODE_MAILBOX_KHR)) mode = VK_PRESENT_MODE_MAILBOX_KHR;
+        else if (has(VK_PRESENT_MODE_IMMEDIATE_KHR)) mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+    }
+    std::uint32_t images = std::max(caps.minImageCount + 1u, 3u);
+    if (caps.maxImageCount != 0u) images = std::min(images, caps.maxImageCount);
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    p.readable = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u;
+    if (p.readable) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    if ((caps.supportedCompositeAlpha & alpha) == 0u)
+        for (std::uint32_t bit = 1u; bit != 0u && bit <= caps.supportedCompositeAlpha; bit <<= 1u)
+            if ((caps.supportedCompositeAlpha & bit) != 0u) {
+                alpha = static_cast<VkCompositeAlphaFlagBitsKHR>(bit);
+                break;
+            }
+    VkSwapchainCreateInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    info.surface = p.surface;
+    info.minImageCount = images;
+    info.imageFormat = p.format;
+    info.imageColorSpace = p.color_space;
+    info.imageExtent = extent;
+    info.imageArrayLayers = 1u;
+    info.imageUsage = usage;
+    info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.preTransform = caps.currentTransform;
+    info.compositeAlpha = alpha;
+    info.presentMode = mode;
+    info.clipped = VK_TRUE;
+    info.oldSwapchain = p.swapchain;
+    VkSwapchainKHR created = VK_NULL_HANDLE;
+    vkDeviceWaitIdle(s.device);
+    const VkResult result = vkCreateSwapchainKHR(s.device, &info, nullptr, &created);
+    drop_swapchain_images(s);
+    if (p.swapchain) vkDestroySwapchainKHR(s.device, p.swapchain, nullptr);
+    p.swapchain = VK_NULL_HANDLE;
+    if (result != VK_SUCCESS) return false;
+    p.swapchain = created;
+    p.extent = extent;
+    const auto fail = [&]() {  // never leave a swapchain without all its views
+        drop_swapchain_images(s);
+        vkDestroySwapchainKHR(s.device, p.swapchain, nullptr);
+        p.swapchain = VK_NULL_HANDLE;
+        return false;
+    };
+    std::uint32_t count = 0u;
+    vkGetSwapchainImagesKHR(s.device, p.swapchain, &count, nullptr);
+    p.images.resize(count);
+    vkGetSwapchainImagesKHR(s.device, p.swapchain, &count, p.images.data());
+    for (VkImage image : p.images) {
+        VkImageViewCreateInfo view{};
+        view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view.image = image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = p.format;
+        view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view.subresourceRange.levelCount = 1u;
+        view.subresourceRange.layerCount = 1u;
+        VkImageView image_view = VK_NULL_HANDLE;
+        if (vkCreateImageView(s.device, &view, nullptr, &image_view) != VK_SUCCESS) return fail();
+        p.views.push_back(image_view);
+        VkFramebufferCreateInfo framebuffer{};
+        framebuffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebuffer.renderPass = p.render_pass;
+        framebuffer.attachmentCount = 1u;
+        framebuffer.pAttachments = &image_view;
+        framebuffer.width = extent.width;
+        framebuffer.height = extent.height;
+        framebuffer.layers = 1u;
+        VkFramebuffer created_framebuffer = VK_NULL_HANDLE;
+        if (vkCreateFramebuffer(s.device, &framebuffer, nullptr, &created_framebuffer) != VK_SUCCESS) return fail();
+        p.framebuffers.push_back(created_framebuffer);
+        VkSemaphoreCreateInfo semaphore{};
+        semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        VkSemaphore created_semaphore = VK_NULL_HANDLE;
+        if (vkCreateSemaphore(s.device, &semaphore, nullptr, &created_semaphore) != VK_SUCCESS) return fail();
+        p.rendered.push_back(created_semaphore);
+    }
+    p.image_count = count;
+    p.rebuild = false;
+    return true;
+}
+
+bool start_presenter(VulkanState &s) {
+    Presenter &p = s.present;
+    VkCommandBufferAllocateInfo command_info{};
+    command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    command_info.commandPool = s.pool;
+    command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    command_info.commandBufferCount = Presenter::kInFlight;
+    if (vkAllocateCommandBuffers(s.device, &command_info, p.commands.data()) != VK_SUCCESS) return false;
+    for (std::uint32_t i = 0u; i < Presenter::kInFlight; ++i) {
+        VkFenceCreateInfo fence{};
+        fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        VkSemaphoreCreateInfo semaphore{};
+        semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        if (vkCreateFence(s.device, &fence, nullptr, &p.fences[i]) != VK_SUCCESS ||
+            vkCreateSemaphore(s.device, &semaphore, nullptr, &p.acquired[i]) != VK_SUCCESS)
+            return false;
+    }
+    if (!create_swapchain(s)) return false;
+    p.active = true;
+    return true;
+}
+
+// Wait for the present work still on the GPU (before touching what it reads).
+void wait_presents(VulkanState &s) {
+    Presenter &p = s.present;
+    for (std::uint32_t i = 0u; i < Presenter::kInFlight; ++i)
+        if (p.submitted[i]) {
+            vkWaitForFences(s.device, 1u, &p.fences[i], VK_TRUE, UINT64_MAX);
+            vkResetFences(s.device, 1u, &p.fences[i]);
+            p.submitted[i] = false;
+        }
+}
+
+void save_window_shot(const Presenter &p, const void *pixels, const char *path) {
+    const std::uint32_t format = p.format == VK_FORMAT_B8G8R8A8_UNORM || p.format == VK_FORMAT_B8G8R8A8_SRGB
+                                     ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_ABGR8888;
+    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(
+        const_cast<void *>(pixels), static_cast<int>(p.extent.width), static_cast<int>(p.extent.height), 32,
+        static_cast<int>(p.extent.width * 4u), format);
+    if (surface == nullptr) return;
+    SDL_SaveBMP(surface, path);
+    SDL_FreeSurface(surface);
+    std::cerr << "[window] shot -> " << path << "\n";
+}
+
 bool create_backend(VulkanState &s, std::string &error) {
     const InternalResolutionDimensions dims = resolve_internal_resolution(spongebob_render_configuration().rendering);
     s.target_width = std::max<std::uint32_t>(1u, dims.width);
@@ -1436,13 +1731,28 @@ bool create_backend(VulkanState &s, std::string &error) {
                                  VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                  VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
     messenger_info.pfnUserCallback = vulkan_validation_message;
+    std::vector<const char *> instance_extensions;
     if (enable_validation) {
         instance_info.enabledLayerCount = 1u;
         instance_info.ppEnabledLayerNames = &layer;
-        instance_info.enabledExtensionCount = 1u;
-        instance_info.ppEnabledExtensionNames = &debug_extension;
+        instance_extensions.push_back(debug_extension);
         instance_info.pNext = &messenger_info;
     }
+    // A Vulkan window: the surface extensions SDL needs for it.
+    bool want_presenter = presenter_wanted();
+    if (want_presenter) {
+        unsigned int count = 0u;
+        if (SDL_Vulkan_GetInstanceExtensions(g_native_window, &count, nullptr) == SDL_TRUE) {
+            const std::size_t first = instance_extensions.size();
+            instance_extensions.resize(first + count);
+            if (SDL_Vulkan_GetInstanceExtensions(g_native_window, &count, instance_extensions.data() + first) != SDL_TRUE)
+                instance_extensions.resize(first), want_presenter = false;
+        } else {
+            want_presenter = false;
+        }
+    }
+    instance_info.enabledExtensionCount = static_cast<std::uint32_t>(instance_extensions.size());
+    instance_info.ppEnabledExtensionNames = instance_extensions.data();
     if (vkCreateInstance(&instance_info, nullptr, &s.instance) != VK_SUCCESS) {
         error = "vkCreateInstance failed";
         return false;
@@ -1458,6 +1768,28 @@ bool create_backend(VulkanState &s, std::string &error) {
         }
         std::cerr << "[vulkan] validation layer enabled\n";
     }
+    if (want_presenter && SDL_Vulkan_CreateSurface(g_native_window, s.instance, &s.present.surface) != SDL_TRUE) {
+        std::cerr << "[vulkan] no window surface (" << SDL_GetError() << "); presenting through SDL\n";
+        s.present.surface = VK_NULL_HANDLE;
+    }
+    // A queue family that draws and, with a surface, can also present to it.
+    const auto pick_family = [&](VkPhysicalDevice device) -> std::uint32_t {
+        std::uint32_t count = 0u;
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
+        std::vector<VkQueueFamilyProperties> properties(count);
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &count, properties.data());
+        std::uint32_t graphics = 0xFFFFFFFFu;
+        for (std::uint32_t index = 0u; index < count; ++index) {
+            if ((properties[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0u) continue;
+            if (graphics == 0xFFFFFFFFu) graphics = index;
+            VkBool32 supported = VK_FALSE;
+            if (s.present.surface != VK_NULL_HANDLE &&
+                vkGetPhysicalDeviceSurfaceSupportKHR(device, index, s.present.surface, &supported) == VK_SUCCESS &&
+                supported == VK_TRUE)
+                return index | 0x80000000u;  // high bit: presents
+        }
+        return graphics;
+    };
     std::uint32_t device_count = 0u;
     vkEnumeratePhysicalDevices(s.instance, &device_count, nullptr);
     if (device_count == 0u) {
@@ -1468,12 +1800,18 @@ bool create_backend(VulkanState &s, std::string &error) {
     vkEnumeratePhysicalDevices(s.instance, &device_count, devices.data());
     s.report.physical_device_count = device_count;
     s.physical = devices.front();
+    // Prefer a device that can show the window, then a discrete one.
+    int best_score = -1;
     for (VkPhysicalDevice candidate : devices) {
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(candidate, &properties);
-        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+        const std::uint32_t family = pick_family(candidate);
+        if (family == 0xFFFFFFFFu) continue;
+        const int score = ((family & 0x80000000u) != 0u ? 2 : 0) +
+                          (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 1 : 0);
+        if (score > best_score) {
+            best_score = score;
             s.physical = candidate;
-            break;
         }
     }
     {
@@ -1486,12 +1824,22 @@ bool create_backend(VulkanState &s, std::string &error) {
     vkGetPhysicalDeviceQueueFamilyProperties(s.physical, &family_count, nullptr);
     std::vector<VkQueueFamilyProperties> families(family_count);
     vkGetPhysicalDeviceQueueFamilyProperties(s.physical, &family_count, families.data());
-    s.queue_family = 0xFFFFFFFFu;
-    for (std::uint32_t index = 0u; index < family_count; ++index) {
-        if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0u) {
-            s.queue_family = index;
-            break;
-        }
+    s.queue_family = pick_family(s.physical);
+    bool presents = s.queue_family != 0xFFFFFFFFu && (s.queue_family & 0x80000000u) != 0u;
+    if (s.queue_family != 0xFFFFFFFFu) s.queue_family &= 0x7FFFFFFFu;
+    if (presents) {  // the device also needs VK_KHR_swapchain
+        std::uint32_t count = 0u;
+        vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> extensions(count);
+        vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, extensions.data());
+        presents = std::any_of(extensions.begin(), extensions.end(), [](const VkExtensionProperties &e) {
+            return std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+        });
+    }
+    if (!presents && s.present.surface != VK_NULL_HANDLE) {
+        std::cerr << "[vulkan] this GPU cannot present to the window; presenting through SDL\n";
+        vkDestroySurfaceKHR(s.instance, s.present.surface, nullptr);
+        s.present.surface = VK_NULL_HANDLE;
     }
     if (s.queue_family == 0xFFFFFFFFu) {
         error = "No Vulkan graphics queue";
@@ -1521,6 +1869,11 @@ bool create_backend(VulkanState &s, std::string &error) {
     device_info.queueCreateInfoCount = 1u;
     device_info.pQueueCreateInfos = &queue_info;
     device_info.pEnabledFeatures = &enabled_features;
+    const char *swapchain_extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    if (s.present.surface != VK_NULL_HANDLE) {
+        device_info.enabledExtensionCount = 1u;
+        device_info.ppEnabledExtensionNames = &swapchain_extension;
+    }
     if (vkCreateDevice(s.physical, &device_info, nullptr, &s.device) != VK_SUCCESS) {
         error = "vkCreateDevice failed";
         return false;
@@ -1734,6 +2087,15 @@ bool create_backend(VulkanState &s, std::string &error) {
     s.report.frames_in_flight_capacity = 1u;
     // Never reallocate: reserved ranges are filled by other threads.
     s.vertices.reserve(kGeometryUploadCapacity / sizeof(UploadVertex) + 1u);
+    if (s.present.surface != VK_NULL_HANDLE) {
+        if (start_presenter(s)) {
+            std::cerr << "[vulkan] presenting to the window directly (" << s.present.extent.width << "x"
+                      << s.present.extent.height << ", " << s.present.image_count << " images)\n";
+        } else {
+            std::cerr << "[vulkan] swapchain failed; presenting through SDL\n";
+            destroy_presenter(s);
+        }
+    }
     return true;
 }
 
@@ -2123,7 +2485,9 @@ bool ge_gpu_backend_accumulate_hardware_packed_0115(
     return true;
 }
 
-void ge_gpu_backend_set_native_window(void *) noexcept {}
+void ge_gpu_backend_set_native_window(void *native_window) noexcept {
+    g_native_window = static_cast<SDL_Window *>(native_window);
+}
 
 void ge_gpu_backend_set_display_framebuffer(std::uint32_t address, std::uint32_t logical_width,
                                             std::uint32_t logical_height) noexcept {
@@ -2417,7 +2781,11 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     end_pass(s);
     Target *display = find_target(s, s.display_framebuffer);
     const bool display_ready = touched_display && display != nullptr && display->color.image != VK_NULL_HANDLE;
-    if (display_ready) {
+    if (display_ready && s.present.active) {  // the window blits it on the GPU: no readback
+        s.present.shown_target = display->address;
+        s.present.show_cpu = false;
+        s.had_frame = true;
+    } else if (display_ready) {
         transition_image(s.command, display->color.image, display->color.layout,
                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
         VkBufferImageCopy copy{};
@@ -2496,7 +2864,306 @@ bool ge_gpu_backend_copy_game_frame_rgba(std::span<std::byte> destination) noexc
     std::memcpy(destination.data(), s.frame_view.data(), s.frame_view.size());
     return true;
 }
-bool ge_gpu_backend_presents_directly() noexcept { return false; }
+bool ge_gpu_backend_presents_directly() noexcept { return state().present.active; }
+
+bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const char *shot_path) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    Presenter &p = s.present;
+    if (!p.active) return false;
+    int width = 0, height = 0;
+    SDL_Vulkan_GetDrawableSize(g_native_window, &width, &height);
+    if (width <= 0 || height <= 0) return true;  // minimized
+    if (p.rebuild || p.swapchain == VK_NULL_HANDLE || static_cast<std::uint32_t>(width) != p.extent.width ||
+        static_cast<std::uint32_t>(height) != p.extent.height) {
+        if (!create_swapchain(s)) return true;
+    }
+    const std::uint32_t f = p.frame % Presenter::kInFlight;
+    if (p.submitted[f]) {
+        vkWaitForFences(s.device, 1u, &p.fences[f], VK_TRUE, UINT64_MAX);
+        vkResetFences(s.device, 1u, &p.fences[f]);
+        p.submitted[f] = false;
+    }
+    std::uint32_t index = 0u;
+    const VkResult acquired =
+        vkAcquireNextImageKHR(s.device, p.swapchain, UINT64_MAX, p.acquired[f], VK_NULL_HANDLE, &index);
+    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+        p.rebuild = true;
+        return true;
+    }
+    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) return true;
+    VkCommandBuffer command = p.commands[f];
+    vkResetCommandBuffer(command, 0u);
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(command, &begin);
+    const VkImage image = p.images[index];
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    transition_image(command, image, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    VkClearColorValue black{};
+    black.float32[3] = 1.0f;
+    VkImageSubresourceRange range{};
+    range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    range.levelCount = 1u;
+    range.layerCount = 1u;
+    vkCmdClearColorImage(command, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1u, &range);
+    // The frame: the display target, or the CPU's picture before the GE drew.
+    GpuImage *source = nullptr;
+    std::uint32_t source_width = 0u, source_height = 0u;
+    if (p.show_cpu && p.cpu_image.image != VK_NULL_HANDLE) {
+        if (p.cpu_dirty) {
+            transition_image(command, p.cpu_image.image, p.cpu_image.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                             VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+            VkBufferImageCopy region{};
+            region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            region.imageSubresource.layerCount = 1u;
+            region.imageExtent = {p.cpu_image.width, p.cpu_image.height, 1u};
+            vkCmdCopyBufferToImage(command, p.cpu_staging, p.cpu_image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   1u, &region);
+            p.cpu_dirty = false;
+        }
+        source = &p.cpu_image;
+        source_width = p.cpu_image.width;
+        source_height = p.cpu_image.height;
+    } else if (Target *target = find_target(s, p.shown_target); target != nullptr && target->color.image) {
+        source = &target->color;
+        source_width = s.target_width;
+        source_height = s.target_height;
+    }
+    if (source != nullptr) {
+        const VkImageLayout restore = source == &p.cpu_image || source->layout == VK_IMAGE_LAYOUT_UNDEFINED
+                                          ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : source->layout;
+        transition_image(command, source->image, source->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        const DisplayConfiguration &display = spongebob_render_configuration().display;
+        const PresentationRectangle rect = calculate_presentation_rectangle(
+            p.extent.width, p.extent.height, source_width, source_height, display.aspect_mode, display.integer_scale);
+        std::int32_t x0 = 0, y0 = 0;
+        std::int32_t x1 = static_cast<std::int32_t>(p.extent.width), y1 = static_cast<std::int32_t>(p.extent.height);
+        if (rect.width > 0 && rect.height > 0) {
+            x0 = std::max(rect.x, 0);
+            y0 = std::max(rect.y, 0);
+            x1 = std::min(rect.x + rect.width, x1);
+            y1 = std::min(rect.y + rect.height, y1);
+        }
+        VkImageBlit blit{};
+        blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.srcSubresource.layerCount = 1u;
+        blit.srcOffsets[1] = {static_cast<std::int32_t>(source_width), static_cast<std::int32_t>(source_height), 1};
+        blit.dstSubresource = blit.srcSubresource;
+        blit.dstOffsets[0] = {x0, y0, 0};
+        blit.dstOffsets[1] = {x1, y1, 1};
+        const VkFilter filter =
+            display.upscale_filter == DisplayUpscaleFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        if (x1 > x0 && y1 > y0)
+            vkCmdBlitImage(command, source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &blit, filter);
+        transition_image(command, source->image, source->layout, restore, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    }
+    VkRenderPassBeginInfo pass{};
+    pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    pass.renderPass = p.render_pass;
+    pass.framebuffer = p.framebuffers[index];
+    pass.renderArea.extent = p.extent;
+    vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    if (overlay != nullptr) overlay(command);
+    vkCmdEndRenderPass(command);
+    // PSPRECOMP_WINDOW_SHOT: read the composed image back once.
+    Staging shot{};
+    void *shot_pixels = nullptr;
+    std::string shot_error;
+    const bool take_shot = shot_path != nullptr && p.readable &&
+        create_buffer(s, static_cast<VkDeviceSize>(p.extent.width) * p.extent.height * 4u,
+                      VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, shot.buffer,
+                      shot.memory, &shot_pixels, shot_error);
+    if (take_shot) {
+        layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        transition_image(command, image, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        VkBufferImageCopy region{};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1u;
+        region.imageExtent = {p.extent.width, p.extent.height, 1u};
+        vkCmdCopyImageToBuffer(command, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot.buffer, 1u, &region);
+        transition_image(command, image, layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    }
+    vkEndCommandBuffer(command);
+    const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.waitSemaphoreCount = 1u;
+    submit.pWaitSemaphores = &p.acquired[f];
+    submit.pWaitDstStageMask = &wait_stage;
+    submit.commandBufferCount = 1u;
+    submit.pCommandBuffers = &command;
+    submit.signalSemaphoreCount = 1u;
+    submit.pSignalSemaphores = &p.rendered[index];
+    if (vkQueueSubmit(s.queue, 1u, &submit, p.fences[f]) != VK_SUCCESS) {
+        p.rebuild = true;  // the acquire semaphore is spent: start over
+        if (shot.buffer) vkDestroyBuffer(s.device, shot.buffer, nullptr);
+        if (shot.memory) vkFreeMemory(s.device, shot.memory, nullptr);
+        return true;
+    }
+    p.submitted[f] = true;
+    if (take_shot) {
+        vkWaitForFences(s.device, 1u, &p.fences[f], VK_TRUE, UINT64_MAX);
+        save_window_shot(p, shot_pixels, shot_path);
+    }
+    if (shot.buffer) vkDestroyBuffer(s.device, shot.buffer, nullptr);
+    if (shot.memory) vkFreeMemory(s.device, shot.memory, nullptr);
+    VkPresentInfoKHR present{};
+    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    present.waitSemaphoreCount = 1u;
+    present.pWaitSemaphores = &p.rendered[index];
+    present.swapchainCount = 1u;
+    present.pSwapchains = &p.swapchain;
+    present.pImageIndices = &index;
+    const VkResult presented = vkQueuePresentKHR(s.queue, &present);
+    if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR)
+        p.rebuild = true;
+    ++p.frame;
+    return true;
+}
+
+void ge_gpu_backend_window_cpu_frame(const std::uint8_t *rgba, std::uint32_t width, std::uint32_t height,
+                                     std::uint32_t pitch) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    Presenter &p = s.present;
+    if (!p.active || rgba == nullptr || width == 0u || height == 0u) return;
+    wait_presents(s);  // the staging buffer and image may still be read
+    std::string error;
+    if (p.cpu_image.image != VK_NULL_HANDLE && (p.cpu_image.width != width || p.cpu_image.height != height))
+        destroy_image(s, p.cpu_image), p.cpu_image = GpuImage{};
+    if (p.cpu_image.image == VK_NULL_HANDLE &&
+        !create_image(s, p.cpu_image, width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                      error))
+        return;
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u;
+    if (p.cpu_capacity < bytes) {
+        if (p.cpu_staging) vkDestroyBuffer(s.device, p.cpu_staging, nullptr);
+        if (p.cpu_staging_memory) vkFreeMemory(s.device, p.cpu_staging_memory, nullptr);
+        p.cpu_staging = VK_NULL_HANDLE;
+        p.cpu_staging_memory = VK_NULL_HANDLE;
+        p.cpu_capacity = 0u;
+        if (!create_buffer(s, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, p.cpu_staging,
+                           p.cpu_staging_memory, &p.cpu_mapped, error))
+            return;
+        p.cpu_capacity = bytes;
+    }
+    for (std::uint32_t y = 0u; y < height; ++y)
+        std::memcpy(static_cast<std::uint8_t *>(p.cpu_mapped) + static_cast<std::size_t>(y) * width * 4u,
+                    rgba + static_cast<std::size_t>(y) * pitch, static_cast<std::size_t>(width) * 4u);
+    p.cpu_dirty = true;
+    p.show_cpu = true;
+}
+
+void ge_gpu_backend_stop_presenting() noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    destroy_presenter(s);
+}
+
+void ge_gpu_backend_wait_idle() noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (s.device != VK_NULL_HANDLE) vkDeviceWaitIdle(s.device);
+}
+
+bool ge_gpu_backend_vulkan_ui(GeVulkanUi &ui) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (!s.present.active) return false;
+    ui.instance = s.instance;
+    ui.physical_device = s.physical;
+    ui.device = s.device;
+    ui.queue_family = s.queue_family;
+    ui.queue = s.queue;
+    ui.render_pass = s.present.render_pass;
+    ui.image_count = std::max<std::uint32_t>(s.present.image_count, 3u);
+    return true;
+}
+
+bool ge_gpu_backend_create_ui_texture(const std::uint8_t *rgba, std::uint32_t width, std::uint32_t height,
+                                      GeVulkanUiTexture &texture) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (s.device == VK_NULL_HANDLE || rgba == nullptr || width == 0u || height == 0u) return false;
+    GpuImage image{};
+    std::string error;
+    if (!create_image(s, image, width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, error))
+        return false;
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u;
+    Staging staging{};
+    void *mapped = nullptr;
+    VkCommandBuffer command = VK_NULL_HANDLE;
+    VkCommandBufferAllocateInfo command_info{};
+    command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    command_info.commandPool = s.pool;
+    command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    command_info.commandBufferCount = 1u;
+    VkSamplerCreateInfo sampler{};
+    sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampler.magFilter = VK_FILTER_NEAREST;  // texture previews: see the texels
+    sampler.minFilter = VK_FILTER_NEAREST;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.maxLod = 1.0f;
+    bool ok = create_buffer(s, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging.buffer,
+                            staging.memory, &mapped, error) &&
+              vkAllocateCommandBuffers(s.device, &command_info, &command) == VK_SUCCESS &&
+              vkCreateSampler(s.device, &sampler, nullptr, &texture.sampler) == VK_SUCCESS;
+    if (ok) {
+        std::memcpy(mapped, rgba, static_cast<std::size_t>(bytes));
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(command, &begin);
+        transition_image(command, image.image, image.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        VkBufferImageCopy region{};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1u;
+        region.imageExtent = {width, height, 1u};
+        vkCmdCopyBufferToImage(command, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &region);
+        transition_image(command, image.image, image.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                         VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        vkEndCommandBuffer(command);
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.commandBufferCount = 1u;
+        submit.pCommandBuffers = &command;
+        ok = vkQueueSubmit(s.queue, 1u, &submit, VK_NULL_HANDLE) == VK_SUCCESS && vkQueueWaitIdle(s.queue) == VK_SUCCESS;
+    }
+    if (command != VK_NULL_HANDLE) vkFreeCommandBuffers(s.device, s.pool, 1u, &command);
+    if (staging.buffer) vkDestroyBuffer(s.device, staging.buffer, nullptr);
+    if (staging.memory) vkFreeMemory(s.device, staging.memory, nullptr);
+    texture.image = image.image;
+    texture.memory = image.memory;
+    texture.view = image.view;
+    if (!ok) {
+        ge_gpu_backend_destroy_ui_texture(texture);
+        return false;
+    }
+    return true;
+}
+
+void ge_gpu_backend_destroy_ui_texture(GeVulkanUiTexture &texture) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (s.device != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(s.device);
+        if (texture.sampler) vkDestroySampler(s.device, texture.sampler, nullptr);
+        if (texture.view) vkDestroyImageView(s.device, texture.view, nullptr);
+        if (texture.image) vkDestroyImage(s.device, texture.image, nullptr);
+        if (texture.memory) vkFreeMemory(s.device, texture.memory, nullptr);
+    }
+    texture = GeVulkanUiTexture{};
+}
 const std::string &ge_gpu_backend_device_name() noexcept { return g_device_name; }
 std::uint32_t ge_gpu_backend_owned_framebuffer() noexcept {
     const VulkanState &s = state();

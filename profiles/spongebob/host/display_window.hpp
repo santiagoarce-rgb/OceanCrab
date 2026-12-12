@@ -19,6 +19,8 @@ void display_window_redraw();
 void display_window_present(psprecomp::Runtime &runtime, std::uint32_t frame_buffer,
                             std::uint32_t buffer_width, std::uint32_t pixel_format,
                             std::uint32_t width, std::uint32_t height);
+// The GE backend presents this frame itself (ge_gpu_backend_presents_directly()).
+void display_window_present_gpu();
 void display_window_present_rgba(std::span<const std::byte> rgba, std::uint32_t width,
                                  std::uint32_t height);
 void display_window_shutdown();

@@ -81,25 +81,19 @@ std::string describe(const DrawInfo &d) {
     return text;
 }
 
-// --- UI-side preview texture (SDL_Renderer) ---------------------------------
-SDL_Texture *g_sdl_preview = nullptr;
-std::uint64_t g_sdl_version = 0u;
+// --- UI-side preview texture (the menu's renderer) ---------------------------
+std::uint64_t g_ui_preview = 0u;  // ImTextureID
+std::uint64_t g_ui_version = 0u;
 
 void sync_preview_texture() {
     std::lock_guard lock(g_mutex);
-    if (g_sdl_version == g_preview_version) return;
-    g_sdl_version = g_preview_version;
-    if (g_sdl_preview != nullptr) SDL_DestroyTexture(g_sdl_preview);
-    g_sdl_preview = nullptr;
-    SDL_Renderer *renderer = menu_renderer();
-    if (renderer == nullptr || g_preview_rgba.empty()) return;
-    // ABGR8888 on little endian = bytes R, G, B, A.
-    g_sdl_preview = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
-                                      static_cast<int>(g_preview_w), static_cast<int>(g_preview_h));
-    if (g_sdl_preview == nullptr) return;
-    SDL_SetTextureBlendMode(g_sdl_preview, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(g_sdl_preview, SDL_ScaleModeNearest);
-    SDL_UpdateTexture(g_sdl_preview, nullptr, g_preview_rgba.data(), static_cast<int>(g_preview_w * 4u));
+    if (g_ui_version == g_preview_version) return;
+    g_ui_version = g_preview_version;
+    menu_texture_destroy(g_ui_preview);
+    g_ui_preview = 0u;
+    if (g_preview_rgba.empty()) return;
+    g_ui_preview = menu_texture_create(reinterpret_cast<const std::uint8_t *>(g_preview_rgba.data()), g_preview_w,
+                                       g_preview_h);
 }
 
 void dump_selected(const DrawInfo &info) {
@@ -326,7 +320,7 @@ void window(bool *open) {
             std::lock_guard lock(g_mutex);
             preview_matches = g_preview_key == g_selected;
         }
-        if (g_sdl_preview != nullptr && preview_matches) {
+        if (g_ui_preview != 0u && preview_matches) {
             const float scale = std::min(180.0f / static_cast<float>(g_preview_h),
                                          240.0f / static_cast<float>(g_preview_w));
             const ImVec2 size(static_cast<float>(g_preview_w) * scale, static_cast<float>(g_preview_h) * scale);
@@ -339,7 +333,7 @@ void window(bool *open) {
                                       ImVec2(p.x + std::min(x + 8.0f, size.x), p.y + std::min(y + 8.0f, size.y)),
                                       ((static_cast<int>(x / 8.0f) + static_cast<int>(y / 8.0f)) & 1)
                                           ? IM_COL32(90, 90, 90, 255) : IM_COL32(140, 140, 140, 255));
-            ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(g_sdl_preview)), size);
+            ImGui::Image(static_cast<ImTextureID>(g_ui_preview), size);
             ImGui::SameLine();
         } else {
             ImGui::TextDisabled("(waiting for a draw to decode the preview)");

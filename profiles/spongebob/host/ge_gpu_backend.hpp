@@ -416,7 +416,20 @@ void ge_gpu_backend_display_logical_size(std::uint32_t &width, std::uint32_t &he
 [[nodiscard]] bool ge_gpu_backend_copy_game_frame_rgba(
     std::span<std::byte> destination) noexcept;
 
+// True when the backend shows frames in the window itself (a Vulkan window):
+// no readback; the window calls ge_gpu_backend_present_window instead.
 [[nodiscard]] bool ge_gpu_backend_presents_directly() noexcept;
+// Show the displayed target (or the last CPU frame) scaled to the window, with
+// overlay (the menu) drawn over it in the swapchain pass; overlay receives a
+// VkCommandBuffer. shot_path: also save the window to that BMP. False when the
+// backend does not present directly.
+bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const char *shot_path) noexcept;
+// A frame the CPU made (guest VRAM before the GE drew): shown until the next GE frame.
+void ge_gpu_backend_window_cpu_frame(const std::uint8_t *rgba, std::uint32_t width, std::uint32_t height,
+                                     std::uint32_t pitch) noexcept;
+// Give the window back (to the SDL renderer, or before destroying it).
+void ge_gpu_backend_stop_presenting() noexcept;
+void ge_gpu_backend_wait_idle() noexcept;
 // Name of the Vulkan device in use (empty before init).
 const std::string &ge_gpu_backend_device_name() noexcept;
 

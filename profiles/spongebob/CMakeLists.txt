@@ -87,8 +87,8 @@ target_compile_definitions(SpongeBobNative PRIVATE SPONGEBOB_VULKAN_GE_BACKEND=1
 target_link_libraries(SpongeBobNative PRIVATE
     ${SPONGEBOB_SDL2} ${SPONGEBOB_VULKAN} Threads::Threads)
 
-# Dear ImGui (MIT) for the F1 enhancements menu, drawn with the SDL2 +
-# SDL_Renderer backends on top of the presented frame. Pinned tag.
+# Dear ImGui (MIT) for the F1 enhancements menu, drawn with the SDL_Renderer or
+# (when the GE backend presents to the window) Vulkan backend. Pinned tag.
 include(FetchContent)
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -104,7 +104,10 @@ add_library(spongebob_imgui STATIC
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp)
 target_include_directories(spongebob_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(spongebob_imgui PUBLIC ${SPONGEBOB_SDL2})
-target_link_libraries(SpongeBobNative PRIVATE spongebob_imgui)
+# Its own library: the launcher shares spongebob_imgui and needs no Vulkan.
+add_library(spongebob_imgui_vulkan STATIC ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+target_link_libraries(spongebob_imgui_vulkan PUBLIC spongebob_imgui ${SPONGEBOB_VULKAN})
+target_link_libraries(SpongeBobNative PRIVATE spongebob_imgui spongebob_imgui_vulkan)
 
 # Compile ge.vert/ge.frag to SPIR-V with glslangValidator and embed them as
 # a generated header (ge_spv.hpp) that ge_gpu_backend_vulkan.cpp includes.

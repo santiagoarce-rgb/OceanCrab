@@ -1806,6 +1806,16 @@ void present_display_frame(psprecomp::Runtime &rt) {
             ProfileScope scope(frame_profile.finish_ns);
             (void)ge_gpu_backend_finish_color_frame(vblank);
         }
+        if (ge_gpu_backend_presents_directly()) {
+            // The GPU blits the frame to the window; until the GE drew one,
+            // guest VRAM goes through the CPU path below.
+            if (ge_gpu_backend_had_frame()) {
+                ProfileScope scope(frame_profile.present_ns);
+                display_window_present_gpu();
+                ge_gpu_backend_mark_window_presented();
+                return;
+            }
+        }
         const GeGpuBackendReport report = ge_gpu_backend_report();
         const std::span<const std::byte> rgba = ge_gpu_backend_game_frame_rgba();
         if (!rgba.empty() && report.offscreen_width != 0u && report.offscreen_height != 0u) {

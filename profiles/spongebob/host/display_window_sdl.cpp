@@ -10,6 +10,7 @@
 #include "spongebob_texture_inspector.hpp"
 
 #include <SDL.h>
+#include <SDL_vulkan.h>
 
 #include <algorithm>
 #include <atomic>
@@ -42,6 +43,12 @@ std::atomic<int> g_wheel{0};
 std::atomic<std::int32_t> g_mouse_dx{0};
 std::atomic<std::int32_t> g_mouse_dy{0};
 std::mutex g_sdl_mutex;
+// Vulkan window: the GE backend presents to it (blit + menu on the GPU), so no
+// frame is read back and uploaded again. g_vulkan_window = made for that;
+// g_vulkan_present = the backend took it (otherwise SDL renders as before).
+bool g_vulkan_window{};
+bool g_vulkan_present{};
+bool g_gpu_present_pending{};
 
 constexpr std::uint32_t kPspSelect = 0x000001u;
 constexpr std::uint32_t kPspStart = 0x000008u;
@@ -198,7 +205,32 @@ std::uint32_t bytes_per_pixel(std::uint32_t format) { return format == 3u ? 4u :
 
 void compose_and_present();
 
+// PSPRECOMP_WINDOW_SHOT=<file.bmp>: save the composed window (game + menu)
+// once, at the 600th presented window frame (PSPRECOMP_WINDOW_SHOT_AT=<n>
+// changes it). Lets headless runs check the F1 menu.
+const char *window_shot_now() {
+    static int presented = 0;
+    static const int shot_at = [] {
+        const char *at = std::getenv("PSPRECOMP_WINDOW_SHOT_AT");
+        return at != nullptr ? std::atoi(at) : 600;
+    }();
+    const char *shot = std::getenv("PSPRECOMP_WINDOW_SHOT");
+    return shot != nullptr && ++presented == shot_at ? shot : nullptr;
+}
+
+void present_vulkan() {
+    const bool menu = menu_build();
+    ge_gpu_backend_present_window(menu ? menu_draw_vulkan : nullptr, window_shot_now());
+}
+
 void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, int pitch) {
+    if (g_vulkan_present && pixels != nullptr && width != 0u && height != 0u) {
+        ge_gpu_backend_window_cpu_frame(static_cast<const std::uint8_t *>(pixels), width, height,
+                                        static_cast<std::uint32_t>(pitch));
+        texinspect::end_frame();
+        present_vulkan();
+        return;
+    }
     if (g_renderer == nullptr || width == 0u || height == 0u || pixels == nullptr) return;
     if (g_texture == nullptr || g_texture_width != width || g_texture_height != height) {
         if (g_texture != nullptr) SDL_DestroyTexture(g_texture);
@@ -217,6 +249,10 @@ void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, in
 
 // Draw the current game texture (letterboxed) and the menu, then present.
 void compose_and_present() {
+    if (g_vulkan_present) {
+        present_vulkan();
+        return;
+    }
     if (g_renderer == nullptr) return;
     SDL_RenderClear(g_renderer);
     // Honour Display.AspectRatio / IntegerScale (the image used to be stretched).
@@ -230,15 +266,7 @@ void compose_and_present() {
     const SDL_Rect destination{rect.x, rect.y, rect.width, rect.height};
     if (g_texture != nullptr) SDL_RenderCopy(g_renderer, g_texture, nullptr, rect.width > 0 ? &destination : nullptr);
     menu_render();
-    // PSPRECOMP_WINDOW_SHOT=<file.bmp>: save the composed window (game + menu)
-    // once, at the 600th presented window frame (PSPRECOMP_WINDOW_SHOT_AT=<n>
-    // changes it). Lets headless runs check the F1 menu.
-    static int presented = 0;
-    static const int shot_at = [] {
-        const char *at = std::getenv("PSPRECOMP_WINDOW_SHOT_AT");
-        return at != nullptr ? std::atoi(at) : 600;
-    }();
-    if (const char *shot = std::getenv("PSPRECOMP_WINDOW_SHOT"); shot != nullptr && ++presented == shot_at) {
+    if (const char *shot = window_shot_now()) {
         if (SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, output_width, output_height, 32,
                                                                   SDL_PIXELFORMAT_ARGB8888)) {
             if (SDL_RenderReadPixels(g_renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, surface->pixels,
@@ -273,6 +301,47 @@ void present_pending_frame() {
 
 }  // namespace
 
+namespace {
+
+// The SDL renderer path: SDL scales the frame and draws the menu.
+bool create_sdl_renderer() {
+    // An accelerated renderer scales the game's image and draws the menu on the
+    // GPU; the software one does both on the CPU, which costs a slow laptop more
+    // than the whole game (about 6 ms a frame for a 1080p window on a Ryzen 4800H).
+    // On KDE Wayland an accelerated renderer once never showed the window, so
+    // there it stays software. PSPRECOMP_SDL_RENDERER=software|accelerated decides.
+    const char *forced = std::getenv("PSPRECOMP_SDL_RENDERER");
+    const char *desktop = std::getenv("XDG_CURRENT_DESKTOP");
+    const bool kde_wayland = desktop != nullptr && std::strstr(desktop, "KDE") != nullptr &&
+                             std::getenv("WAYLAND_DISPLAY") != nullptr;
+    const bool software = forced != nullptr ? std::strcmp(forced, "software") == 0 : kde_wayland;
+    if (!software) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
+    if (g_renderer == nullptr) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
+    if (g_renderer == nullptr) {
+        std::cerr << "[window] SDL_CreateRenderer failed: " << SDL_GetError() << "\n";
+        return false;
+    }
+    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
+    menu_init(g_window, g_renderer);
+    SDL_RenderClear(g_renderer);
+    SDL_RenderPresent(g_renderer);
+    return true;
+}
+
+// Present with Vulkan straight to the window, unless the run is headless
+// (offscreen: no surface), dumps frames (they need the readback), or
+// PSPRECOMP_PRESENT=sdl asks for the SDL renderer.
+bool want_vulkan_window() {
+    const char *present = std::getenv("PSPRECOMP_PRESENT");
+    if (present != nullptr && std::strcmp(present, "sdl") == 0) return false;
+    if (std::getenv("PSPRECOMP_DUMP_FRAME") != nullptr) return false;
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver == nullptr || std::strcmp(driver, "offscreen") == 0 || std::strcmp(driver, "dummy") == 0) return false;
+    return SDL_Vulkan_LoadLibrary(nullptr) == 0;
+}
+
+}  // namespace
+
 void display_window_init() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     if (g_window != nullptr) return;
@@ -289,34 +358,16 @@ void display_window_init() {
     }
     const bool nearest = spongebob_render_configuration().display.upscale_filter == DisplayUpscaleFilter::Nearest;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, nearest ? "0" : "1");
+    g_vulkan_window = want_vulkan_window();
     g_window = SDL_CreateWindow("Ocean Crab - SpongeBob's Truth or Square (F1: menu)",
                                 SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                 480 * scale, 272 * scale,
-                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
+                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | (g_vulkan_window ? SDL_WINDOW_VULKAN : 0u));
     if (g_window == nullptr) {
         std::cerr << "[window] SDL_CreateWindow failed: " << SDL_GetError() << "\n";
         return;
     }
-    // An accelerated renderer scales the game's image and draws the menu on the
-    // GPU; the software one does both on the CPU, which costs a slow laptop more
-    // than the whole game (about 6 ms a frame for a 1080p window on a Ryzen 4800H).
-    // On KDE Wayland an accelerated renderer once never showed the window, so
-    // there it stays software. PSPRECOMP_SDL_RENDERER=software|accelerated decides.
-    const char *forced = std::getenv("PSPRECOMP_SDL_RENDERER");
-    const char *desktop = std::getenv("XDG_CURRENT_DESKTOP");
-    const bool kde_wayland = desktop != nullptr && std::strstr(desktop, "KDE") != nullptr &&
-                             std::getenv("WAYLAND_DISPLAY") != nullptr;
-    const bool software = forced != nullptr ? std::strcmp(forced, "software") == 0 : kde_wayland;
-    if (!software) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
-    if (g_renderer == nullptr) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
-    if (g_renderer == nullptr) {
-        std::cerr << "[window] SDL_CreateRenderer failed: " << SDL_GetError() << "\n";
-        return;
-    }
-    SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
-    menu_init(g_window, g_renderer);
-    SDL_RenderClear(g_renderer);
-    SDL_RenderPresent(g_renderer);
+    if (!g_vulkan_window && !create_sdl_renderer()) return;
     SDL_ShowWindow(g_window);
     SDL_RaiseWindow(g_window);
     pump_events();
@@ -325,7 +376,8 @@ void display_window_init() {
         open_pad(index);
     }
     SDL_RendererInfo info{};
-    const char *renderer_name = SDL_GetRendererInfo(g_renderer, &info) == 0 ? info.name : "unknown";
+    const char *renderer_name = g_renderer == nullptr ? "vulkan"
+                              : SDL_GetRendererInfo(g_renderer, &info) == 0 ? info.name : "unknown";
     std::cerr << "[window] shown " << (480 * scale) << "x" << (272 * scale)
               << " renderer=" << renderer_name << "\n";
     ge_gpu_backend_set_native_window(g_window);
@@ -333,7 +385,30 @@ void display_window_init() {
 
 void display_window_attach_gpu_backend() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
-    if (g_window != nullptr) ge_gpu_backend_set_native_window(g_window);
+    if (g_window == nullptr) return;
+    ge_gpu_backend_set_native_window(g_window);
+    if (!g_vulkan_window || g_vulkan_present || g_renderer != nullptr) return;
+    if (ge_gpu_backend_presents_directly() && menu_init_vulkan(g_window)) {
+        g_vulkan_present = true;
+        std::cerr << "[window] presenting with Vulkan\n";
+        return;
+    }
+    // No swapchain (or no menu on it): SDL renders, as without a Vulkan window.
+    ge_gpu_backend_stop_presenting();
+    std::cerr << "[window] presenting through SDL\n";
+    create_sdl_renderer();
+}
+
+void display_window_present_gpu() {
+    std::lock_guard<std::mutex> guard(g_sdl_mutex);
+    if (!g_vulkan_present || g_closed) return;
+    // Like CPU frames: Wayland wants the window's thread.
+    if (std::this_thread::get_id() != g_window_thread) {
+        g_gpu_present_pending = true;
+        return;
+    }
+    texinspect::end_frame();
+    present_vulkan();
 }
 
 bool display_window_profile_key_pressed() {
@@ -361,6 +436,11 @@ void display_window_redraw() {
 void display_window_pump() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     present_pending_frame();
+    if (g_gpu_present_pending && std::this_thread::get_id() == g_window_thread) {
+        g_gpu_present_pending = false;
+        texinspect::end_frame();
+        present_vulkan();
+    }
     pump_events();
 }
 
@@ -402,6 +482,8 @@ void display_window_shutdown() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     close_pads();
     menu_shutdown();
+    ge_gpu_backend_stop_presenting();  // the surface goes before its window
+    g_vulkan_present = false;
     if (g_texture != nullptr) {
         SDL_DestroyTexture(g_texture);
         g_texture = nullptr;

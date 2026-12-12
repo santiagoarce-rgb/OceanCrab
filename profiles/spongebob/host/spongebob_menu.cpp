@@ -15,6 +15,10 @@
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
 #include <imgui_impl_sdlrenderer2.h>
+#include <imgui_impl_vulkan.h>
+
+#include "ge_vulkan_ui.hpp"
+#include <unordered_map>
 
 #include <algorithm>
 #include <array>
@@ -29,6 +33,8 @@ namespace {
 SDL_Window *g_window{};
 SDL_Renderer *g_renderer{};
 SDL_Texture *g_game_texture{};
+bool g_vulkan{};  // ImGui draws with Vulkan in the GE backend's swapchain pass
+std::unordered_map<std::uint64_t, GeVulkanUiTexture> g_ui_textures;
 bool g_ready{};
 bool g_open{};
 bool g_quit{};
@@ -537,12 +543,48 @@ void draw_menu_bar() {
 
 }  // namespace
 
+void menu_start(SDL_Window *window);
+
 void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
     if (g_ready || window == nullptr || renderer == nullptr) return;
-    g_window = window;
     g_renderer = renderer;
-    IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer2_Init(renderer);
+    menu_start(window);
+}
+
+bool menu_init_vulkan(SDL_Window *window) {
+    GeVulkanUi ui{};
+    if (g_ready || window == nullptr || !ge_gpu_backend_vulkan_ui(ui)) return false;
+    ImGui::CreateContext();
+    ImGui_ImplVulkan_InitInfo info{};
+    info.ApiVersion = VK_API_VERSION_1_0;
+    info.Instance = ui.instance;
+    info.PhysicalDevice = ui.physical_device;
+    info.Device = ui.device;
+    info.QueueFamily = ui.queue_family;
+    info.Queue = ui.queue;
+    info.RenderPass = ui.render_pass;
+    info.MinImageCount = 2u;
+    info.ImageCount = ui.image_count;  // >= frames in flight + 1: vertex buffers are reused
+    info.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    info.DescriptorPoolSize = 64u;
+    ImGui_ImplSDL2_InitForVulkan(window);
+    if (!ImGui_ImplVulkan_Init(&info)) {
+        ImGui_ImplSDL2_Shutdown();
+        ImGui::DestroyContext();
+        return false;
+    }
+    g_vulkan = true;
+    menu_start(window);
+    return true;
+}
+
+// Shared by both backends, once the ImGui context and backends exist.
+void menu_start(SDL_Window *window) {
+    g_window = window;
+    IMGUI_CHECKVERSION();
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;  // our settings live in SpongebobNative.ini
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
@@ -551,8 +593,6 @@ void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
     style.WindowRounding = 6.0f;
     style.FrameRounding = 4.0f;
     style.PopupRounding = 6.0f;
-    ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
-    ImGui_ImplSDLRenderer2_Init(renderer);
     const RenderingConfiguration &r = spongebob_render_configuration().rendering;
     g_startup = {r.internal_resolution_mode, r.internal_scale, r.msaa, r.anisotropic_filtering};
     game_control().pause_with_menu = spongebob_render_configuration().timing.pause_when_menu_open;
@@ -581,7 +621,12 @@ void menu_init(SDL_Window *window, SDL_Renderer *renderer) {
 
 void menu_shutdown() {
     if (!g_ready) return;
-    ImGui_ImplSDLRenderer2_Shutdown();
+    if (g_vulkan) {
+        ge_gpu_backend_wait_idle();
+        ImGui_ImplVulkan_Shutdown();
+    } else {
+        ImGui_ImplSDLRenderer2_Shutdown();
+    }
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
     g_ready = false;
@@ -640,8 +685,19 @@ void menu_handle_event(const SDL_Event &event) {
 }
 
 void menu_render() {
-    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty())) return;
-    ImGui_ImplSDLRenderer2_NewFrame();
+    if (!g_vulkan && menu_build()) ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), g_renderer);
+}
+
+void menu_draw_vulkan(void *command_buffer) {
+    if (g_vulkan) ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), static_cast<VkCommandBuffer>(command_buffer));
+}
+
+bool menu_build() {
+    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty())) return false;
+    if (g_vulkan)
+        ImGui_ImplVulkan_NewFrame();
+    else
+        ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
     if (g_open) draw_menu_bar();
@@ -667,14 +723,47 @@ void menu_render() {
     g_controls_drawn = false;
     if (g_colors_unsaved && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) save_colors();
     ImGui::Render();
-    ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), g_renderer);
+    return true;
 }
 
 bool menu_open() { return g_ready && g_open; }
 
 bool menu_quit_requested() { return g_quit; }
 
-SDL_Renderer *menu_renderer() { return g_renderer; }
+std::uint64_t menu_texture_create(const std::uint8_t *rgba, std::uint32_t width, std::uint32_t height) {
+    if (!g_ready || rgba == nullptr || width == 0u || height == 0u) return 0u;
+    if (g_vulkan) {
+        GeVulkanUiTexture texture{};
+        if (!ge_gpu_backend_create_ui_texture(rgba, width, height, texture)) return 0u;
+        const VkDescriptorSet set =
+            ImGui_ImplVulkan_AddTexture(texture.sampler, texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(set));
+        g_ui_textures[id] = texture;
+        return id;
+    }
+    // ABGR8888 on little endian = bytes R, G, B, A.
+    SDL_Texture *texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC,
+                                             static_cast<int>(width), static_cast<int>(height));
+    if (texture == nullptr) return 0u;
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
+    SDL_UpdateTexture(texture, nullptr, rgba, static_cast<int>(width * 4u));
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(texture));
+}
+
+void menu_texture_destroy(std::uint64_t texture) {
+    if (texture == 0u) return;
+    if (g_vulkan) {
+        const auto found = g_ui_textures.find(texture);
+        if (found == g_ui_textures.end()) return;
+        ge_gpu_backend_wait_idle();
+        ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(static_cast<std::uintptr_t>(texture)));
+        ge_gpu_backend_destroy_ui_texture(found->second);
+        g_ui_textures.erase(found);
+        return;
+    }
+    SDL_DestroyTexture(reinterpret_cast<SDL_Texture *>(static_cast<std::uintptr_t>(texture)));
+}
 
 void menu_set_game_texture(SDL_Texture *texture) {
     g_game_texture = texture;

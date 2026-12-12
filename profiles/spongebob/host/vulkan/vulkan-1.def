@@ -1,6 +1,7 @@
-; The Vulkan functions ge_gpu_backend_vulkan.cpp calls.
+; The Vulkan functions the engine calls (GE backend, presenter, ImGui's Vulkan backend).
 LIBRARY vulkan-1.dll
 EXPORTS
+    vkAcquireNextImageKHR
     vkAllocateCommandBuffers
     vkAllocateDescriptorSets
     vkAllocateMemory
@@ -12,6 +13,7 @@ EXPORTS
     vkCmdBindIndexBuffer
     vkCmdBindPipeline
     vkCmdBindVertexBuffers
+    vkCmdBlitImage
     vkCmdClearAttachments
     vkCmdClearColorImage
     vkCmdClearDepthStencilImage
@@ -22,6 +24,7 @@ EXPORTS
     vkCmdDrawIndexed
     vkCmdEndRenderPass
     vkCmdPipelineBarrier
+    vkCmdPushConstants
     vkCmdResetQueryPool
     vkCmdSetBlendConstants
     vkCmdSetScissor
@@ -42,7 +45,9 @@ EXPORTS
     vkCreateQueryPool
     vkCreateRenderPass
     vkCreateSampler
+    vkCreateSemaphore
     vkCreateShaderModule
+    vkCreateSwapchainKHR
     vkDestroyBuffer
     vkDestroyCommandPool
     vkDestroyDescriptorPool
@@ -58,10 +63,15 @@ EXPORTS
     vkDestroyQueryPool
     vkDestroyRenderPass
     vkDestroySampler
+    vkDestroySemaphore
     vkDestroyShaderModule
+    vkDestroySurfaceKHR
+    vkDestroySwapchainKHR
     vkDeviceWaitIdle
     vkEndCommandBuffer
+    vkEnumerateDeviceExtensionProperties
     vkEnumeratePhysicalDevices
+    vkFlushMappedMemoryRanges
     vkFreeCommandBuffers
     vkFreeDescriptorSets
     vkFreeMemory
@@ -73,12 +83,19 @@ EXPORTS
     vkGetPhysicalDeviceMemoryProperties
     vkGetPhysicalDeviceProperties
     vkGetPhysicalDeviceQueueFamilyProperties
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+    vkGetPhysicalDeviceSurfaceFormatsKHR
+    vkGetPhysicalDeviceSurfacePresentModesKHR
+    vkGetPhysicalDeviceSurfaceSupportKHR
     vkGetQueryPoolResults
+    vkGetSwapchainImagesKHR
     vkInvalidateMappedMemoryRanges
     vkMapMemory
+    vkQueuePresentKHR
     vkQueueSubmit
     vkQueueWaitIdle
     vkResetCommandBuffer
+    vkResetCommandPool
     vkResetFences
     vkUnmapMemory
     vkUpdateDescriptorSets
