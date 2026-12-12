@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Faster
+- **The picture goes straight from the GPU to the window** (Vulkan), instead of being copied to the CPU and back. Before, the window scaled every frame and drew the menu on the CPU, which cost a slow laptop more than the whole game. At 1080p on a 2-core laptop with integrated graphics, a frame now takes 2.9 ms instead of 9.0.
+- Less CPU on 2-core laptops (one vertex helper thread instead of three), so they run cooler and keep their clock speed.
+- The stats overlay (F1 › Developer) shows the GPU time of each frame.
+
 ## 0.11.1 — room codes
 
 Online co-op needs this same version on both computers: 0.11.0 and 0.11.1 cannot play together.

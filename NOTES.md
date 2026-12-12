@@ -956,5 +956,31 @@ Otros pendientes:
   la imagen y dibuja el menú con la CPU (cuesta según el tamaño de la ventana, no la resolución interna).
 - Arreglo (`display_window_sdl.cpp`): renderizador acelerado (sale `opengl`), software solo en KDE Wayland (el bug viejo de la
   ventana invisible) o con `PSPRECOMP_SDL_RENDERER=software`. Mismo caso: present 1.7 ms, cuadro 5.1 ms (−43 %).
-- Falta: probarlo en ventana real (niri en las dos laptops, KDE) y, más adelante, presentar directo desde Vulkan (swapchain)
-  para quitar también la copia GPU→CPU (~1.2 ms) y la subida de la textura.
+- Siguió (2026-12-12), todo en la misma escena (1080p, Vega integrada, 2 núcleos), ms por cuadro:
+  | Cambio | Cuadro | Nota |
+  |---|---|---|
+  | Antes (renderer software de SDL) | 9.0 | present 5.7 |
+  | Renderer acelerado | 5.1 | present 1.7 |
+  | La ventana sube directo del buffer de readback (`frame_view`), sin copiarlo a un vector | 4.1 | vulkan 1.2 → 0.3 |
+  | **Presentar con Vulkan** (swapchain, blit + ImGui Vulkan) | **2.9** | gpu 2.0 → 1.3 |
+- Presentador (`ge_gpu_backend_vulkan.cpp`, `struct Presenter`): la ventana se crea con `SDL_WINDOW_VULKAN` salvo offscreen,
+  `PSPRECOMP_DUMP_FRAME` o `PSPRECOMP_PRESENT=sdl`; el backend crea superficie + swapchain (prefiere la GPU que puede presentar),
+  y `ge_gpu_backend_present_window` hace clear + blit del target mostrado (o del cuadro de CPU antes de que el GE dibuje) + el
+  menú en un render pass + present. Si algo falla vuelve solo a SDL (probado: sin capas de validación el backend cae a software
+  y la ventana sigue con SDL). VSync → FIFO; si no, MAILBOX/IMMEDIATE. Las capturas (`PSPRECOMP_WINDOW_SHOT`) leen el swapchain.
+  Las texturas de vista previa del menú van por `menu_texture_create` (sirve a los dos backends de ImGui).
+- **Probar la ruta Vulkan sin tocar el escritorio:** `gamescope --backend headless -W 1920 -H 1080 -- env -u WAYLAND_DISPLAY
+  SDL_VIDEODRIVER=x11 ...` (offscreen no tiene superficie Vulkan). No hay `vulkan-validation-layers` instalado (requiere sudo).
+- Medición de GPU: timestamps por cuadro → `gpu` en `PSPRECOMP_FRAME_PROFILE` y en el overlay. La escena pinta 11.4 M
+  fragmentos por cuadro (5.5× la pantalla); quitar el `discard` o usar D16 no cambió nada: es relleno real.
+- Hilos de vértices: con ≤ 4 hilos de hardware, 1 ayudante (a 60 fps: 52 % de un núcleo contra 63 % con 3, mismo rendimiento).
+  La espera activa (4000 `pause`) no era el costo; lo eran los despertares de 3 hilos.
+- **Reloj HPET:** esta laptop usa `hpet` (`/sys/devices/system/clocksource/clocksource0/current_clocksource`): cada
+  `steady_clock::now()` cuesta 1.2 µs. `ProfileScope` leía el reloj por dibujo aun con el perfil apagado (arreglado). Ojo: con
+  `PSPRECOMP_FRAME_PROFILE` encendido los números de esta máquina incluyen ese costo.
+- `execute_ge_list` leía cada comando con `load32` (4 `load8`, cada uno resuelve la dirección); ahora lee del `raw_pointer`.
+- `-O1` (lo que usa el launcher) contra `-O2`: el código del juego tarda 12 % más (1.27 vs 1.13 ms). No vale el doble de
+  compilación en una laptop lenta.
+- Perfil de muestreo sin `perf`: `eu-stack -p <pid> -1 -n 8` en bucle. Hilo principal: ~50 % código traducido, ~35 % GE/host.
+- Hallazgo aparte: la opción MSAA del menú no hace nada (el backend Vulkan no la usa).
+- Falta: probar la ruta Vulkan en ventanas reales (niri en la HP, KDE, Windows) antes de 0.12.0.

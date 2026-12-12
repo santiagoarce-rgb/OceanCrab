@@ -154,7 +154,7 @@ que marcarlos así.
   `~/.local/share/oceancrab/memstick`; con `PSPRECOMP_INPUT_*` o `SIMULATE_BUTTON` **no hay tarjeta** salvo que se indique
   (guardar cambia lo que ve una grabación). **En pruebas usar una carpeta del scratchpad, nunca la del usuario.**
 - `PSPRECOMP_VERBOSE` — trazas por frame/cambio de hilo (`[thread] switch`, `[ge] enqueue`…), apagadas por defecto (~100 líneas/frame).
-- `PSPRECOMP_FRAME_PROFILE` — ms por frame: juego / listas GE / Vulkan+copia / presentar / sueño del pacing (+ comandos GE). Con `PSPRECOMP_GE_PHASE_DIAG` desglosa las listas GE. **Primer recurso para rendimiento** (no hay `perf` instalado).
+- `PSPRECOMP_FRAME_PROFILE` — ms por frame: juego / listas GE / Vulkan+copia / presentar / sueño del pacing / tiempo de GPU (+ comandos GE). Con `PSPRECOMP_GE_PHASE_DIAG` desglosa las listas GE. **Primer recurso para rendimiento** (no hay `perf` instalado).
 - `PSPRECOMP_GE_LIST_DIAG` — histograma de opcodes GE, END que enlazan, FINISH+END y flujo de control de una lista.
 - `PSPRECOMP_INPUT_RECORD=<file>` / `PSPRECOMP_INPUT_REPLAY=<file>` — graba cada lectura del control en una partida real y la
   reproduce en headless. **El juego es determinista** (verificado: grabación con pacing = reproducción sin pacing, posiciones
@@ -162,7 +162,10 @@ que marcarlos así.
 - `PSPRECOMP_FRAME_RATE=30|60|60@<frame>` — límite del motor (`[Timing] FrameRate`, F1 › Game): 60 (default) o el original de
   38.5 fps. **Las grabaciones `INPUT_REPLAY` anteriores al 2026-12-10 (p. ej. `hasta_nivel9.bin`) necesitan `30`**, o
   `60@2700` para pasar a 60 al terminar.
-- `PSPRECOMP_GE_VERTEX_WORKERS=<n>` — hilos que decodifican vértices (default 3; 0 = en el hilo principal).
+- `PSPRECOMP_GE_VERTEX_WORKERS=<n>` — hilos que decodifican vértices (default 3, o 1 con ≤ 4 hilos de hardware; 0 = en el hilo principal).
+- `PSPRECOMP_PRESENT=sdl` — no presentar con Vulkan (por defecto la ventana es Vulkan y el backend hace blit + menú en el
+  swapchain; offscreen y `PSPRECOMP_DUMP_FRAME` usan SDL). `PSPRECOMP_SDL_RENDERER=software|accelerated` elige el renderer de
+  SDL en ese caso. **Probar la ruta Vulkan en headless:** `gamescope --backend headless -- env -u WAYLAND_DISPLAY SDL_VIDEODRIVER=x11 ...`.
 - `PSPRECOMP_NO_FRAME_PACING` — sin límite a tiempo real (**usar en pruebas headless**, van ~1.7× más rápido);
   `PSPRECOMP_PACE_DIAG` — imprime la razón tiempo virtual / reloj real.
 - `PSPRECOMP_GE_UNSUPPORTED_DIAG` — trabajo del GE que el renderer descarta (incluye puntos/líneas que no llegan a Vulkan).
