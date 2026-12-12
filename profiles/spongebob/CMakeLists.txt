@@ -133,7 +133,7 @@ target_include_directories(SpongeBobNative BEFORE PRIVATE ${CMAKE_CURRENT_BINARY
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
 
-set(OCEANCRAB_VERSION "0.11.1")
+set(OCEANCRAB_VERSION "0.12.0")
 # Online co-op's room codes (server/rooms). Empty = the project's server; "off" = join by address only.
 set(OCEANCRAB_ROOM_SERVER "" CACHE STRING "Room server for online co-op codes (empty: the project's; off: none)")
 set(oceancrab_room_server "${OCEANCRAB_ROOM_SERVER}")

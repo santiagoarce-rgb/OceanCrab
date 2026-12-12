@@ -1,15 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — faster on laptops
+
+Online co-op needs this same version on both computers: 0.12.0 cannot play with 0.11.x.
 
 ### New
 - **Anti-aliasing (MSAA) works:** the option in *Settings › Graphics* used to do nothing. 2x, 4x and 8x now smooth the edges (after a restart). It is off by default, since it costs a slow GPU a lot at high resolution; if you had picked a value before, it now applies.
 
 ### Fixed
-- **Long co-op sessions no longer crash.** Every level loaded with player 2 lost about 230 KB of the game's memory, so after a few levels the game ran out (it crashed when opening the pause menu, for example). Player 2 is now freed with its level. Online co-op needs 0.12.0 on both computers.
+- **Long co-op sessions no longer crash.** Every level loaded with player 2 lost about 230 KB of the game's memory, so after a few levels the game ran out (it crashed when opening the pause menu, for example). Player 2 is now freed with its level.
 
 ### Faster
-- **The picture goes straight from the GPU to the window** (Vulkan), instead of being copied to the CPU and back. Before, the window scaled every frame and drew the menu on the CPU, which cost a slow laptop more than the whole game. At 1080p on a 2-core laptop with integrated graphics, a frame now takes 2.9 ms instead of 9.0.
+- **The picture goes straight from the GPU to the window** (Vulkan), instead of being copied to the CPU and back. Before, the window scaled every frame and drew the menu on the CPU, which cost a slow laptop more than the whole game. Measured at 1080p on integrated graphics, limited to 2 CPU cores: a frame now takes 2.6 ms instead of 9.0.
 - Less CPU on 2-core laptops (one vertex helper thread instead of three), so they run cooler and keep their clock speed.
 - The stats overlay (F1 › Developer) shows the GPU time of each frame.
 
