@@ -1009,3 +1009,33 @@ Otros pendientes:
 - Pantalla ancha: la PSP ya es 16:9 (480×272); en un monitor 16:9 no hay nada que ensanchar. `[Widescreen]` es herencia de VCS
   sin efecto. Para ultrawide habría que ensanchar proyección, targets y el recorte de objetos del juego: pendiente.
 
+
+## 2026-12-12 (2) — compilación del launcher: units de 16 KB y caché por unit
+
+Pedido: la primera compilación tarda ~90 min en la HP (Pentium 6405U); Dusklight "tarda 5". Dusklight es una
+decompilación (C++ escrito a mano, binario precompilado): no compila el juego en la PC del jugador. Nosotros no podemos
+repartir nada derivado del EBOOT, así que hay que compilar ahí; lo que sí se puede es compilar menos y mejor.
+
+- **Por qué tardaba:** cada unit es UNA función C++ (`switch` + `goto`, ~70 000 líneas con el corte de 0x20000). Con
+  `-ftime-trace` sobre la unit 3 (92 s a `-O1`, 7 s a `-O0`): 69 s en el backend, sobre todo *Control Flow Optimizer*
+  (25 s), *Block Placement* (12 s) y *CodeGen Prepare* (11 s), que escalan muy mal con funciones gigantes. Apagar pases con
+  `-mllvm` solo daba ~20 % (y `-enable-tail-merge=false` sobre units chicas, 6 %: descartado).
+- **El tamaño de unit ya era parámetro de `psp_recomp --auto`** (sin tocar el codegen). CPU total del corpus a `-O1`:
+  0x20000 (21 units) 2 439 s; 0x8000 (81) 1 638 s; **0x4000 (160) 1 589 s**; 0x2000 (318) 1 751 s (las cabeceras se
+  leen por unit). Pico de memoria de la unit más grande: 891 → 379 MB. PCH: solo −10 % por unit, no vale la pena.
+- **El código optimizado corre el doble de rápido:** con `hasta_nivel9.bin`, `game` 6.52 → 3.20 ms/cuadro (launcher `-O1`);
+  el optimizador se rendía con las funciones gigantes. El runtime ya tenía camino rápido para 16384 (`>> 14`).
+- **Cambia el reparto entre hilos:** los cuadros difieren en ~5 % de píxeles (fase de animaciones: peces, agua), porque el
+  yield por spin depende de cuántas veces se vuelve al dispatcher. Jugabilidad igual (Bob en la misma posición, misma
+  salida de `PSPRECOMP_CHEAT_TEST`). Por eso **`kProtocol` 8**: 0.12.0 y 0.12.1 no pueden jugar online juntas.
+- **Caché por unit** (`launcher/setup.cpp`): los `.o` viven en `build/objects/<sha256(identidad del compilador + flags +
+  cabeceras + CPU + nombre + contenido del .cpp)>.o` y sobreviven entre versiones. Antes la clave incluía el hash de
+  `psp_recomp`, que cambia en cada build: **toda actualización recompilaba los 90 min** aunque la traducción fuera idéntica
+  (entre 0.11 y 0.12 no cambió ninguna cabecera ni el codegen). La traducción es determinista (19 s aquí, salida idéntica
+  byte a byte). Una actualización sin cambios en la traducción: traducir + enlazar, 19 s aquí, `.so` idéntica.
+- `kMemoryPerCompile` 1200 → 600 MB; se compila primero lo más grande.
+- Medido con el launcher real (`OCEANCRAB_DATA` en el scratchpad): primera compilación 124 s en esta PC (16 hilos).
+  Simulación con 4 compilaciones a la vez y los tiempos medidos: 10.9 → 6.6 min (61 %), o sea **~55 min en la HP la
+  primera vez**; las actualizaciones siguientes, minutos.
+- El corpus de desarrollo (`profiles/spongebob/generated`) también pasó a 0x4000 (`generated_units.hpp` cambia).
+- Pendiente: medir en la HP de verdad. Siguiente paso posible si hace falta más: bajar `-O1` solo en las units frías.

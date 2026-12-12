@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 — faster first build
+
+Online co-op needs this same version on both computers: 0.12.1 cannot play with 0.12.0.
+
+### Faster
+- **Building the game takes about 40 % less time**, and the game's code runs twice as fast. The launcher now cuts the translated code into 160 small pieces instead of 21 huge ones. The compiler handles small pieces far better, and each one needs less than half the memory, so computers with little RAM compile more of them at once. Measured at the same point of a level: 6.5 → 3.1 ms of game code per frame.
+- **Updates no longer compile the whole game again.** Each compiled piece is kept, named after exactly what it was made from, and an update recompiles only the pieces it changes. An update that leaves the game's code alone just links it, which takes seconds. (This version still compiles everything once, since every piece is new.)
+
 ## 0.12.0 — faster on laptops
 
 Online co-op needs this same version on both computers: 0.12.0 cannot play with 0.11.x.
