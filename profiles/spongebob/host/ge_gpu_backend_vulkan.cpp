@@ -186,7 +186,11 @@ struct VulkanState {
     std::vector<UploadVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<Batch> batches;
-    std::vector<std::byte> frame_rgba;
+    // The last finished frame: a view of the mapped readback slot the GPU
+    // copied it to, so the window uploads it without another CPU copy. Valid
+    // until the next finish reuses that slot; had_frame stays once one came.
+    std::span<const std::byte> frame_view;
+    bool had_frame{false};
     std::vector<std::byte> last_texture_rgba;
     std::uint32_t uniform_align{kUniformAlign};
     std::uint32_t target_width{kReferenceWidth};
@@ -1773,7 +1777,8 @@ void shutdown_ge_gpu_backend() noexcept {
     s.vertices.clear();
     s.indices.clear();
     s.batches.clear();
-    s.frame_rgba.clear();
+    s.frame_view = {};
+    s.had_frame = false;
 }
 
 bool ge_gpu_backend_active() noexcept { return state().enabled; }
@@ -2159,6 +2164,9 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         s.slot_pending[k] = false;
     };
     retire_slot(slot);
+    // This frame's readback overwrites the slot of the frame on show; the
+    // window already has that one.
+    s.frame_view = {};
     s.command = s.commands[slot];
     const VkDeviceSize geometry_base = s.geometry_slot_bytes * slot;
     const VkDeviceSize uniform_base = s.uniform_slot_bytes * slot;
@@ -2418,7 +2426,6 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     retire_slot(previous);
     if (previous_ready && s.readback_mapped != nullptr) {
         const std::size_t row = static_cast<std::size_t>(s.target_width) * 4u;
-        s.frame_rgba.resize(row * s.target_height);
         if (!s.readback_coherent) {
             VkMappedMemoryRange range{};
             range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
@@ -2426,9 +2433,10 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
             range.size = VK_WHOLE_SIZE;
             vkInvalidateMappedMemoryRanges(s.device, 1u, &range);
         }
-        std::memcpy(s.frame_rgba.data(),
-                    static_cast<const std::byte *>(s.readback_mapped) + s.readback_slot_bytes * previous,
-                    s.frame_rgba.size());
+        s.frame_view = std::span<const std::byte>(
+            static_cast<const std::byte *>(s.readback_mapped) + s.readback_slot_bytes * previous,
+            row * s.target_height);
+        s.had_frame = true;
         readback = true;
     }
     s.frame_slot = previous;
@@ -2437,7 +2445,7 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     s.report.game_frame_vblank = vblank;
     s.report.offscreen_width = s.target_width;
     s.report.offscreen_height = s.target_height;
-    s.report.game_frame_readback_bytes = readback ? s.frame_rgba.size() : 0u;
+    s.report.game_frame_readback_bytes = readback ? s.frame_view.size() : 0u;
     s.report.presented_framebuffer_target = display_ready ? s.display_framebuffer : 0u;
     s.report.gpu_frame_presented_to_window = false;
     s.vertices.clear();
@@ -2451,8 +2459,8 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
 bool ge_gpu_backend_copy_game_frame_rgba(std::span<std::byte> destination) noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
-    if (s.frame_rgba.empty() || destination.size() < s.frame_rgba.size()) return false;
-    std::memcpy(destination.data(), s.frame_rgba.data(), s.frame_rgba.size());
+    if (s.frame_view.empty() || destination.size() < s.frame_view.size()) return false;
+    std::memcpy(destination.data(), s.frame_view.data(), s.frame_view.size());
     return true;
 }
 bool ge_gpu_backend_presents_directly() noexcept { return false; }
@@ -2463,13 +2471,12 @@ std::uint32_t ge_gpu_backend_owned_framebuffer() noexcept {
 }
 std::uint32_t ge_gpu_backend_display_framebuffer() noexcept { return state().display_framebuffer; }
 std::span<const std::byte> ge_gpu_backend_game_frame_rgba() noexcept {
-    const VulkanState &s = state();
-    return s.frame_rgba.empty() ? std::span<const std::byte>{}
-                                : std::span<const std::byte>(s.frame_rgba.data(), s.frame_rgba.size());
+    return state().frame_view;
 }
 bool ge_gpu_backend_copy_offscreen_rgba(std::span<std::byte> destination) noexcept {
     return ge_gpu_backend_copy_game_frame_rgba(destination);
 }
+bool ge_gpu_backend_had_frame() noexcept { return state().had_frame; }
 void ge_gpu_backend_mark_window_presented() noexcept {
     state().report.gpu_frame_presented_to_window = true;
 }

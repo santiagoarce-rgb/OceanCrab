@@ -424,7 +424,11 @@ const std::string &ge_gpu_backend_device_name() noexcept;
 
 [[nodiscard]] std::uint32_t ge_gpu_backend_display_framebuffer() noexcept;
 
+// The frame the last finish read back: valid until the next finish. Empty
+// when that finish produced none; the window then keeps what it shows.
 [[nodiscard]] std::span<const std::byte> ge_gpu_backend_game_frame_rgba() noexcept;
+// Whether any frame was read back since the backend started.
+[[nodiscard]] bool ge_gpu_backend_had_frame() noexcept;
 
 [[nodiscard]] bool ge_gpu_backend_copy_offscreen_rgba(
     std::span<std::byte> destination) noexcept;

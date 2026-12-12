@@ -1814,6 +1814,10 @@ void present_display_frame(psprecomp::Runtime &rt) {
             ge_gpu_backend_mark_window_presented();
             return;
         }
+        if (ge_gpu_backend_had_frame()) {  // nothing new: show the last frame again
+            display_window_redraw();
+            return;
+        }
     }
     display_window_present(rt, display_state.frame_buffer, display_state.buffer_width,
                            display_state.pixel_format, display_state.width, display_state.height);
