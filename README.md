@@ -13,7 +13,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Status](#status) · [Enhancements](#enhancements) · [Co-op](#co-op) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Controls](#controls) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Screenshots](#screenshots) · [Status](#status) · [Enhancements](#enhancements) · [Co-op](#co-op) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Controls](#controls) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -31,6 +31,15 @@ On Linux, make the AppImage executable first (`chmod +x OceanCrab-x86_64.AppImag
 ```
 
 `--build` and `--play` do the remaining steps from the terminal too.
+
+## Screenshots
+
+| | |
+|:---:|:---:|
+| ![A late level at 1080p and 60 FPS, with the frame statistics overlay](docs/assets/screenshots/level.jpg) | ![Local co-op: two SpongeBobs in one world](docs/assets/screenshots/coop.jpg) |
+| 1080p, 60 FPS | Co-op: two SpongeBobs in one world |
+| ![The F1 menu's graphics settings over SpongeBob's house](docs/assets/screenshots/menu.jpg) | ![The launcher asking for the disc image](docs/assets/screenshots/launcher.png) |
+| The F1 menu | The launcher |
 
 ## Why
 
