@@ -1064,3 +1064,24 @@ compilación; estimado ~55 min contra ~90 de antes).
 Extras chicos: opciones de dificultad (sobre los trucos), saltar logos del inicio, cronómetro/estadísticas.
 Después: mods en Lua (los niveles ya usan Lua; 39 librerías mapeadas), randomizer (entender coleccionables primero),
 3–4 jugadores, ultrawide.
+
+## 2026-12-12 (4) — opinión del usuario sobre la 0.12.1; pendientes para la 0.13
+
+- **Va bien** (probado por el usuario): co-op en línea con códigos de sala, 60 fps estables en HD en la HP, la compilación
+  del launcher es muy rápida y el juego va bien con el menú F1 abierto.
+- **Bug: con los fps originales (`FrameRate = 30`) el juego va lentísimo** en la laptop y en la HP. Aquí no se reproduce:
+  menú y nivel 9 (`hasta_nivel9.bin`) a 38 fps y `speed=1.00x`, tanto con `SDL_VIDEODRIVER=offscreen` como con la ventana
+  Vulkan en `gamescope --backend headless`. Falta saber del usuario: ¿lo cambió en vivo desde F1 › Game o al arrancar?,
+  ¿en co-op en línea?, ¿cámara lenta o tirones?, ¿Linux o Windows?, ¿monitor de más de 60 Hz? Sospechas: cambio en vivo
+  de 60 a 30 (`frame_rate_tick` deja `aged` viejo) o el swapchain FIFO a otra frecuencia.
+- **Pedido nuevo: actualizador en línea** (botón "Buscar actualización"): consultar el último release de GitHub, comparar
+  con la versión propia y bajar `OceanCrab-Setup.exe` / el AppImage. Solo cuando el usuario lo pide o lo activa.
+- **Audio a 30 fps: un tercio perdido → arreglado con preemption por prioridad.** Con `FrameRate = 30` la salida SAS
+  (canal 6) tenía un hueco casi en cada cuadro: 4 351 huecos, 39.5 s de silencio en 120 s del nivel 9 (5.2 s a 60 fps).
+  Causa: el planificador del perfil era FIFO puro y no guardaba la prioridad. El hilo principal (prioridad 32) giraba
+  ~10 ms por cuadro leyendo el reloj (el límite de 26 ms de `CApplication`) y los hilos de audio (14–19) despertaban a
+  tiempo pero no corrían hasta que el principal cediera. Ahora `ThreadRecord::priority` sale de `CreateThread` y
+  `preempt_for_higher_priority` (en el hook de ticks, cada 256 dispatches) le da la CPU al hilo listo de mejor
+  prioridad; el desalojado queda justo detrás. Resultado: 0 huecos a 30 y a 60 fps, velocidad 1.00×, y `hasta_nivel9.bin`
+  da la misma trayectoria que antes (823 muestras idénticas a 30; `60@2700` llega al mismo sitio). Co-op `kProtocol` = 9.
+  La lentitud de 30 fps que vio el usuario sigue sin reproducirse aquí; puede que fuera sobre todo el audio entrecortado.
