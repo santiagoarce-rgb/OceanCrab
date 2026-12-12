@@ -6,10 +6,12 @@
 
 #include "psprecomp/common.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace spongebob {
 namespace {
@@ -59,9 +61,59 @@ std::string world_level_name() {
     return name != nullptr ? std::string(name, strnlen(name, 32u)) : std::string{};
 }
 
+namespace {
+
+// PSPRECOMP_ENGINE_HEAP_DIAG[=<n>]: the engine's own heaps (CMHeapLocal) at every
+// level load: bytes in use, blocks, free bytes and the largest free block.
+// Blocks: +0 magic (0xABCDEF01 in use, 0xABCDEF02 free), +8 size, +0x10 next
+// free. Heap: +0x2C block header size, +0x38 first free block, +0x40 bytes in
+// use, +0x48 blocks in use.
+constexpr std::uint32_t kHeapLocalVtable = 0x08A7CEF8u;
+
+void engine_heap_diag(psprecomp::GuestMemory &mem, std::uint64_t frame) {
+    static std::vector<std::uint32_t> heaps;
+    static std::uint32_t last_player = 0u;
+    // =<n>: also every n frames (fragmentation inside a level).
+    static const std::uint64_t every = std::strtoull(std::getenv("PSPRECOMP_ENGINE_HEAP_DIAG"), nullptr, 0);
+    const std::uint32_t player = game::find_player(mem);
+    static std::uint64_t next = 0u;
+    if (player == last_player && (every == 0u || frame < next)) return;
+    last_player = player;
+    if (every != 0u) next = frame + every;
+    if (heaps.empty()) {
+        const std::uint8_t *ram = mem.raw_pointer(0x08800000u, 0x01800000u);
+        for (std::uint32_t off = 0u; off < 0x01800000u; off += 4u) {
+            std::uint32_t word;
+            std::memcpy(&word, ram + off, 4u);
+            if (word == kHeapLocalVtable) heaps.push_back(0x08800000u + off);
+        }
+    }
+    for (const std::uint32_t heap : heaps) {
+        if (mem.load32(heap) != kHeapLocalVtable) continue;
+        std::uint64_t free_bytes = 0u;
+        std::uint32_t largest = 0u, holes = 0u;
+        for (std::uint32_t block = mem.load32(heap + 0x38u); block != 0u && holes < 1000000u;
+             block = mem.load32(block + 0x10u)) {
+            if (mem.raw_pointer(block, 0x14u) == nullptr) break;
+            const std::uint32_t size = mem.load32(block + 8u);
+            free_bytes += size;
+            largest = std::max(largest, size);
+            ++holes;
+        }
+        std::cerr << "[engine-heap] frame " << frame << " player=" << psprecomp::hex32(player) << " heap "
+                  << psprecomp::hex32(heap) << " used=" << mem.load32(heap + 0x40u) / 1024u << "K blocks="
+                  << mem.load32(heap + 0x48u) << " free=" << free_bytes / 1024u << "K in " << holes
+                  << " holes, largest=" << largest / 1024u << "K\n";
+    }
+}
+
+}  // namespace
+
 void world_tick(psprecomp::Runtime &rt, std::uint64_t frame) {
     g_rt = &rt;
     g_frame = frame;
+    static const bool heap_diag = std::getenv("PSPRECOMP_ENGINE_HEAP_DIAG") != nullptr;
+    if (heap_diag) engine_heap_diag(rt.memory(), frame);
     // PSPRECOMP_DUMP_WORDS=[*]<address>:<size>@<frame>[+<frame>...]: print words; '*' reads
     // the address from a global pointer first (e.g. *0x08A82488 = the game session).
     if (const char *spec = std::getenv("PSPRECOMP_DUMP_WORDS")) {

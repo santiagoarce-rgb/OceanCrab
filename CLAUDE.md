@@ -193,6 +193,8 @@ que marcarlos así.
 - `PSPRECOMP_CHAIN_DEPTH=<n>`, `PSPRECOMP_NO_CHAIN` — límite / desactivar encadenado directo.
 - `PSPRECOMP_WATCH_WRITE=<addr>`, `PSPRECOMP_WATCH_WRITE_SIZE=<n>` — vigila escrituras a memoria guest.
 - `PSPRECOMP_HEAP_DIAG`, `PSPRECOMP_REQUEST_ALLOC_DIAG`
+- `PSPRECOMP_ENGINE_HEAP_DIAG[=<n>]` — heaps del motor (`CMHeapLocal`) en cada carga de nivel (y cada n cuadros): usado,
+  bloques, libre y el hueco libre más grande. El heap principal mide ~18.8 MB; en el nivel 1 quedan ~4 MB.
 - `PSPRECOMP_FILE_OBJECT_DIAG`, `PSPRECOMP_FILE_OBJECT_STOP_ON_NULL`
 - `PSPRECOMP_WORLD_STREAM_DIAG`, `PSPRECOMP_WORLD_STREAM_STOP_AT_CALLBACK`, `PSPRECOMP_WORLD_STREAM_MANAGER=<addr>` (default `0x08E91200`)
 - `PSPRECOMP_REALTIME_SPEED_DIAG`, `PSPRECOMP_REALTIME_SPEED_INTERVAL`
