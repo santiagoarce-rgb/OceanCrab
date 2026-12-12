@@ -30,7 +30,11 @@ public:
 
     GeVertexJobs() : jobs_(std::make_unique<Job[]>(kCapacity)) {
         // PSPRECOMP_GE_VERTEX_WORKERS=<n>: helper threads (0 = decode inline).
-        unsigned count = std::min(3u, std::max(1u, std::thread::hardware_concurrency()) - 1u);
+        // With 4 hardware threads or fewer (a 2-core laptop) one helper does as
+        // well as three: the other two only add wake-ups and heat (CPU use at
+        // 60 fps: 52 % of a core with one, 63 % with three).
+        const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
+        unsigned count = threads <= 1u ? 0u : threads <= 4u ? 1u : std::min(3u, threads - 1u);
         if (const char *text = std::getenv("PSPRECOMP_GE_VERTEX_WORKERS"))
             count = std::min(16u, static_cast<unsigned>(std::strtoul(text, nullptr, 10)));
         for (unsigned i = 0u; i < count; ++i) workers_.emplace_back([this] { work(); });
