@@ -11,7 +11,9 @@
 #include <cstring>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -35,6 +37,7 @@ constexpr const char *kLibrarySuffix = ".so";
 // of ~900 MB, and the optimized game code runs twice as fast. 8 KB costs more again (headers parsed per unit).
 constexpr const char *kUnitSpan = "0x4000";
 constexpr std::uint64_t kMemoryPerCompile = 600ull * 1024u * 1024u;
+constexpr const char *kCompileFlags = "-std=c++20 -O1 -DNDEBUG -march=native -w -ffp-contract=off";
 
 [[noreturn]] void fail(const std::string &message) { throw std::runtime_error(message); }
 
@@ -51,6 +54,11 @@ void run(const Locations &where, const Command &command, const std::string &what
     if (process == 0 || wait_process(process) != 0) fail(what + " failed. Details: " + where.log().string());
 }
 
+std::string sha256_text(const fs::path &scratch, const std::string &text) {
+    std::ofstream(scratch, std::ios::trunc | std::ios::binary) << text;
+    return psprecomp::sha256_file(scratch);
+}
+
 std::vector<std::string> lines_of(const fs::path &path) {
     std::vector<std::string> lines;
     std::ifstream stream(path);
@@ -60,16 +68,19 @@ std::vector<std::string> lines_of(const fs::path &path) {
 }
 
 struct Compiler {
-    Command compile;  // everything but -c <source> -o <object>
-    Command link;     // everything but the objects and -o <library>
+    Command compile;       // everything but -c <source> -o <object>
+    Command link;          // everything but the objects and -o <library>
+    std::string identity;  // what an object depends on besides its source: compiler, flags, headers, processor
 };
 
 Compiler find_compiler(const Locations &where) {
     Command compile;
     Command link;
+    std::string identity;
 #ifdef _WIN32
     const fs::path bin = where.toolchain / "bin";
     if (!fs::exists(bin / "clang++.exe")) fail("The compiler is missing: install Ocean Crab again.");
+    identity = psprecomp::sha256_file(bin / "clang++.exe");
     const Command launch{(bin / "clang++.exe").string(), "--no-default-config", "--target=x86_64-w64-mingw32",
                          "-stdlib=libc++"};
     compile = launch;
@@ -78,6 +89,7 @@ Compiler find_compiler(const Locations &where) {
 #else
     const fs::path bundled = where.toolchain / "bin" / "clang++";
     if (fs::exists(bundled)) {
+        identity = psprecomp::sha256_file(bundled);
         // Only the compiler sees the libraries that came with it.
         const Command launch{"env", "CLANG_NO_DEFAULT_CONFIG=1",
                              "LD_LIBRARY_PATH=" + (where.toolchain / "lib").string(), bundled.string()};
@@ -95,13 +107,27 @@ Compiler find_compiler(const Locations &where) {
         if (!on_path(program)) fail("No C++ compiler found. Install clang, or use the AppImage, which brings one.");
         compile = {program};
         link = {program};
+        identity = program;
     }
     compile.push_back("-fPIC");
 #endif
-    for (const char *flag : {"-std=c++20", "-O1", "-DNDEBUG", "-march=native", "-w",
-                             "-ffp-contract=off" /* online co-op: the same arithmetic on every CPU */}) compile.push_back(flag);
+    // -ffp-contract=off: online co-op needs the same arithmetic on every CPU.
+    for (std::size_t at = 0u, end; at < std::strlen(kCompileFlags); at = end + 1u) {
+        end = std::string_view(kCompileFlags).find(' ', at);
+        if (end == std::string_view::npos) end = std::strlen(kCompileFlags);
+        compile.emplace_back(kCompileFlags + at, end - at);
+    }
     for (const std::string &flag : lines_of(where.share / "game-flags.txt")) compile.push_back(flag);
     compile.push_back("-I" + (where.share / "include").string());
+    // Not the command itself: the AppImage is mounted somewhere new on every start.
+    identity += std::string("\n") + kCompileFlags + "\n" + processor_identity() + "\n";
+    std::vector<fs::path> inputs{where.share / "game-flags.txt"};
+    std::error_code error;
+    for (const auto &entry : fs::recursive_directory_iterator(where.share / "include", error))
+        if (entry.is_regular_file()) inputs.push_back(entry.path());
+    std::sort(inputs.begin(), inputs.end());
+    for (const fs::path &input : inputs)
+        identity += fs::relative(input, where.share).generic_string() + " " + psprecomp::sha256_file(input) + "\n";
     // The game's library uses the engine's symbols.
     link.push_back("-shared");
 #ifdef _WIN32
@@ -109,7 +135,7 @@ Compiler find_compiler(const Locations &where) {
 #else
     for (const char *flag : {"-nostdlib", "-Wl,-Bsymbolic-functions"}) link.push_back(flag);
 #endif
-    return Compiler{compile, link};
+    return Compiler{compile, link, identity};
 }
 
 // Everything the compiled game depends on.
@@ -119,7 +145,7 @@ std::string build_key(const Locations &where) {
     for (const auto &entry : fs::recursive_directory_iterator(where.share / "include", error))
         if (entry.is_regular_file()) inputs.push_back(entry.path());
     std::sort(inputs.begin(), inputs.end());
-    std::string text = std::string("-O1 -ffp-contract=off\nunits ") + kUnitSpan + "\n";
+    std::string text = std::string(kCompileFlags) + "\nunits " + kUnitSpan + "\n";
     for (const fs::path &input : inputs) text += psprecomp::sha256_file(input) + "\n";
     // -march=native: a data folder moved to another computer is compiled again.
     text += processor_identity();
@@ -257,17 +283,33 @@ void build_game(const Locations &where, Progress &progress) {
         std::ofstream(build / "translated") << "\n";
     }
 
+    // Objects are named after everything they are made from, and kept between builds: an update that leaves a unit's
+    // translation alone (most of them) does not compile it again.
+    progress.say("Looking for what is already compiled...");
+    const fs::path cache = where.data / "build" / "objects";
+    fs::create_directories(cache);
+    const fs::path scratch = build / "key.tmp";
+    std::vector<fs::path> listed;
+    for (const auto &entry : fs::directory_iterator(sources))
+        if (entry.path().extension() == ".cpp") listed.push_back(entry.path());
+    std::sort(listed.begin(), listed.end());
+    struct Unit {
+        fs::path source;
+        fs::path object;
+    };
     std::vector<fs::path> objects;
-    std::vector<fs::path> pending;
-    for (const auto &entry : fs::directory_iterator(sources)) {
-        if (entry.path().extension() != ".cpp") continue;
-        fs::path object = build / entry.path().filename();
-        object += ".o";
+    std::vector<Unit> pending;
+    for (const fs::path &source : listed) {
+        const std::string text = compiler.identity + source.filename().string() + " " + psprecomp::sha256_file(source);
+        fs::path object = cache / (sha256_text(scratch, text).substr(0u, 32u) + ".o");
         objects.push_back(object);
-        if (!fs::exists(object)) pending.push_back(entry.path());
+        if (!fs::exists(object)) pending.push_back(Unit{source, object});
     }
-    std::sort(objects.begin(), objects.end());
-    std::sort(pending.begin(), pending.end());
+    fs::remove(scratch);
+    // Biggest first, so no long unit is left running alone at the end.
+    std::stable_sort(pending.begin(), pending.end(), [](const Unit &a, const Unit &b) {
+        return fs::file_size(a.source) > fs::file_size(b.source);
+    });
     if (objects.empty()) fail("The game's code could not be translated. Details: " + where.log().string());
 
     const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
@@ -288,11 +330,10 @@ void build_game(const Locations &where, Progress &progress) {
     const auto started = std::chrono::steady_clock::now();
     while (next < pending.size() || !running.empty()) {
         while (next < pending.size() && running.size() < jobs) {
-            const fs::path &source = pending[next++];
-            fs::path object = build / source.filename();
-            object += ".o";
+            const Unit &unit = pending[next++];
+            const fs::path &object = unit.object;
             Command command = compiler.compile;
-            for (const std::string &argument : {std::string("-c"), source.string(), std::string("-o"), object.string() + ".tmp"})
+            for (const std::string &argument : {std::string("-c"), unit.source.string(), std::string("-o"), object.string() + ".tmp"})
                 command.push_back(argument);
             const ProcessId process = start_process(command, where.log());
             if (process == 0) {
@@ -349,6 +390,9 @@ void build_game(const Locations &where, Progress &progress) {
     for (const auto &entry : fs::directory_iterator(where.data / "build", error))
         if (entry.path() != library && entry.path().filename().string().starts_with("game-"))
             fs::remove_all(entry.path(), error);
+    const std::set<fs::path> used(objects.begin(), objects.end());
+    for (const auto &entry : fs::directory_iterator(cache, error))
+        if (!used.contains(entry.path())) fs::remove(entry.path(), error);
 }
 
 bool play(const Locations &where) {
