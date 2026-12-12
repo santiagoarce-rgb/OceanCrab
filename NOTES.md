@@ -1039,3 +1039,28 @@ repartir nada derivado del EBOOT, así que hay que compilar ahí; lo que sí se 
   primera vez**; las actualizaciones siguientes, minutos.
 - El corpus de desarrollo (`profiles/spongebob/generated`) también pasó a 0x4000 (`generated_units.hpp` cambia).
 - Pendiente: medir en la HP de verdad. Siguiente paso posible si hace falta más: bajar `-O1` solo en las units frías.
+
+## 2026-12-12 (3) — 0.12.1 publicada; ideas para la 0.13 (pedido del usuario: tenerlas presentes)
+
+0.12.1 (units de 16 KB + caché por unit) publicada: tag `v0.12.1`, los 5 workflows en verde, release con
+`OceanCrab-Setup.exe` y el AppImage. Pendiente del usuario: probarla en Windows y en la HP (tiempo real de la primera
+compilación; estimado ~55 min contra ~90 de antes).
+
+**Qué tienen otros ports** (investigado el 2026-12-12):
+- *sm64coopdx*: co-op hasta 16 jugadores, mods en Lua (estilo Roblox/Garry's Mod) con recarga en vivo, personajes
+  propios (DynOS), mods incluidos (ciclo día/noche), modo headless.
+- *Harbour Masters* (Ship of Harkinian, 2Ship2Harkinian): 60+ fps interpolados, cámara libre con stick derecho, ajustes
+  de dificultad (multiplicador de daño, curación), randomizer, carpeta `mods/` con paquetes de assets (.otr/.o2r),
+  autoguardado, Crowd Control, menú F1 de "Enhancements".
+- *Dusklight 2.0* (decompilación de Twilight Princess, binario precompilado): sistema y gestor de mods (texturas,
+  assets, jugabilidad), randomizer dentro del juego, menús fluidos a >30 fps, transiciones rápidas, sonido 5.1/7.1,
+  letterbox opcional, gestor de partidas.
+
+**Propuesta para la 0.13, "mods y control"** (en este orden):
+1. Cámara con el stick derecho (la PSP no tiene; la estructura de la cámara ya está mapeada en `host/game/`).
+2. Paquetes de texturas HD en `mods/`: el inspector de texturas ya identifica/vuelca; falta reemplazar por hash al cargar.
+3. Remapeo del control + vibración + giroscopio (el teclado ya se remapea).
+4. Terminar el co-op: jefes y cámara del invitado.
+Extras chicos: opciones de dificultad (sobre los trucos), saltar logos del inicio, cronómetro/estadísticas.
+Después: mods en Lua (los niveles ya usan Lua; 39 librerías mapeadas), randomizer (entender coleccionables primero),
+3–4 jugadores, ultrawide.

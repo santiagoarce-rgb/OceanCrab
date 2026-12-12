@@ -21,7 +21,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 
 ## Download
 
-Get it from the [**latest release**](https://github.com/santiagoarce-rgb/OceanCrab/releases/latest): `OceanCrab-Setup.exe` for Windows, `OceanCrab-x86_64.AppImage` for Linux. You need your own copy of the game (an `.iso` of the USA version and its decrypted EBOOT); the launcher guides you and compiles it once for your computer. To build from source instead, see [Getting started](#getting-started).
+Get it from the [**latest release**](https://github.com/santiagoarce-rgb/OceanCrab/releases/latest): `OceanCrab-Setup.exe` for Windows, `OceanCrab-x86_64.AppImage` for Linux. You need your own copy of the game (an `.iso` of the USA version and its decrypted EBOOT); the launcher guides you and compiles it once for your computer (a few minutes on a recent desktop, under an hour on a 2-core laptop). Updates keep what is already compiled and only rebuild what changed. To build from source instead, see [Getting started](#getting-started).
 
 On Linux, make the AppImage executable first (`chmod +x OceanCrab-x86_64.AppImage`). If dropping the files on the launcher does nothing (some desktops, such as niri, do not pass dropped files on), give them from a terminal; the launcher's window moves on by itself:
 
@@ -184,7 +184,7 @@ The corpus is about 56 MB of C++ in 20 units. It is derived from your game binar
 cmake --build out/crab -j"$(nproc)"
 ```
 
-The first build of the generated units takes a while (about 12 minutes on a 16-thread laptop CPU). `PSPRECOMP_NATIVE_CPU=ON` tunes the build for your CPU; leave it off if you want to share the binary.
+The first build of the generated units takes a while (about 6 minutes on a 16-thread CPU: 160 units of 16 KB of guest code each). `PSPRECOMP_NATIVE_CPU=ON` tunes the build for your CPU; leave it off if you want to share the binary.
 
 ### 5. Play
 
@@ -223,7 +223,7 @@ Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11*
 | Bring-up | ✅ | Boot, scheduler, timers, file I/O, rendering, audio, input, **playable start to finish** |
 | **1 · Correctness** | 🚧 | Done: VFPU translation, native Bink video and audio, real heap sizing, texture matrices, soft alpha, no workarounds. Left: audit the remaining unlowered VFPU sites, last texture glitches |
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
-| 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors. Left: widescreen, post-processing, texture replacement, gamepad remapping, Lua mod support |
+| 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors. Left: right-stick camera, texture packs (`mods/` folder), gamepad remapping with rumble and gyro, difficulty options, ultrawide, post-processing, Lua mods, randomizer |
 | 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op (bosses and level events left), online co-op with a shared world and room codes (bosses and the guest's camera left) |
 | 5 · Platforms | 🚧 | Done: a launcher that builds the game from your own disc image, for Linux (`packaging/appimage`) and Windows (`packaging/windows`). Left: macOS |
 
