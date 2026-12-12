@@ -946,3 +946,15 @@ Otros pendientes:
 - **Publicado** en la cuenta de Cloudflare del usuario: `http://oceancrab-rooms.oceancrab-rooms.workers.dev` (default de
   `OCEANCRAB_ROOM_SERVER`; vacío = ese, `off` = sin códigos). Probado: dos copias en esta PC se unen con código a través
   del servidor real. Redesplegar con `cd server/rooms && npx wrangler deploy`. UPnP no se implementó.
+
+## Sesión 2026-12-11 (2) — rendimiento en laptops débiles: presentar con la GPU
+
+- Reporte: en una HP con Pentium 6405U (2 núcleos, 2.4 GHz) + UHD 620, PPSSPP va mejor que Ocean Crab con los mismos ajustes.
+- Medido aquí con la Vega integrada (`VK_ICD_FILENAMES=radeon_icd.json`) y `taskset -c 0-3` (2 núcleos/4 hilos), nivel 1 con
+  `hasta_nivel9.bin`, 1080p, ventana 1920x1088 (`PSPRECOMP_FRAME_PROFILE`): game 1.2 ms | ge-lists 0.75 | vulkan+readback 1.4 |
+  **present 5.7** de 9.0 ms. Con la GTX 1650 y 16 hilos present sigue en 5.0: es CPU. Causa: `SDL_RENDERER_SOFTWARE` escala
+  la imagen y dibuja el menú con la CPU (cuesta según el tamaño de la ventana, no la resolución interna).
+- Arreglo (`display_window_sdl.cpp`): renderizador acelerado (sale `opengl`), software solo en KDE Wayland (el bug viejo de la
+  ventana invisible) o con `PSPRECOMP_SDL_RENDERER=software`. Mismo caso: present 1.7 ms, cuadro 5.1 ms (−43 %).
+- Falta: probarlo en ventana real (niri en las dos laptops, KDE) y, más adelante, presentar directo desde Vulkan (swapchain)
+  para quitar también la copia GPU→CPU (~1.2 ms) y la subida de la textura.

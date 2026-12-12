@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <mutex>
 #include <string_view>
@@ -296,9 +297,18 @@ void display_window_init() {
         std::cerr << "[window] SDL_CreateWindow failed: " << SDL_GetError() << "\n";
         return;
     }
-    // CPU pixels go through a shared-memory buffer. An accelerated renderer
-    // never commits that buffer on KDE Wayland, so the toplevel stays invisible.
-    g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
+    // An accelerated renderer scales the game's image and draws the menu on the
+    // GPU; the software one does both on the CPU, which costs a slow laptop more
+    // than the whole game (about 6 ms a frame for a 1080p window on a Ryzen 4800H).
+    // On KDE Wayland an accelerated renderer once never showed the window, so
+    // there it stays software. PSPRECOMP_SDL_RENDERER=software|accelerated decides.
+    const char *forced = std::getenv("PSPRECOMP_SDL_RENDERER");
+    const char *desktop = std::getenv("XDG_CURRENT_DESKTOP");
+    const bool kde_wayland = desktop != nullptr && std::strstr(desktop, "KDE") != nullptr &&
+                             std::getenv("WAYLAND_DISPLAY") != nullptr;
+    const bool software = forced != nullptr ? std::strcmp(forced, "software") == 0 : kde_wayland;
+    if (!software) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
+    if (g_renderer == nullptr) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
     if (g_renderer == nullptr) {
         std::cerr << "[window] SDL_CreateRenderer failed: " << SDL_GetError() << "\n";
         return;
