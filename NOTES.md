@@ -1108,3 +1108,27 @@ Después: mods en Lua (los niveles ya usan Lua; 39 librerías mapeadas), randomi
   actualización con permisos de ejecución, carpeta de datos con acentos, build sin AppImage → solo página, 404 → mensaje,
   `start_detached` sobrevive al padre. Windows: compila con llvm-mingw; Wine no trae `curl.exe` (sale el mensaje).
   Sin probar: instalar de verdad en Windows y el aviso de F1 en pantalla.
+
+## 2026-12-12 (6) — 🎮 cámara con el stick derecho (0.13)
+
+- **Entrada**: el stick derecho (o el mouse capturado) va en los bytes `rx/ry` de la muestra de `sceCtrl`, que el juego no
+  lee. Así viaja como el izquierdo: `PSPRECOMP_INPUT_RECORD/REPLAY` (los 2 bytes libres del registro, `^0x80` para que las
+  grabaciones viejas, con 0, sean "en reposo"), el guion (`@lx:ly:rx:ry`) y el `Pad` del co-op en línea (`kProtocol` 10).
+  Velocidad (`CameraStickSpeed`, 10–100 %) e inversión se aplican al muestrear: ningún ajuste de una PC toca la memoria.
+- **Giro horizontal**: en el hook de `CCameraStory::vfunc_02`, antes de la actualización del juego, se rota el ojo (sus 4
+  copias, cada una sobre su objetivo) alrededor del eje vertical; el rumbo no se guarda en otro lado y se queda. A fondo,
+  una vuelta por segundo (medido: 9.37° por actualización a 38.5 fps).
+- **Elevación**: no sirve rotar el ojo, la actualización la reimpone. Es un ángulo en `camera+0x1C0` (seno/coseno con las
+  constantes 3.0 `0x08A5C17C` y 0.9 `0x08A5C188`), el mismo que cambia R + stick; el juego lo regresa a 0 a 0.4 rad/s
+  (`0x08A5C180`) y lo deja ≥ −0.8 (`0x08A5C184`). El stick lo mueve a 1.2 rad/s en [−0.8, 0.8] (≈ 10° arriba a 60° abajo);
+  al soltar vuelve solo, como en el original. Escribir las constantes de altura no sirve: la altura efectiva sale de su
+  producto y además no converge.
+- **Co-op en línea**: el giro usa polinomios en vez de `sin`/`cos` de la libm y el archivo compila con `-ffp-contract=off`,
+  para dar los mismos bits en Linux y Windows. Probado anfitrión + invitado en esta PC: la cámara del invitado gira igual
+  con el stick del anfitrión, 0 `DESYNC`, mismos checksums.
+- **Determinismo**: el hook de la cámara se instala la primera vez que el stick se mueve; `hasta_nivel9.bin` da la misma
+  trayectoria que antes (829/829). Grabar girando y reproducir: logs de cámara y jugador idénticos.
+- Ojo en pruebas: `PSPRECOMP_MEMORY_STICK=off` y una carpeta vacía arrancan distinto (~20 cuadros de diferencia en la carga
+  del hub); comparar siempre con la misma opción. El guion de New Game de CLAUDE.md necesita `PSPRECOMP_FRAME_RATE=30`.
+- Sin probar: con mando físico en la ventana real, el mouse, vehículos/minijuegos (otra cámara: no se toca) y el panel
+  de F1 en pantalla (la captura de `PSPRECOMP_WINDOW_SHOT` sale en blanco arriba).

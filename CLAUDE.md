@@ -151,7 +151,7 @@ que marcarlos así.
 - `PSPRECOMP_AUDIO` — activa salida de audio.
 - `PSPRECOMP_CONFIG` — ruta alternativa al `.ini`.
 - `PSPRECOMP_SIMULATE_BUTTON=<mask>` — OR de botones PSP en cada lectura de pad (pruebas headless).
-- `PSPRECOMP_INPUT_SCRIPT=<first-last=mask[@lx:ly],...>` — botones (y stick izquierdo opcional, 128 = centro) por rango de frames presentados.
+- `PSPRECOMP_INPUT_SCRIPT=<first-last=mask[@lx:ly[:rx:ry]],...>` — botones (y stick izquierdo y derecho/cámara opcionales, 128 = centro) por rango de frames presentados.
   Llegar a gameplay en headless (saltando las cinemáticas de New Game con X; el hub aparece hacia el frame ~2340 en vez de ~7400):
   `1300-1305=0x8,1500-1505=0x4000,1700-1705=0x4000,1900-1905=0x4000,2100-2105=0x4000,2300-2305=0x4000,2500-2505=0x4000,2700-2705=0x4000,2900-2905=0x4000,3100-3105=0x4000`.
 - `PSPRECOMP_MEMORY_STICK=<carpeta>|off` — tarjeta de memoria (`host/spongebob_savedata.cpp`). Default
@@ -185,6 +185,9 @@ que marcarlos así.
 - `PSPRECOMP_OBJECT_DUMP=<vtable>:<size>:<every>[:dir]` — vuelca objetos vivos de una clase (mapear campos).
 - `PSPRECOMP_PLAYER_RECORD=<file>` / `PSPRECOMP_OBJECT_RECORD=<file>:<vtable>:<size>[:...]` — graban botones + objetos cada frame mientras el usuario juega; analizar con `tools/symbolize/player_record.py`.
 - `PSPRECOMP_PLAYER_LOG` — posición/yaw/velocidad del jugador cada segundo. Layout en `host/game/spongebob_player.hpp`.
+- `PSPRECOMP_CAMERA_LOG[=all]` — rumbo/elevación/distancia de `CCameraStory` cada 30 actualizaciones (o cada una), con el
+  stick derecho y el ángulo `+0x1C0`. **Cámara con el stick derecho** (`host/spongebob_camera_stick.*`): el stick viaja en
+  `rx/ry` de la muestra del pad (grabaciones y co-op en línea); el hook de la cámara se instala la primera vez que se mueve.
 - `PSPRECOMP_MAX_DISPATCHES` — tope de dispatches (default 4 000 000 000).
 - `PSPRECOMP_SPIN_YIELD_TICKS` — ticks con el mismo PC antes de forzar yield (default 4).
 
@@ -227,7 +230,7 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Chara
 - Developer › Fly (F6, `host/spongebob_fly.cpp`, `PSPRECOMP_FLY=<cuadro>`): vuelo sin colisiones.
 - Settings › Audio: volumen maestro / juego / cinemáticas (`[Audio] Volume, GameVolume, VideoVolume,
   MuteWhenUnfocused`), aplicado en `audio_output_submit`.
-- Settings › Controls: cámara en vivo y remapeo de teclado (`host/spongebob_keymap.cpp`, `[Keyboard]
+- Settings › Controls: cámara con stick derecho/mouse (`[Controls] CameraStick`, `CameraStickSpeed`, `InvertCameraY`) y remapeo de teclado (`host/spongebob_keymap.cpp`, `[Keyboard]
   cross = Space, K`; teclas raras como `Scancode 51`).
 - Game: pausa (bucle en el HLE de `WaitVblank`), avanzar cuadro, velocidad 25–300 % (el pacer ancla tiempo
   virtual a reloj real × velocidad), sin límite. `[Timing] PauseWhenMenuOpen`.
