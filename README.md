@@ -173,7 +173,7 @@ cmake --build out/crab -j"$(nproc)"
 
 ```bash
 ./out/crab/psp_recomp profiles/spongebob/original/ULUS10478_EBOOT.ELF \
-    --auto profiles/spongebob/generated 0x08804000 0x20000
+    --auto profiles/spongebob/generated 0x08804000 0x4000
 ```
 
 The corpus is about 56 MB of C++ in 20 units. It is derived from your game binary, so it is git-ignored and every user generates their own.

@@ -38,7 +38,7 @@ Necesita `profiles/spongebob/original/ULUS10478_EBOOT.ELF` (descifrado, del usua
 
 ```bash
 ./out/crab/psp_recomp profiles/spongebob/original/ULUS10478_EBOOT.ELF \
-    --auto profiles/spongebob/generated 0x08804000 0x20000
+    --auto profiles/spongebob/generated 0x08804000 0x4000
 ```
 
 (El README usa `out/spongebob-config-test/psp_recomp`; cualquier build de
