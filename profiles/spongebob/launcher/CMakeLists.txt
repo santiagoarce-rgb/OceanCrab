@@ -16,8 +16,11 @@ if(WIN32)
 else()
     set(LAUNCHER_PLATFORM platform_linux.cpp)
 endif()
-add_executable(OceanCrab main.cpp setup.cpp iso_image.cpp ${LAUNCHER_PLATFORM})
-target_compile_definitions(OceanCrab PRIVATE OCEANCRAB_VERSION="${OCEANCRAB_VERSION}")
+# Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
+set(OCEANCRAB_UPDATE_REPO "santiagoarce-rgb/OceanCrab" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
+add_executable(OceanCrab main.cpp setup.cpp iso_image.cpp update.cpp ${LAUNCHER_PLATFORM})
+target_compile_definitions(OceanCrab PRIVATE OCEANCRAB_VERSION="${OCEANCRAB_VERSION}"
+                           OCEANCRAB_UPDATE_REPO="${OCEANCRAB_UPDATE_REPO}")
 target_compile_options(OceanCrab PRIVATE -Wall -Wextra)
 target_link_libraries(OceanCrab PRIVATE psprecomp_core spongebob_imgui ${SPONGEBOB_SDL2} Threads::Threads)
 

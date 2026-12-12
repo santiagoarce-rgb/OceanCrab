@@ -20,6 +20,10 @@ ProcessId start_process(const std::vector<std::string> &command, const std::file
 std::optional<int> poll_process(ProcessId process);  // the exit code, once it ended
 int wait_process(ProcessId process);
 void kill_process(ProcessId process);
+// Outlives the launcher (an installer, the updated launcher). False if it did not start.
+bool start_detached(const std::vector<std::string> &command);
+// The desktop's browser.
+bool open_url(const std::string &url);
 
 // The desktop's own file dialog. Empty: the player chose nothing; "?": there is none.
 // `patterns` looks like "*.iso *.ISO".

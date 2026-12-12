@@ -16,6 +16,7 @@
 #include <commdlg.h>
 #include <cpuid.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <shlobj.h>
 
 namespace oceancrab {
@@ -119,6 +120,20 @@ void kill_process(ProcessId process) {
     TerminateProcess(reinterpret_cast<HANDLE>(process), 1u);
     wait_process(process);
 }
+
+bool start_detached(const std::vector<std::string> &command) {
+    if (command.empty()) return false;
+    std::string arguments;
+    for (std::size_t i = 1u; i < command.size(); ++i) arguments += (arguments.empty() ? "" : " ") + quoted(command[i]);
+    // Not in the launcher's job, so it survives it; ShellExecute also honours an
+    // installer's manifest.
+    const auto result = reinterpret_cast<INT_PTR>(
+        ShellExecuteA(nullptr, "open", command[0].c_str(), arguments.empty() ? nullptr : arguments.c_str(), nullptr,
+                      SW_SHOWNORMAL));
+    return result > 32;
+}
+
+bool open_url(const std::string &url) { return start_detached({url}); }
 
 std::string choose_file(const std::string &title, const std::string &patterns) {
     std::string spec = patterns;

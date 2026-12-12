@@ -3,6 +3,7 @@
 
 #include "platform.hpp"
 #include "setup.hpp"
+#include "update.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -83,11 +85,27 @@ int terminal(const Locations &where, int argc, char **argv) {
                 if (what_is_missing(where) == Need::Executable && !find_executable(where))
                     throw std::runtime_error("Give the decrypted EBOOT first: --eboot <file>");
                 if (what_is_missing(where) == Need::Build) watch([&] { build_game(where, progress); });
+            } else if (option == "--check-update" || option == "--update") {
+                Release release;
+                watch([&] { release = latest_release(where, progress); });
+                if (!is_newer(release.version)) {
+                    std::cout << "Ocean Crab " << OCEANCRAB_VERSION << " is the latest version." << std::endl;
+                } else if (option == "--check-update" || update_kind() == UpdateKind::Page) {
+                    std::cout << "Ocean Crab " << release.version << " is available: " << release.page << std::endl;
+                } else {
+                    std::filesystem::path package;
+                    watch([&] { package = download_update(release, progress); });
+                    install_update(package);
+                    if (update_kind() == UpdateKind::Installer) start_updated(package);
+                    std::cout << "Updated to Ocean Crab " << release.version
+                              << (update_kind() == UpdateKind::Installer ? ": follow the installer." : ".") << std::endl;
+                }
             } else if (option == "--play") {
                 if (what_is_missing(where) != Need::Nothing) throw std::runtime_error("The game is not ready: --build");
                 if (!play(where)) throw std::runtime_error("The game stopped: " + (where.data / "game.log").string());
             } else {
-                std::cerr << "OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]\n";
+                std::cerr << "OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]\n"
+                             "          [--check-update] [--update]\n";
                 return option == "--help" ? 0 : 2;
             }
         }
@@ -158,6 +176,9 @@ private:
     void browse(const char *title, const char *pattern);
     void accept(const fs::path &file);
     void refresh();
+    void check_for_updates();
+    void updates();
+    void whats_new();
 
     Locations where_;
     Need need_;
@@ -173,6 +194,16 @@ private:
     SDL_Renderer *renderer_{};
     SDL_Texture *logo_{};  // null when its file is missing
     ImVec2 logo_size_{};
+
+    // Online updates (update.hpp), on a worker of their own.
+    enum class UpdateStep { Idle, Checking, Latest, Available, Downloading, Installed, Failed };
+    Worker updater_;
+    UpdateStep update_step_{UpdateStep::Idle};
+    Release release_;          // written by updater_'s job, read once it is done
+    fs::path package_;         // likewise
+    std::string update_message_;
+    bool check_at_start_{};
+    bool open_notes_{};
 };
 
 bool Window::open() {
@@ -268,7 +299,169 @@ void Window::terminal_help([[maybe_unused]] const char *arguments) {
 #endif
 }
 
+void Window::check_for_updates() {
+    if (updater_.busy() || !updates_enabled()) return;
+    update_message_.clear();
+    update_step_ = UpdateStep::Checking;
+    updater_.run([this](Progress &progress) { release_ = latest_release(where_, progress); });
+}
+
+// What's new in the release, as written on GitHub (light Markdown cleanup).
+void Window::whats_new() {
+    if (open_notes_) {
+        ImGui::OpenPopup("What's new");
+        open_notes_ = false;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize({view->Size.x * 0.8f, view->Size.y * 0.8f});
+    ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y * 0.5f}, ImGuiCond_Always,
+                            {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("What's new", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) return;
+    ImGui::PushFont(step_font);
+    ImGui::Text("Ocean Crab %s", release_.version.c_str());
+    ImGui::PopFont();
+    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    ImGui::BeginChild("notes", {0, -footer}, ImGuiChildFlags_Borders);
+    std::string notes = release_.notes;
+    for (const char *mark : {"**", "`"})
+        for (std::size_t at; (at = notes.find(mark)) != std::string::npos;) notes.erase(at, std::strlen(mark));
+    std::size_t start = 0u;
+    while (start <= notes.size()) {
+        std::size_t end = notes.find('\n', start);
+        if (end == std::string::npos) end = notes.size();
+        std::string line = notes.substr(start, end - start);
+        start = end + 1u;
+        std::size_t hashes = 0u;
+        while (hashes < line.size() && line[hashes] == '#') ++hashes;
+        if (hashes > 0u) {
+            line.erase(0, line.find_first_not_of(' ', hashes) == std::string::npos ? line.size()
+                                                                                   : line.find_first_not_of(' ', hashes));
+            ImGui::Dummy({0, 4 * scale_});
+            ImGui::PushFont(step_font);
+            ImGui::TextWrapped("%s", line.c_str());
+            ImGui::PopFont();
+        } else {
+            ImGui::TextWrapped("%s", line.c_str());
+        }
+    }
+    ImGui::EndChild();
+    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    if (!release_.page.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Open the release page")) open_url(release_.page);
+    }
+    ImGui::EndPopup();
+}
+
+// The line above the data folder: look for, download and install updates.
+void Window::updates() {
+    if (!updates_enabled()) return;
+    const bool busy = updater_.busy();
+    switch (update_step_) {
+    case UpdateStep::Checking:
+        ImGui::TextDisabled("Looking for updates...");
+        break;
+    case UpdateStep::Downloading:
+        ImGui::ProgressBar(updater_.progress.fraction, {260 * scale_, 0}, "");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(updater_.progress.text().c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Cancel")) updater_.progress.cancel = true;
+        break;
+    case UpdateStep::Available: {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.85f, 0.4f, 1.f));
+        ImGui::Text("Ocean Crab %s is available.", release_.version.c_str());
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("What's new")) open_notes_ = true;
+        ImGui::SameLine();
+        if (update_kind() == UpdateKind::Page || release_.package_url.empty()) {
+            if (ImGui::SmallButton("Open the release page")) open_url(release_.page);
+        } else {
+            // The installer replaces the launcher's folder, and a new launcher restarts the build.
+            ImGui::BeginDisabled(worker_.busy());
+            if (ImGui::SmallButton(update_kind() == UpdateKind::Installer ? "Download and install" : "Update")) {
+                update_message_.clear();
+                update_step_ = UpdateStep::Downloading;
+                updater_.run([this](Progress &progress) {
+                    package_ = download_update(release_, progress);
+                    install_update(package_);
+                });
+            }
+            ImGui::EndDisabled();
+            if (worker_.busy()) ImGui::SetItemTooltip("After the current step ends.");
+        }
+        break;
+    }
+    case UpdateStep::Installed:
+        ImGui::Text("Updated to Ocean Crab %s.", release_.version.c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(worker_.busy());
+        if (ImGui::SmallButton("Restart now")) {
+            try {
+                start_updated(package_);
+                quit_ = true;
+            } catch (const std::exception &e) {
+                update_message_ = e.what();
+            }
+        }
+        ImGui::EndDisabled();
+        break;
+    default:
+        ImGui::BeginDisabled(busy);
+        if (ImGui::SmallButton("Check for updates")) check_for_updates();
+        ImGui::EndDisabled();
+        if (update_step_ == UpdateStep::Latest) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("You have the latest version.");
+        }
+        ImGui::SameLine();
+        // As small as the buttons beside it.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, ImGui::GetStyle().FramePadding.y * 0.f});
+        if (ImGui::Checkbox("Check when Ocean Crab starts", &check_at_start_))
+            set_check_updates_at_start(where_, check_at_start_);
+        ImGui::PopStyleVar();
+        break;
+    }
+    if (!update_message_.empty()) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
+        ImGui::TextUnformatted(update_message_.c_str());
+        ImGui::PopStyleColor();
+        if (update_step_ == UpdateStep::Available && !release_.page.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Release page")) open_url(release_.page);
+        }
+    }
+    whats_new();
+}
+
 void Window::frame() {
+    if (!updater_.busy() && (update_step_ == UpdateStep::Checking || update_step_ == UpdateStep::Downloading)) {
+        const bool downloading = update_step_ == UpdateStep::Downloading;
+        update_message_ = updater_.error;
+        if (!update_message_.empty()) {
+            update_step_ = downloading ? UpdateStep::Available : UpdateStep::Failed;
+            if (update_message_ == "Cancelled.") update_message_.clear();
+        } else if (!downloading) {
+            update_step_ = is_newer(release_.version) ? UpdateStep::Available : UpdateStep::Latest;
+        } else if (update_kind() == UpdateKind::Installer) {
+            // The installer replaces this folder: get out of its way.
+            try {
+                start_updated(package_);
+                quit_ = true;
+            } catch (const std::exception &e) {
+                update_message_ = e.what();
+                update_step_ = UpdateStep::Available;
+            }
+        } else {
+            update_step_ = UpdateStep::Installed;
+        }
+        // OCEANCRAB_SHOT_NOTES: open "What's new" at once (tests, with OCEANCRAB_SHOT).
+        if (update_step_ == UpdateStep::Available && std::getenv("OCEANCRAB_SHOT_NOTES") != nullptr) open_notes_ = true;
+        // The game's F1 menu tells the player too.
+        if (update_step_ == UpdateStep::Available) set_default_environment("OCEANCRAB_UPDATE_AVAILABLE", release_.version.c_str());
+    }
     if (was_busy_ && !worker_.busy()) {
         message_ = worker_.error;
         refresh();
@@ -370,7 +563,10 @@ void Window::frame() {
         ImGui::PopStyleColor();
     }
     ImGui::PopTextWrapPos();
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 32 * scale_ - ImGui::GetTextLineHeight());
+    const float bottom = ImGui::GetWindowHeight() - 32 * scale_ - ImGui::GetTextLineHeight();
+    ImGui::SetCursorPosY(bottom - ImGui::GetFrameHeightWithSpacing());
+    updates();
+    ImGui::SetCursorPosY(bottom);
     ImGui::TextDisabled("%s", where_.data.string().c_str());
     ImGui::End();
 }
@@ -381,8 +577,11 @@ int Window::run() {
         return 1;
     }
     refresh();
-    // OCEANCRAB_SHOT=<bmp>: draw a few frames, save the window and leave (tests).
+    check_at_start_ = check_updates_at_start(where_);
+    if (check_at_start_) check_for_updates();
+    // OCEANCRAB_SHOT=<bmp>: draw a few frames (OCEANCRAB_SHOT_AT, default 30), save the window and leave (tests).
     const char *shot = std::getenv("OCEANCRAB_SHOT");
+    const int shot_at = std::getenv("OCEANCRAB_SHOT_AT") != nullptr ? std::atoi(std::getenv("OCEANCRAB_SHOT_AT")) : 30;
     for (int frames = 0; !quit_; ++frames) {
         for (SDL_Event event; SDL_PollEvent(&event) != 0;) {
             ImGui_ImplSDL2_ProcessEvent(&event);
@@ -399,7 +598,7 @@ int Window::run() {
         ImGui::Render();
         SDL_RenderClear(renderer_);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer_);
-        if (shot != nullptr && frames == 30) {
+        if (shot != nullptr && frames == shot_at) {
             int w = 0, h = 0;
             SDL_GetRendererOutputSize(renderer_, &w, &h);
             SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);

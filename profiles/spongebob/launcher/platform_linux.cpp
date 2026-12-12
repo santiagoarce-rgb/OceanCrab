@@ -82,6 +82,37 @@ void kill_process(ProcessId process) {
     waitpid(static_cast<pid_t>(process), nullptr, 0);
 }
 
+bool start_detached(const std::vector<std::string> &command) {
+    // Twice forked and in its own session: nothing ties it to the launcher.
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) != 0) return false;
+    const pid_t pid = fork();
+    if (pid == 0) {
+        close(ends[0]);
+        setsid();
+        if (fork() != 0) _exit(0);
+        std::vector<char *> arguments;
+        for (const std::string &argument : command) arguments.push_back(const_cast<char *>(argument.c_str()));
+        arguments.push_back(nullptr);
+        execvp(arguments[0], arguments.data());
+        const char failed = 1;  // the pipe closes on a successful exec
+        (void)!write(ends[1], &failed, 1);
+        _exit(127);
+    }
+    close(ends[1]);
+    if (pid < 0) {
+        close(ends[0]);
+        return false;
+    }
+    waitpid(pid, nullptr, 0);
+    char failed = 0;
+    const bool started = read(ends[0], &failed, 1) == 0;
+    close(ends[0]);
+    return started;
+}
+
+bool open_url(const std::string &url) { return start_detached({"xdg-open", url}); }
+
 std::string choose_file(const std::string &title, const std::string &patterns) {
     const std::vector<std::string> zenity{"zenity", "--file-selection", "--title=" + title, "--file-filter=" + patterns,
                                           "--file-filter=*"};
