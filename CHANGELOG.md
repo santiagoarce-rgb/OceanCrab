@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### New
+- **Anti-aliasing (MSAA) works:** the option in *Settings › Graphics* used to do nothing. 2x, 4x and 8x now smooth the edges (after a restart). It is off by default, since it costs a slow GPU a lot at high resolution; if you had picked a value before, it now applies.
+
 ### Faster
 - **The picture goes straight from the GPU to the window** (Vulkan), instead of being copied to the CPU and back. Before, the window scaled every frame and drew the menu on the CPU, which cost a slow laptop more than the whole game. At 1080p on a 2-core laptop with integrated graphics, a frame now takes 2.9 ms instead of 9.0.
 - Less CPU on 2-core laptops (one vertex helper thread instead of three), so they run cooler and keep their clock speed.

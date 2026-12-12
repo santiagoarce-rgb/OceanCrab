@@ -982,5 +982,9 @@ Otros pendientes:
 - `-O1` (lo que usa el launcher) contra `-O2`: el código del juego tarda 12 % más (1.27 vs 1.13 ms). No vale el doble de
   compilación en una laptop lenta.
 - Perfil de muestreo sin `perf`: `eu-stack -p <pid> -1 -n 8` en bucle. Hilo principal: ~50 % código traducido, ~35 % GE/host.
-- Hallazgo aparte: la opción MSAA del menú no hace nada (el backend Vulkan no la usa).
+- MSAA (antes la opción no hacía nada): cada target tiene color + profundidad multisample y el render pass resuelve al color
+  normal al terminar cada pase (`pResolveAttachments`), así texturas, snapshots, readback y presentador leen lo de siempre. El
+  único otro escritor del color fuera del pase es `clear_image`, que limpia también el multisample. Se limita a lo que soporte el
+  dispositivo (`framebufferColorSampleCounts & framebufferDepthSampleCounts`). Default ahora 1 (era 4 sin efecto). Costo en la
+  Vega a 1080p: GPU 1.3 → 2.7 ms (4x) / 3.3 ms (8x).
 - Falta: probar la ruta Vulkan en ventanas reales (niri en la HP, KDE, Windows) antes de 0.12.0.
