@@ -58,7 +58,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 8u;  // 8: 16 KB units, which change thread timing (0.12.1)
+constexpr std::uint16_t kProtocol = 9u;  // 9: priority preemption in the scheduler (8: 16 KB units, 0.12.1)
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {

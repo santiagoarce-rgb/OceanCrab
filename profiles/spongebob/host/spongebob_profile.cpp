@@ -965,6 +965,7 @@ struct ThreadRecord {
     std::uint32_t waiting_on_mutex{0u};   // 0 == not blocked in LockMutex; else mutex uid.
     std::uint32_t mutex_lock_count{0u};   // count requested by the blocked LockMutex.
     std::uint32_t timeout_ptr{0u};        // guest SceUInt* of a timed wait (0 == none).
+    std::uint32_t priority{0x20u};        // PSP priority: lower number runs first.
 };
 
 struct ThreadTable {
@@ -1224,6 +1225,38 @@ void yield_current_thread(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ct
         it->second.state = ThreadState::Ready;
         thread_table.ready_queue.push_back(it->second.uid);
     }
+    (void)activate_next_thread(rt, ctx);
+}
+
+// Priority preemption, as on the PSP kernel: when a Ready thread has a better
+// (lower) priority than the running one, it takes the CPU at once instead of
+// waiting for the runner to block. Without it the main thread (priority 32)
+// starved the audio threads (14-19) while it spun on the system clock in the
+// original 38 fps frame cap, leaving a gap in the SAS output almost every
+// frame (a third of the audio lost). Called from the starvation hook, i.e. at
+// an arbitrary guest point: the preempted thread resumes at ctx.pc, right
+// after the preempting one in the queue.
+void preempt_for_higher_priority(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
+    if (g_host_call_active) return;
+    const auto current = thread_table.threads.find(thread_table.current_uid);
+    if (current == thread_table.threads.end() || current->second.state != ThreadState::Running) return;
+    auto &queue = thread_table.ready_queue;
+    auto best = queue.end();
+    std::uint32_t best_priority = current->second.priority;
+    for (auto it = queue.begin(); it != queue.end(); ++it) {
+        const auto record = thread_table.threads.find(*it);
+        if (record == thread_table.threads.end() || record->second.state != ThreadState::Ready) continue;
+        if (record->second.priority < best_priority) {
+            best_priority = record->second.priority;
+            best = it;
+        }
+    }
+    if (best == queue.end()) return;
+    const std::uint32_t next_uid = *best;
+    queue.erase(best);
+    current->second.context = ctx;
+    current->second.state = ThreadState::Ready;
+    queue.insert(queue.begin(), {next_uid, current->second.uid});
     (void)activate_next_thread(rt, ctx);
 }
 
@@ -1572,6 +1605,7 @@ void register_threadman_hle(psprecomp::Runtime &rt) {
             record.uid = uid;
             record.name = ctx.gpr[4] != 0u ? rt.memory().read_c_string(ctx.gpr[4], 128u) : "unnamed";
             record.entry = ctx.gpr[5];        // a1.
+            record.priority = ctx.gpr[6];     // a2.
             record.stack_size = stack_size;
             record.stack_base = allocate_stack(stack_size);
             record.context = psprecomp::AllegrexContext{};
@@ -2800,6 +2834,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
             if (g_host_call_active) return;  // frozen clock / no yields during host calls
             virtual_time_us += kTickMicroseconds;
             promote_expired_delays();
+            preempt_for_higher_priority(rt, ctx);
 
             // Spin detector: a PC that never advances across consecutive ticks is
             // a cooperative busy-wait.  Each tick covers kTickDispatchInterval
