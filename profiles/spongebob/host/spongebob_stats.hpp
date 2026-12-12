@@ -10,6 +10,7 @@ namespace spongebob {
 struct FrameStats {
     bool valid{};
     double frame_ms{}, game_ms{}, ge_ms{}, vulkan_ms{}, present_ms{}, sleep_ms{};
+    double gpu_ms{};                    // GPU time per frame (runs alongside the rest)
     double ge_commands{};               // per frame
     std::uint64_t frames_presented{};   // game frames since boot
     std::uint64_t vblank_waits{};

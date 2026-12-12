@@ -429,6 +429,8 @@ const std::string &ge_gpu_backend_device_name() noexcept;
 [[nodiscard]] std::span<const std::byte> ge_gpu_backend_game_frame_rgba() noexcept;
 // Whether any frame was read back since the backend started.
 [[nodiscard]] bool ge_gpu_backend_had_frame() noexcept;
+// Average GPU time of the frames finished since the last call (0 if unknown).
+[[nodiscard]] double ge_gpu_backend_take_gpu_ms() noexcept;
 
 [[nodiscard]] bool ge_gpu_backend_copy_offscreen_rgba(
     std::span<std::byte> destination) noexcept;

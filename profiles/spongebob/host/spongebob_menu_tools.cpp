@@ -124,6 +124,7 @@ void stats_overlay() {
             ImGui::Text("GE lists  %6.2f ms", s.ge_ms);
             ImGui::Text("vulkan    %6.2f ms", s.vulkan_ms);
             ImGui::Text("present   %6.2f ms", s.present_ms);
+            ImGui::Text("gpu       %6.2f ms", s.gpu_ms);
             ImGui::Text("pacing    %6.2f ms", s.sleep_ms);
             ImGui::Text("GE cmds   %6.0f /frame", s.ge_commands);
         }

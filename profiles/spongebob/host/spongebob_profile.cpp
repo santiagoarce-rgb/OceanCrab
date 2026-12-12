@@ -206,6 +206,7 @@ void frame_profile_tick() {
     last_frame_stats.vulkan_ms = ms(frame_profile.finish_ns);
     last_frame_stats.present_ms = ms(frame_profile.present_ns);
     last_frame_stats.sleep_ms = ms(frame_profile.sleep_ns);
+    last_frame_stats.gpu_ms = ge_gpu_backend_active() ? ge_gpu_backend_take_gpu_ms() : 0.0;
     last_frame_stats.ge_commands = static_cast<double>(frame_profile.ge_commands) / n;
     if (!frame_profile.enabled) {
         frame_profile = FrameProfile{};
@@ -215,9 +216,9 @@ void frame_profile_tick() {
     char line[400];
     std::snprintf(line, sizeof line,
                   "[frame-profile] %.2f ms/frame (%.0f fps): game %.2f | ge-lists %.2f | vulkan+readback %.2f | "
-                  "present %.2f | pacing-sleep %.2f || ge: %.0f cmds %.1f runs, prims %.2f ms /frame || worst %.1f ms, late %llu",
+                  "present %.2f | pacing-sleep %.2f | gpu %.2f || ge: %.0f cmds %.1f runs, prims %.2f ms /frame || worst %.1f ms, late %llu",
                   frame, 1000.0 / frame, game, ms(frame_profile.ge_ns), ms(frame_profile.finish_ns),
-                  ms(frame_profile.present_ns), ms(frame_profile.sleep_ns),
+                  ms(frame_profile.present_ns), ms(frame_profile.sleep_ns), last_frame_stats.gpu_ms,
                   static_cast<double>(frame_profile.ge_commands) / n, static_cast<double>(frame_profile.ge_runs) / n,
                   ms(frame_profile.ge_prim_ns), frame_profile.worst_ms,
                   static_cast<unsigned long long>(frame_profile.late));

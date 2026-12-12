@@ -22,9 +22,11 @@ EXPORTS
     vkCmdDrawIndexed
     vkCmdEndRenderPass
     vkCmdPipelineBarrier
+    vkCmdResetQueryPool
     vkCmdSetBlendConstants
     vkCmdSetScissor
     vkCmdSetViewport
+    vkCmdWriteTimestamp
     vkCreateBuffer
     vkCreateCommandPool
     vkCreateDescriptorPool
@@ -37,6 +39,7 @@ EXPORTS
     vkCreateImageView
     vkCreateInstance
     vkCreatePipelineLayout
+    vkCreateQueryPool
     vkCreateRenderPass
     vkCreateSampler
     vkCreateShaderModule
@@ -52,6 +55,7 @@ EXPORTS
     vkDestroyInstance
     vkDestroyPipeline
     vkDestroyPipelineLayout
+    vkDestroyQueryPool
     vkDestroyRenderPass
     vkDestroySampler
     vkDestroyShaderModule
@@ -69,6 +73,7 @@ EXPORTS
     vkGetPhysicalDeviceMemoryProperties
     vkGetPhysicalDeviceProperties
     vkGetPhysicalDeviceQueueFamilyProperties
+    vkGetQueryPoolResults
     vkInvalidateMappedMemoryRanges
     vkMapMemory
     vkQueueSubmit

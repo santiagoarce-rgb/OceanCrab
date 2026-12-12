@@ -191,6 +191,12 @@ struct VulkanState {
     // until the next finish reuses that slot; had_frame stays once one came.
     std::span<const std::byte> frame_view;
     bool had_frame{false};
+    // GPU time of each frame: two timestamps per slot, read when it retires.
+    VkQueryPool timestamps{};
+    double timestamp_ns{};  // ns per tick; 0 = the queue has no timestamps
+    std::array<bool, kFrameSlots> slot_timed{};
+    std::uint64_t gpu_ns_total{};
+    std::uint64_t gpu_frames{};
     std::vector<std::byte> last_texture_rgba;
     std::uint32_t uniform_align{kUniformAlign};
     std::uint32_t target_width{kReferenceWidth};
@@ -1211,7 +1217,10 @@ void destroy_backend(VulkanState &s) noexcept {
         s.slot_pending[slot] = false;
         if (s.fences[slot]) vkDestroyFence(s.device, s.fences[slot], nullptr);
         s.fences[slot] = VK_NULL_HANDLE;
+        s.slot_timed[slot] = false;
     }
+    if (s.timestamps) vkDestroyQueryPool(s.device, s.timestamps, nullptr);
+    s.timestamps = VK_NULL_HANDLE;
     if (s.commands[0]) vkFreeCommandBuffers(s.device, s.pool, VulkanState::kFrameSlots, s.commands.data());
     s.commands = {};
     if (s.pool) vkDestroyCommandPool(s.device, s.pool, nullptr);
@@ -1518,6 +1527,14 @@ bool create_backend(VulkanState &s, std::string &error) {
     }
     vkGetDeviceQueue(s.device, s.queue_family, 0u, &s.queue);
     s.report.device_created = true;
+    if (families[s.queue_family].timestampValidBits != 0u && device_properties.limits.timestampPeriod > 0.0f) {
+        VkQueryPoolCreateInfo query_info{};
+        query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        query_info.queryCount = 2u * VulkanState::kFrameSlots;
+        if (vkCreateQueryPool(s.device, &query_info, nullptr, &s.timestamps) == VK_SUCCESS)
+            s.timestamp_ns = device_properties.limits.timestampPeriod;
+    }
     VkCommandPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pool_info.queueFamilyIndex = s.queue_family;
@@ -2156,6 +2173,15 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         if (!s.slot_pending[k]) return;
         vkWaitForFences(s.device, 1u, &s.fences[k], VK_TRUE, UINT64_MAX);
         vkResetFences(s.device, 1u, &s.fences[k]);
+        if (s.slot_timed[k]) {
+            std::uint64_t ticks[2]{};
+            if (vkGetQueryPoolResults(s.device, s.timestamps, 2u * k, 2u, sizeof ticks, ticks, sizeof ticks[0],
+                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ticks[1] >= ticks[0]) {
+                s.gpu_ns_total += static_cast<std::uint64_t>(static_cast<double>(ticks[1] - ticks[0]) * s.timestamp_ns);
+                ++s.gpu_frames;
+            }
+            s.slot_timed[k] = false;
+        }
         for (Staging &staging : s.slot_staging[k]) {
             vkDestroyBuffer(s.device, staging.buffer, nullptr);
             vkFreeMemory(s.device, staging.memory, nullptr);
@@ -2186,6 +2212,10 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         s.indices.clear();
         s.batches.clear();
         return false;
+    }
+    if (s.timestamps != VK_NULL_HANDLE) {
+        vkCmdResetQueryPool(s.command, s.timestamps, 2u * slot, 2u);
+        vkCmdWriteTimestamp(s.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.timestamps, 2u * slot);
     }
     VkMemoryBarrier host{};
     host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -2400,6 +2430,8 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         transition_image(s.command, display->color.image, display->color.layout,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     }
+    if (s.timestamps != VK_NULL_HANDLE)
+        vkCmdWriteTimestamp(s.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.timestamps, 2u * slot + 1u);
     const bool submitted = vkEndCommandBuffer(s.command) == VK_SUCCESS;
     bool readback = false;
     if (submitted) {
@@ -2410,6 +2442,7 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         // Submit frame N without waiting for it.
         if (vkQueueSubmit(s.queue, 1u, &submit, s.fences[slot]) == VK_SUCCESS) {
             s.slot_pending[slot] = true;
+            s.slot_timed[slot] = s.timestamps != VK_NULL_HANDLE;
             s.slot_display_ready[slot] = display_ready;
             s.slot_staging[slot] = std::move(s.staging);
         }
@@ -2477,6 +2510,14 @@ bool ge_gpu_backend_copy_offscreen_rgba(std::span<std::byte> destination) noexce
     return ge_gpu_backend_copy_game_frame_rgba(destination);
 }
 bool ge_gpu_backend_had_frame() noexcept { return state().had_frame; }
+double ge_gpu_backend_take_gpu_ms() noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    const double ms = s.gpu_frames == 0u ? 0.0 : static_cast<double>(s.gpu_ns_total) / 1e6 / static_cast<double>(s.gpu_frames);
+    s.gpu_ns_total = 0u;
+    s.gpu_frames = 0u;
+    return ms;
+}
 void ge_gpu_backend_mark_window_presented() noexcept {
     state().report.gpu_frame_presented_to_window = true;
 }
