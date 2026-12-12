@@ -286,9 +286,12 @@ void restore_ge_list_context(const GeListRecord &record) {
 bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
     struct JoinVertexJobs { ~JoinVertexJobs() { join_ge_vertex_jobs(); } } join_on_return;
     constexpr std::uint32_t kMaximumCommandsPerRun = 4'000'000u;
+    // One lookup per command: load32 resolved the address once per byte.
     const auto read_command = [&](std::uint32_t address, std::uint32_t &value) -> bool {
-        if (rt.memory().raw_pointer(address, 4u) == nullptr) return false;
-        value = rt.memory().load32(address);
+        const std::uint8_t *bytes = rt.memory().raw_pointer(address, 4u);
+        if (bytes == nullptr) return false;
+        value = static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8u) |
+                (static_cast<std::uint32_t>(bytes[2]) << 16u) | (static_cast<std::uint32_t>(bytes[3]) << 24u);
         return true;
     };
     struct CallFrame { std::uint32_t return_pc{}; std::uint32_t offset_address{}; std::uint32_t base{}; };
