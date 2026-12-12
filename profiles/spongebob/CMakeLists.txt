@@ -21,6 +21,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_controls.cpp        # GTA camera/vehicle input — clean up in Fase 5
     host/spongebob_appearance.cpp
     host/spongebob_fly.cpp
+    host/spongebob_camera_stick.cpp
     host/spongebob_savedata.cpp
     host/spongebob_frame_limit.cpp
     host/spongebob_audio_output.cpp
@@ -132,6 +133,9 @@ add_dependencies(SpongeBobNative spongebob_ge_spirv)
 target_include_directories(SpongeBobNative BEFORE PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
+
+# Online co-op compares both computers' memory: no fused multiply-add in host code that writes it.
+set_source_files_properties(host/spongebob_camera_stick.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 set(OCEANCRAB_VERSION "0.12.1")
 # Online co-op's room codes (server/rooms). Empty = the project's server; "off" = join by address only.

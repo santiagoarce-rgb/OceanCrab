@@ -4,6 +4,7 @@
 #include "game/spongebob_enemy.hpp"
 #include "game/spongebob_player.hpp"
 #include "spongebob_cheats.hpp"
+#include "spongebob_camera_stick.hpp"
 #include "spongebob_fly.hpp"
 #include "spongebob_puppet.hpp"
 
@@ -178,14 +179,16 @@ void update_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) 
 void camera_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
     auto &mem = rt.memory();
     const std::uint32_t player = g::find_player(mem);
-    if (mem.load32(ctx.gpr[4] + kCameraFollowed) == player && fly_camera(mem, ctx.gpr[4], player)) {
+    const bool follows_player = player != 0u && mem.load32(ctx.gpr[4] + kCameraFollowed) == player;
+    if (follows_player && fly_camera(mem, ctx.gpr[4], player)) {
         ctx.pc = kCameraCommit;
         return;
     }
-    const bool both = puppet_valid(mem) && player != 0u &&
-                      mem.load32(ctx.gpr[4] + kCameraFollowed) == player;
-    // Ease the offset so a teleporting player does not jerk the camera.
     const float dt = std::fmin(std::fmax(ctx.fpr[12], 0.0f), 0.1f);
+    // The right stick orbits the eye; the game's update then follows from there.
+    if (follows_player) camera_stick_turn(mem, ctx.gpr[4], dt);
+    const bool both = puppet_valid(mem) && follows_player;
+    // Ease the offset so a teleporting player does not jerk the camera.
     if (both && f32(mem, ctx.gpr[4] + g::camera::kOrbitDistance) < kSqueezedDistance) g_solo_left = kSoloSeconds;
     g_solo_left = std::fmax(g_solo_left - dt, 0.0f);
     // Squeezed all the way onto its target the camera has no direction left to
@@ -274,6 +277,13 @@ void shared_world_install(psprecomp::Runtime &rt) {
 void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet) {
     auto &mem = rt.memory();
     g_puppet = puppet;
+    // The camera's slot also for the right stick (spongebob_camera_stick.hpp).
+    if (puppet == 0u && !cheats().fly && !camera_stick_used()) return;
+    const std::uint32_t camera_slot = g::camera::kStoryCameraVtable + kCameraUpdateSlot * 4u;
+    if (const std::uint32_t current = mem.load32(camera_slot); current != kCameraTrampoline) {
+        g_original_camera = current;
+        mem.store32(camera_slot, kCameraTrampoline);
+    }
     if (puppet == 0u && !cheats().fly) return;
     // Point the slots at the trampolines (they pass straight through when there
     // is no second player, so they can stay).
@@ -284,11 +294,6 @@ void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet) {
         if (current == trampoline) continue;
         g_original_update[i] = current;
         mem.store32(slot, trampoline);
-    }
-    const std::uint32_t slot = g::camera::kStoryCameraVtable + kCameraUpdateSlot * 4u;
-    if (const std::uint32_t current = mem.load32(slot); current != kCameraTrampoline) {
-        g_original_camera = current;
-        mem.store32(slot, kCameraTrampoline);
     }
 }
 

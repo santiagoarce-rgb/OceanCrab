@@ -193,8 +193,14 @@ void controls_menu() {
         save_spongebob_setting("Controls", key, value ? "true" : "false");
     };
     ImGui::SeparatorText("Camera");
-    if (ImGui::Checkbox("Mouse / right stick camera", &controls.camera_stick)) save_bool("CameraStick", controls.camera_stick);
+    if (ImGui::Checkbox("Right stick / mouse turns the camera", &controls.camera_stick)) save_bool("CameraStick", controls.camera_stick);
     ImGui::BeginDisabled(!controls.camera_stick);
+    int stick_speed = static_cast<int>(controls.camera_stick_speed);
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::SliderInt("Right stick speed", &stick_speed, 10, 100, "%d%%"))
+        controls.camera_stick_speed = static_cast<std::uint32_t>(stick_speed);
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        save_spongebob_setting("Controls", "CameraStickSpeed", std::to_string(controls.camera_stick_speed));
     int sensitivity = static_cast<int>(controls.mouse_sensitivity);
     ImGui::SetNextItemWidth(200.0f);
     if (ImGui::SliderInt("Mouse sensitivity", &sensitivity, 1, 100)) controls.mouse_sensitivity = static_cast<std::uint32_t>(sensitivity);

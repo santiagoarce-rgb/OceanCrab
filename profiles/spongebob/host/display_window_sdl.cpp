@@ -512,6 +512,8 @@ HostInputState display_window_input() {
 
     HostInputState input{};
     const auto publish = [&]() -> HostInputState {
+        // Off in F1 > Controls: the game sees the right stick at rest.
+        if (!spongebob_render_configuration().controls.camera_stick) input.camera_x = input.camera_y = 0;
         spongebob_camera_set_axes(input.camera_x, input.camera_y);
         spongebob_set_host_drive_inputs(input.accelerate, input.brake);
         cached = input;
@@ -608,8 +610,10 @@ HostInputState display_window_input() {
         input.analog_x = pad_x;
         input.analog_y = pad_y;
     }
-    const int camera_x = stick_to_psp(axis(SDL_CONTROLLER_AXIS_RIGHTX), false) - 128;
-    int camera_y = stick_to_psp(axis(SDL_CONTROLLER_AXIS_RIGHTY), true) - 128;
+    // Camera speed is applied here, before the stick enters recordings and online inputs.
+    const int speed = static_cast<int>(spongebob_render_configuration().controls.camera_stick_speed);
+    const int camera_x = (stick_to_psp(axis(SDL_CONTROLLER_AXIS_RIGHTX), false) - 128) * speed / 100;
+    int camera_y = (stick_to_psp(axis(SDL_CONTROLLER_AXIS_RIGHTY), true) - 128) * speed / 100;
     if (controls.invert_camera_y) camera_y = -camera_y;
     if (camera_x != 0 || camera_y != 0) {
         input.camera_x = std::clamp(camera_x, -127, 127);

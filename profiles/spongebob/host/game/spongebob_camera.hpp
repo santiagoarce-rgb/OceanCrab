@@ -11,8 +11,11 @@
 // eye behind the player. Holding R turns the stick into a free orbit: x spins
 // the azimuth (~4.5 deg/frame at full tilt), y the elevation (clamped near
 // -4.4 deg at the bottom), and the player stops walking (speed 0.20 vs 3.57).
-// No angle is stored: the orbit state is the eye position itself, rotated
-// about the target each frame. Released, the elevation drifts back to ~7 deg.
+// The heading is not stored: the eye position itself is rotated about the target
+// each frame. The elevation is an angle (+0x1C0): the update (0x0880A51C..)
+// takes its sine and cosine with the distance 3.0 (0x08A5C17C) and height 0.9
+// (0x08A5C188), eases it back to 0 at 0.4 rad/s (0x08A5C180) and keeps it
+// above -0.8 (0x08A5C184). 0 is the default view, ~15 deg down; 0.8 ~60 deg down.
 
 #include <cstdint>
 
@@ -30,6 +33,7 @@ inline constexpr std::uint32_t kTargetSmoothed = 0x090u; // float x,y,z  (likely
 inline constexpr std::uint32_t kTargetGoal = 0x09Cu;     // float x,y,z  (likely)
 inline constexpr std::uint32_t kEyeCopy = 0x190u;        // float x,y,z  (likely)
 inline constexpr std::uint32_t kTargetCopy = 0x1A8u;     // float x,y,z  (likely)
+inline constexpr std::uint32_t kElevation = 0x1C0u;      // float radians, 0 = default (confirmed)
 inline constexpr std::uint32_t kOrbitDistance = 0x1D0u;  // float ~3.11  (confirmed)
 
 }  // namespace spongebob::game::camera

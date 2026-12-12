@@ -58,7 +58,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 9u;  // 9: priority preemption in the scheduler (8: 16 KB units, 0.12.1)
+constexpr std::uint16_t kProtocol = 10u;  // 10: right-stick camera in the pads (9: thread preemption)
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
@@ -98,6 +98,7 @@ struct Chunk {  // host -> guest: a piece of the host's save
 struct Pad {
     std::uint16_t buttons{};
     std::uint8_t x{128u}, y{128u};
+    std::uint8_t camera_x{128u}, camera_y{128u};  // the right stick (spongebob_camera_stick.hpp)
 };
 
 constexpr std::uint32_t kMaxInputs = 64u;
@@ -438,7 +439,9 @@ Pad sample_pad(std::uint64_t frame) {
     Pad pad;
     pad.x = input.analog_x;
     pad.y = input.analog_y;
-    apply_input_script(script, frame, buttons, pad.x, pad.y);
+    pad.camera_x = static_cast<std::uint8_t>(128 + std::clamp(input.camera_x, -127, 127));
+    pad.camera_y = static_cast<std::uint8_t>(128 - std::clamp(input.camera_y, -127, 127));
+    apply_input_script(script, frame, buttons, pad.x, pad.y, &pad.camera_x, &pad.camera_y);
     pad.buttons = static_cast<std::uint16_t>(buttons);
     return pad;
 }
@@ -1021,6 +1024,8 @@ HostInputState coop_player1_input() {
     input.buttons = g_player1.buttons;
     input.analog_x = g_player1.x;
     input.analog_y = g_player1.y;
+    input.camera_x = static_cast<int>(g_player1.camera_x) - 128;
+    input.camera_y = 128 - static_cast<int>(g_player1.camera_y);
     return input;
 }
 

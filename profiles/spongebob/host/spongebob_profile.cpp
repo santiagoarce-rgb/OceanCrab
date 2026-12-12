@@ -1,5 +1,6 @@
 #include "spongebob_profile.hpp"
 #include "spongebob_sas.hpp"
+#include "spongebob_camera_stick.hpp"
 #include "spongebob_audio_output.hpp"
 #include "display_window.hpp"
 #include "ge_gpu_backend.hpp"
@@ -706,26 +707,30 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         // PSPRECOMP_INPUT_SCRIPT (spongebob_input_script.hpp): so menus see press/release edges.
         static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT"));
         std::uint8_t analog_x = input.analog_x, analog_y = input.analog_y;
-        if (!online) apply_input_script(script, frame_present_count, buttons, analog_x, analog_y);
+        // The right stick (spongebob_camera_stick.hpp), PSP style: 128 = centre, y down.
+        std::uint8_t camera_x = static_cast<std::uint8_t>(128 + std::clamp(input.camera_x, -127, 127));
+        std::uint8_t camera_y = static_cast<std::uint8_t>(128 - std::clamp(input.camera_y, -127, 127));
+        if (!online) apply_input_script(script, frame_present_count, buttons, analog_x, analog_y, &camera_x, &camera_y);
         for (std::uint32_t i = 0u; i < count; ++i) {
             const std::uint32_t sample = destination + i * kSampleSize;
             rt.memory().store32(sample, 0u);              // TimeStamp
             rt.memory().store32(sample + 4u, buttons);    // Buttons (PSP bitmask)
             rt.memory().store8(sample + 8u, analog_x);  // Lx
             rt.memory().store8(sample + 9u, analog_y);  // Ly
-            rt.memory().store8(sample + 10u, 128u);           // rx
-            rt.memory().store8(sample + 11u, 128u);           // ry
+            rt.memory().store8(sample + 10u, camera_x);       // rx (the game never reads it)
+            rt.memory().store8(sample + 11u, camera_y);       // ry
             rt.memory().zero(sample + 12u, 4u);               // Rsrv
         }
         // PSPRECOMP_INPUT_RECORD=<file> / PSPRECOMP_INPUT_REPLAY=<file>: record every
         // pad read the game makes (live play), and feed it back read for read in a
         // later run (headless), so a play session to any level can be reproduced.
-        // Records are {u32 read index, u32 frame, u32 buttons, u8 lx, u8 ly, u16 0}.
+        // Records are {u32 read index, u32 frame, u32 buttons, u8 lx, u8 ly, u8 rx^0x80, u8 ry^0x80}:
+        // older recordings have 0 there, the right stick at rest.
         // Virtual time makes the game deterministic for the same input; replay
         // checks the frame of each read and warns once if it drifts.
         {
             static std::uint64_t read_index = 0u;
-            struct PadRecord { std::uint32_t index, frame, buttons; std::uint8_t lx, ly; std::uint16_t pad; };
+            struct PadRecord { std::uint32_t index, frame, buttons; std::uint8_t lx, ly, rx, ry; };
             static std::FILE *record = [] {
                 const char *path = std::getenv("PSPRECOMP_INPUT_RECORD");
                 std::FILE *f = path != nullptr ? std::fopen(path, "wb") : nullptr;
@@ -754,6 +759,8 @@ void register_other_stubs(psprecomp::Runtime &rt) {
                 buttons = r.buttons;
                 analog_x = r.lx;
                 analog_y = r.ly;
+                camera_x = static_cast<std::uint8_t>(r.rx ^ 0x80u);
+                camera_y = static_cast<std::uint8_t>(r.ry ^ 0x80u);
                 if (read_index + 1u == replay.size())
                     std::cerr << "[input] replay finished at frame " << frame_present_count << "\n";
                 for (std::uint32_t i = 0u; i < count; ++i) {
@@ -761,11 +768,14 @@ void register_other_stubs(psprecomp::Runtime &rt) {
                     rt.memory().store32(sample + 4u, buttons);
                     rt.memory().store8(sample + 8u, analog_x);
                     rt.memory().store8(sample + 9u, analog_y);
+                    rt.memory().store8(sample + 10u, camera_x);
+                    rt.memory().store8(sample + 11u, camera_y);
                 }
             }
             if (record != nullptr) {
                 const PadRecord r{static_cast<std::uint32_t>(read_index), static_cast<std::uint32_t>(frame_present_count),
-                                  buttons, analog_x, analog_y, 0u};
+                                  buttons, analog_x, analog_y,
+                                  static_cast<std::uint8_t>(camera_x ^ 0x80u), static_cast<std::uint8_t>(camera_y ^ 0x80u)};
                 std::fwrite(&r, sizeof r, 1u, record);
                 std::fflush(record);  // 1-2 reads per frame; nothing lost on Ctrl+C or a crash
             }
@@ -774,6 +784,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         last_pad_buttons = buttons;
         last_pad_lx = analog_x;
         last_pad_ly = analog_y;
+        camera_stick_set(camera_x, camera_y);
         ctx.set_gpr(2, count);
     };
     rt.register_hle("sceCtrl", 0x3A622550u,  // sceCtrlPeekBufferPositive

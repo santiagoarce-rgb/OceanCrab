@@ -134,6 +134,7 @@ inline constexpr float kGameNativeAspectRatio = 16.0f / 9.0f;
 
 struct ControlsConfiguration {
     bool camera_stick{true};
+    std::uint32_t camera_stick_speed{50u};  // % of the fastest turn (one turn a second)
     std::uint32_t mouse_sensitivity{12u};
     std::uint32_t camera_smoothing{50u};
     bool invert_camera_y{false};

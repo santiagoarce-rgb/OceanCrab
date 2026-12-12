@@ -381,6 +381,11 @@ void apply_controls_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Controls.CameraStick expects true/false");
         return;
     }
+    if (key == "camerastickspeed") {
+        if (!parse_u32(value, 10u, 100u, config.controls.camera_stick_speed))
+            warning(config, line, "Controls.CameraStickSpeed must be between 10 and 100");
+        return;
+    }
     if (key == "mousesensitivity") {
         if (!parse_u32(value, 1u, 100u, config.controls.mouse_sensitivity))
             warning(config, line, "Controls.MouseSensitivity must be between 1 and 100");
