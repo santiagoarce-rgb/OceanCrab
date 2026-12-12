@@ -58,7 +58,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 6u;
+constexpr std::uint16_t kProtocol = 7u;  // 7: player 2 is freed with its level (0.12.0)
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {

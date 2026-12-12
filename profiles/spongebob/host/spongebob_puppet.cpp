@@ -20,6 +20,8 @@ namespace g = game;
 constexpr std::uint32_t kLoadEntityInstance = 0x0880D1BCu;  // (file, instance name, &out, 1)
 constexpr std::uint32_t kSpongeBobEntFile = 0x08A604FCu;    // "sb01.ent"
 constexpr std::uint32_t kPostLoadSlot = 5u;                 // CSpongeBobEnt::vfunc_05 (collision, ...)
+constexpr std::uint32_t kDeleteSlot = 1u;                   // deleting destructor
+constexpr std::uint32_t kRefCount = 4u;                     // entity reference count
 // Player 2 comes back to player 1 past these (they share a screen).
 constexpr float kLeashDistance = 12.0f;
 constexpr float kLeashBelow = 5.0f;        // fell off something
@@ -65,6 +67,19 @@ bool spawn(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std
     mem.store32(session + g::kSessionPlayer, player);  // its constructor took over the session
     if (!ready.ok) {
         std::cerr << "[puppet] post-load failed\n";
+        return false;
+    }
+    // Drop the reference the load handed us, as the game does after its own
+    // loads (0x0880D50C): entity+4 counts references, and slot 1 deletes. The
+    // level keeps its own and frees the puppet when it unloads; holding ours
+    // leaked a whole CSpongeBobEnt (~230 KB) per level, until a long co-op
+    // session ran the engine heap dry (a texture load got NULL and crashed).
+    if (const std::uint32_t refs = mem.load32(entity + kRefCount); refs > 1u) {
+        mem.store32(entity + kRefCount, refs - 1u);
+    } else {
+        std::cerr << "[puppet] the level did not keep player 2 (refs=" << refs << ")\n";
+        mem.store32(entity + kRefCount, 0u);
+        (void)host_call_guest(rt, caller, mem.load32(mem.load32(entity) + kDeleteSlot * 4u), {entity});
         return false;
     }
     g_puppet = entity;

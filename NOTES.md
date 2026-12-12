@@ -988,3 +988,24 @@ Otros pendientes:
   dispositivo (`framebufferColorSampleCounts & framebufferDepthSampleCounts`). Default ahora 1 (era 4 sin efecto). Costo en la
   Vega a 1080p: GPU 1.3 → 2.7 ms (4x) / 3.3 ms (8x).
 - Falta: probar la ruta Vulkan en ventanas reales (niri en la HP, KDE, Windows) antes de 0.12.0.
+
+## 2026-12-12 — crash del co-op largo: el jugador 2 se fugaba
+
+- Crash de una partida co-op local de ~65 min (cuadro ~235 000, `sl03`, al pausar): `memcpy` (`0x089FBB04`) a NULL desde
+  `CPSPTexture::Load` (`0x0898C600`): `CMHeapMgr` alloc (`0x089C3164` → `CMHeapLocal::vfunc_08`) devolvió 0. El motor no revisa.
+- `CMHeapLocal` (vtable `0x08A7CEF8`): `+0x2C` tamaño de cabecera, `+0x38` primer hueco libre, `+0x40` bytes usados, `+0x44`
+  pico, `+0x48` bloques. Bloque: `+0` magia (`0xABCDEF01` ocupado / `0xABCDEF02` libre), `+8` tamaño, `+0x10` siguiente libre.
+  Heap principal en `0x08B72014`, ~18.8 MB. Diagnóstico nuevo: `PSPRECOMP_ENGINE_HEAP_DIAG[=<n>]`.
+- Medido: en el nivel 1 quedan ~4 MB libres; la pausa toma ~290 KB y los devuelve; quedarse en un nivel no fuga. En el hub el
+  contador `+0x40` sube ~64 B/cuadro sin que cambien bloques ni libre (contabilidad del motor, no memoria real).
+- **Causa**: entidades con conteo de referencias en `+4` (slot 1 = destructor). `LoadEntityInstance(..., &out, 1)` entrega una
+  referencia; el juego la suelta tras el post-load (`0x0880D50C`: `+4 -= 1`, si 0 → slot 1) y el nivel conserva la suya.
+  `spawn()` del puppet no la soltaba: cada carga de nivel con co-op dejaba vivo un `CSpongeBobEnt` (~230 KB). Al volver al hub:
+  6 510 KB libres con co-op contra 6 741 KB sin él; con el arreglo, 6 741 en ambos.
+- Al descargarse el nivel el destructor deja la vtable de la clase base (`0x08A7A1D8`) y `+4 = 0`, así que las comprobaciones de
+  vtable del host (`puppet_alive`, `puppet_valid`) ya descartan al puppet liberado.
+- `kProtocol` 7 (las dos PCs tienen que liberar igual). Pendiente: probarlo en una partida online real; en headless el guion y
+  `INPUT_REPLAY` no alimentan el lockstep (el replay en el host desincroniza en el tick 120 por eso, no por el puppet).
+- Pantalla ancha: la PSP ya es 16:9 (480×272); en un monitor 16:9 no hay nada que ensanchar. `[Widescreen]` es herencia de VCS
+  sin efecto. Para ultrawide habría que ensanchar proyección, targets y el recorte de objetos del juego: pendiente.
+
