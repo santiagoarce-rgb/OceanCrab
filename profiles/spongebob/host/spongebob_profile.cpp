@@ -173,8 +173,11 @@ bool frame_profile_active() { return frame_profile.enabled || frame_stats_live; 
 struct ProfileScope {
     std::uint64_t *sink;
     std::chrono::steady_clock::time_point start;
+    // No clock read while nothing collects: on a machine whose clock source is
+    // HPET (the kernel distrusts the TSC) one read costs over a microsecond.
     explicit ProfileScope(std::uint64_t &target)
-        : sink(frame_profile_active() ? &target : nullptr), start(std::chrono::steady_clock::now()) {}
+        : sink(frame_profile_active() ? &target : nullptr),
+          start(sink != nullptr ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
     ~ProfileScope() {
         if (sink != nullptr)
             *sink += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
