@@ -1132,3 +1132,28 @@ Después: mods en Lua (los niveles ya usan Lua; 39 librerías mapeadas), randomi
   del hub); comparar siempre con la misma opción. El guion de New Game de CLAUDE.md necesita `PSPRECOMP_FRAME_RATE=30`.
 - Sin probar: con mando físico en la ventana real, el mouse, vehículos/minijuegos (otra cámara: no se toca) y el panel
   de F1 en pantalla (la captura de `PSPRECOMP_WINDOW_SHOT` sale en blanco arriba).
+
+## 2026-12-12 (7) — Discord Rich Presence (pedido del usuario, 0.13)
+
+- El usuario confirmó que la cámara con stick derecho "funciona muy bien"; se hizo push. Pidió para la siguiente versión
+  **Discord Rich Presence** y **modo primera persona**. Creó la aplicación de Discord: id `1581459958707261492` (público;
+  CMake `OCEANCRAB_DISCORD_APP_ID`, `off` lo quita).
+- `host/spongebob_discord.*`: IPC local de Discord sin SDK (socket `discord-ipc-N` en `XDG_RUNTIME_DIR`/`TMPDIR`/`/tmp`,
+  también Flatpak, Snap y Vesktop; pipe `\\.\pipe\discord-ipc-N` en Windows). Handshake (op 0) → `READY` → `SET_ACTIVITY`
+  (op 1), PING/PONG, y se borra la actividad al salir o al apagarlo. Hilo propio: el juego nunca espera a Discord; mínimo 4 s
+  entre actualizaciones (Discord acepta 5 cada 20 s). Solo **lee** el juego (nombre del nivel de la sesión, `+0x0C`) y el estado
+  del co-op: no toca la memoria del juego, así que el lockstep no cambia y `kProtocol` sigue en 10.
+- Muestra: detalles = nombre del nivel según el propio juego, estado = "Level N of 12 · Solo/Local co-op/Online co-op"
+  (co-op solo si el jugador 2 ya está en el mundo), "In the menus" sin sesión, tiempo de juego, imagen `logo`.
+- **Nombres de los niveles**: `strdb_en.pkg` son textos UTF-16 comprimidos con gzip (tabla de 0x34 B por entrada desde 0x30:
+  nombre[32], id, tamaño, tamaño comprimido, offset). `NAM_SL01`…`NAM_SBB3` y `NAM_SHUB`; orden de la historia (Act 1–3):
+  sl01, sl02, sl03, sbb1, sl04, sl05, sl06, sbb2, sl07, sl08, sl09, sbb3 (coincide con la lista del usuario: sl07 = nivel 9).
+  `LEVEL_SL0x` son nombres de zona ("Jelly Fields 1", "Rock Bottom"...).
+- `[Discord] RichPresence` (F1 › Ocean Crab, con el estado de la conexión). Apagado en corridas headless (`PSPRECOMP_INPUT_*`,
+  `SIMULATE_BUTTON`) salvo `PSPRECOMP_DISCORD=1`; `PSPRECOMP_DISCORD_IPC=<socket>` para probar con un Discord falso,
+  `PSPRECOMP_DISCORD_LOG` imprime lo enviado.
+- Probado en headless contra un Discord falso (Python, socket en el scratchpad): menús → hub ("Home Sweet Home!") → nivel 1
+  ("Fun times jellyfishing with Patrick", "Level 1 of 12 · Solo") y borrado al salir. Compila para Windows (llvm-mingw).
+  **Sin probar**: el Discord real, el pipe de Windows y el panel de F1 en pantalla. La imagen grande necesita que el usuario
+  suba un asset llamado `logo` en el Developer Portal (Rich Presence › Art Assets).
+- Ojo: `hasta_nivel9.bin` hoy carga `sl01` (el nivel 1), no el 9.

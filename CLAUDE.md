@@ -188,6 +188,9 @@ que marcarlos así.
 - `PSPRECOMP_CAMERA_LOG[=all]` — rumbo/elevación/distancia de `CCameraStory` cada 30 actualizaciones (o cada una), con el
   stick derecho y el ángulo `+0x1C0`. **Cámara con el stick derecho** (`host/spongebob_camera_stick.*`): el stick viaja en
   `rx/ry` de la muestra del pad (grabaciones y co-op en línea); el hook de la cámara se instala la primera vez que se mueve.
+- `PSPRECOMP_DISCORD=0|1`, `PSPRECOMP_DISCORD_IPC=<socket>`, `PSPRECOMP_DISCORD_LOG` — Discord Rich Presence
+  (`host/spongebob_discord.*`, `[Discord] RichPresence`, F1 › Ocean Crab; CMake `OCEANCRAB_DISCORD_APP_ID`). Solo lee el juego;
+  apagado en corridas headless salvo `=1`. **En pruebas usar `PSPRECOMP_DISCORD_IPC` con un Discord falso, nunca el del usuario.**
 - `PSPRECOMP_MAX_DISPATCHES` — tope de dispatches (default 4 000 000 000).
 - `PSPRECOMP_SPIN_YIELD_TICKS` — ticks con el mismo PC antes de forzar yield (default 4).
 
