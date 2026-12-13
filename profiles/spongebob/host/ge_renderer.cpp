@@ -207,6 +207,8 @@ bool legacy_vertex_staging_enabled() noexcept {
     return enabled;
 }
 
+bool g_split_hud = false;
+
 float spongebob_hud_scale() noexcept {
     static const float scale = [] {
         const SpongebobConfiguration &config = spongebob_render_configuration();
@@ -488,6 +490,9 @@ void reset_ge_transform_state(GeTransformState &state) noexcept {
     state.projection[0] = state.projection[5] = state.projection[10] = state.projection[15] = 1.0f;
     state.morph_weights[0] = 1.0f;
 }
+
+void ge_renderer_set_split_hud(bool split) noexcept { g_split_hud = split; }
+bool ge_renderer_split_hud() noexcept { return g_split_hud; }
 
 void update_ge_transform_state(GeTransformState &state, std::uint32_t command,
                                std::uint32_t data) noexcept {
@@ -4876,6 +4881,26 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
             scale_hud_vertices(vertices, primitive, static_cast<float>(logical_width),
                                static_cast<float>(logical_height), hud_scale,
                                kFullWidthFraction, setup, gpu_draw);
+        }
+
+        if (hud_candidate && !full_width && g_split_hud) {
+            // Split screen: only the middle half of the frame is shown. A piece
+            // in the outer third moves a quarter of the width towards the middle.
+            std::uint32_t logical_width = 480u, logical_height = 272u;
+            ge_gpu_backend_display_logical_size(logical_width, logical_height);
+            const float width = static_cast<float>(logical_width);
+            const float centre = 0.5f * (min_x + max_x);
+            const float shift = centre < width / 3.0f ? width / 4.0f : centre > width * 2.0f / 3.0f ? -width / 4.0f : 0.0f;
+            if (shift != 0.0f) {
+                for (Vertex &vertex : vertices) vertex.x += shift;
+                const auto moved = [&](std::int32_t value) {
+                    return std::clamp(value + static_cast<std::int32_t>(shift), 0, static_cast<std::int32_t>(logical_width));
+                };
+                setup.scissor_x0 = moved(setup.scissor_x0);
+                setup.scissor_x1 = moved(setup.scissor_x1);
+                gpu_draw.scissor_x0 = setup.scissor_x0;
+                gpu_draw.scissor_x1 = setup.scissor_x1;
+            }
         }
 
         if (hud_candidate && !full_width && hud.shrink != 1.0f) {

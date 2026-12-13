@@ -78,10 +78,14 @@ void log_camera(const psprecomp::GuestMemory &mem, std::uint32_t camera) {
 
 bool camera_stick_turn(psprecomp::GuestMemory &mem, std::uint32_t camera, float dt) {
     log_camera(mem, camera);
-    if ((g_rx == 128u && g_ry == 128u) || !(dt > 0.0f)) return false;
+    return camera_stick_turn(mem, camera, dt, g_rx, g_ry);
+}
+
+bool camera_stick_turn(psprecomp::GuestMemory &mem, std::uint32_t camera, float dt, std::uint8_t rx, std::uint8_t ry) {
+    if ((rx == 128u && ry == 128u) || !(dt > 0.0f)) return false;
     if (dt > 0.1f) dt = 0.1f;
-    const float right = static_cast<float>(static_cast<int>(g_rx) - 128) / 127.0f;
-    const float up = static_cast<float>(128 - static_cast<int>(g_ry)) / 127.0f;
+    const float right = static_cast<float>(static_cast<int>(rx) - 128) / 127.0f;
+    const float up = static_cast<float>(128 - static_cast<int>(ry)) / 127.0f;
     // Stick right turns the view right: its heading (atan2(x, z)) goes down.
     if (right != 0.0f) {
         float sy, cy;

@@ -160,6 +160,7 @@ struct Presenter {
     std::array<bool, kInFlight> submitted{};
     std::uint32_t frame{};
     std::uint32_t shown_target{0xFFFFFFFFu};  // the display target on screen
+    bool show_split{};  // the split-screen image instead (VulkanState::split)
     // A frame the CPU made (guest VRAM before the GE drew anything).
     bool show_cpu{};
     bool cpu_dirty{};
@@ -175,6 +176,12 @@ struct VulkanState {
     // Rendering.MSAA, clamped to what the device supports for color and depth.
     VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
     Presenter present{};
+    // Split screen (ge_gpu_backend_set_split_view): each finished frame of a
+    // player's view puts its middle half into that player's half of `split`,
+    // and `split` is what is shown or read back.
+    GpuImage split{};
+    std::uint32_t split_view{};    // the view of the frame being finished: 0 none, 1 left, 2 right
+    bool split_fresh{};            // `split` holds nothing yet: clear it first
     GeGpuBackendReport report{};
     bool enabled{};
     VkInstance instance{};
@@ -1246,6 +1253,7 @@ void destroy_backend(VulkanState &s) noexcept {
     for (auto &entry : s.textures) destroy_image(s, entry.second.gpu);
     s.textures.clear();
     destroy_image(s, s.white.gpu);
+    destroy_image(s, s.split), s.split = GpuImage{};
     for (auto &entry : s.sampler_cache) {
         if (entry.second != VK_NULL_HANDLE) vkDestroySampler(s.device, entry.second, nullptr);
     }
@@ -2563,6 +2571,59 @@ void ge_gpu_backend_display_logical_size(std::uint32_t &width, std::uint32_t &he
     height = s.display_logical_height;
 }
 
+// Split screen: the middle half of this frame (one player's view, drawn full
+// size) goes to that player's half of s.split, with a thin black gap between
+// the halves. Same aspect as the full view, just narrower. False when the
+// image could not be made: the frame is then shown whole.
+bool compose_split(VulkanState &s, Target &display) {
+    const std::uint32_t width = s.target_width, height = s.target_height;
+    if (s.split.image != VK_NULL_HANDLE && (s.split.width != width || s.split.height != height))
+        destroy_image(s, s.split), s.split = GpuImage{};
+    if (s.split.image == VK_NULL_HANDLE) {
+        std::string error;
+        if (!create_image(s, s.split, width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                          error)) {
+            std::cerr << "[vulkan] split screen: " << error << "\n";
+            destroy_image(s, s.split), s.split = GpuImage{};
+            return false;
+        }
+        s.split_fresh = true;
+    }
+    transition_image(s.command, s.split.image, s.split.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                     VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    if (s.split_fresh) {
+        VkClearColorValue black{};
+        black.float32[3] = 1.0f;
+        VkImageSubresourceRange range{};
+        range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        range.levelCount = 1u;
+        range.layerCount = 1u;
+        vkCmdClearColorImage(s.command, s.split.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1u, &range);
+        s.split_fresh = false;
+    }
+    const VkImageLayout restore = display.color.layout == VK_IMAGE_LAYOUT_UNDEFINED
+                                      ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : display.color.layout;
+    transition_image(s.command, display.color.image, display.color.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    const std::int32_t w = static_cast<std::int32_t>(width), h = static_cast<std::int32_t>(height);
+    const std::int32_t half = w / 2, gap = std::max<std::int32_t>(1, w / 480);
+    VkImageCopy region{};
+    region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.srcSubresource.layerCount = 1u;
+    region.dstSubresource = region.srcSubresource;
+    const std::int32_t part = half - gap;
+    region.srcOffset = {(w - part) / 2, 0, 0};
+    region.dstOffset = {s.split_view == 1u ? 0 : half + gap, 0, 0};
+    region.extent = {static_cast<std::uint32_t>(part), static_cast<std::uint32_t>(h), 1u};
+    vkCmdCopyImage(s.command, display.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.split.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &region);
+    transition_image(s.command, display.color.image, display.color.layout, restore, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    transition_image(s.command, s.split.image, s.split.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    return true;
+}
+
 bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
@@ -2835,22 +2896,25 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     end_pass(s);
     Target *display = find_target(s, s.display_framebuffer);
     const bool display_ready = touched_display && display != nullptr && display->color.image != VK_NULL_HANDLE;
+    const bool split = display_ready && s.split_view != 0u && compose_split(s, *display);
     if (display_ready && s.present.active) {  // the window blits it on the GPU: no readback
         s.present.shown_target = display->address;
+        s.present.show_split = split;
         s.present.show_cpu = false;
         s.had_frame = true;
     } else if (display_ready) {
-        transition_image(s.command, display->color.image, display->color.layout,
+        GpuImage &shown = split ? s.split : display->color;
+        const VkImageLayout restore = split ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        transition_image(s.command, shown.image, shown.layout,
                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
         VkBufferImageCopy copy{};
         copy.bufferOffset = readback_base;
         copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         copy.imageSubresource.layerCount = 1u;
         copy.imageExtent = {s.target_width, s.target_height, 1u};
-        vkCmdCopyImageToBuffer(s.command, display->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        vkCmdCopyImageToBuffer(s.command, shown.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                s.readback, 1u, &copy);
-        transition_image(s.command, display->color.image, display->color.layout,
-                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        transition_image(s.command, shown.image, shown.layout, restore, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     }
     if (s.timestamps != VK_NULL_HANDLE)
         vkCmdWriteTimestamp(s.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.timestamps, 2u * slot + 1u);
@@ -2920,6 +2984,13 @@ bool ge_gpu_backend_copy_game_frame_rgba(std::span<std::byte> destination) noexc
 }
 bool ge_gpu_backend_presents_directly() noexcept { return state().present.active; }
 
+void ge_gpu_backend_set_split_view(std::uint32_t view) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (view != 0u && s.split_view == 0u) s.split_fresh = true;  // a new split: no stale half
+    s.split_view = view;
+}
+
 bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const char *shot_path) noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
@@ -2980,13 +3051,18 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
         source = &p.cpu_image;
         source_width = p.cpu_image.width;
         source_height = p.cpu_image.height;
+    } else if (p.show_split && s.split.image != VK_NULL_HANDLE) {
+        source = &s.split;
+        source_width = s.split.width;
+        source_height = s.split.height;
     } else if (Target *target = find_target(s, p.shown_target); target != nullptr && target->color.image) {
         source = &target->color;
         source_width = s.target_width;
         source_height = s.target_height;
     }
     if (source != nullptr) {
-        const VkImageLayout restore = source == &p.cpu_image || source->layout == VK_IMAGE_LAYOUT_UNDEFINED
+        const VkImageLayout restore = source == &s.split ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+                                      : source == &p.cpu_image || source->layout == VK_IMAGE_LAYOUT_UNDEFINED
                                           ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : source->layout;
         transition_image(command, source->image, source->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                          VK_IMAGE_ASPECT_COLOR_BIT, 1u);

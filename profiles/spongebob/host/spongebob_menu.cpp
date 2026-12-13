@@ -10,6 +10,7 @@
 #include "spongebob_menu_tools.hpp"
 #include "display_window.hpp"
 #include "spongebob_coop.hpp"
+#include "spongebob_shared_world.hpp"
 #include "spongebob_discord.hpp"
 
 #include <SDL.h>
@@ -329,6 +330,22 @@ void coop_menu() {
             ImGui::TextDisabled(pads == 1 ? "Player 1: keyboard. Player 2: the controller."
                                           : "Connect a controller for player 2.");
         }
+        int camera = cfg.split_screen ? 0 : 1;
+        ImGui::TextUnformatted("Camera:");
+        ImGui::SameLine();
+        bool changed = ImGui::RadioButton("Split screen", &camera, 0);
+        ImGui::SameLine();
+        changed |= ImGui::RadioButton("Shared", &camera, 1);
+        if (changed) {
+            cfg.split_screen = camera == 0;
+            save_spongebob_setting("Coop", "Camera", cfg.split_screen ? "split" : "shared");
+        }
+        ImGui::TextDisabled(cfg.split_screen ? "Each player has half the screen and a camera (right stick)."
+                                             : "One camera frames both players.");
+        if (std::getenv("PSPRECOMP_COOP_CAMERA") != nullptr) ImGui::TextDisabled("PSPRECOMP_COOP_CAMERA overrides this.");
+        if (ImGui::Button("Reset camera (F10)")) shared_world_reset_camera();
+        ImGui::SameLine();
+        ImGui::TextDisabled("When a level event leaves it stuck.");
         if (puppet_status().entity == 0u) ImGui::TextDisabled("Player 2 joins at the next level load.");
         return;
     }
@@ -474,6 +491,14 @@ void cheats_menu() {
     ImGui::SameLine();
     if (ImGui::SmallButton("1x##move")) c.move_speed_percent = 100u;
 
+    ImGui::SeparatorText("Co-op");
+    ImGui::BeginDisabled(puppet_status().entity == 0u);
+    if (ImGui::Button("Player 2 to player 1 (F8)")) c.player2_to_player1_request = true;
+    ImGui::SameLine();
+    if (ImGui::Button("Player 1 to player 2 (F9)")) c.player1_to_player2_request = true;
+    ImGui::EndDisabled();
+    if (puppet_status().entity == 0u) ImGui::TextDisabled("With a player 2 in the level (F1 > Co-op).");
+
     ImGui::SeparatorText("Enemies");
     toggle("One hit defeats enemies", c.one_hit_kills);
 
@@ -490,14 +515,6 @@ void cheats_menu() {
     ImGui::SameLine();
     if (ImGui::Button("Set score")) c.set_score_request = score;
     ImGui::TextDisabled("Applied on the next frame while a level is loaded.");
-
-    ImGui::SeparatorText("Co-op");
-    ImGui::BeginDisabled(puppet_status().entity == 0u);
-    if (ImGui::Button("Player 2 to player 1 (F8)")) c.player2_to_player1_request = true;
-    ImGui::SameLine();
-    if (ImGui::Button("Player 1 to player 2 (F9)")) c.player1_to_player2_request = true;
-    ImGui::EndDisabled();
-    if (puppet_status().entity == 0u) ImGui::TextDisabled("With a player 2 in the level (F1 > Co-op).");
 
     ImGui::SeparatorText("Testing");
     toggle("Turbo (hold Tab)", c.turbo_enabled);
@@ -698,6 +715,7 @@ void menu_handle_event(const SDL_Event &event) {
         case SDL_SCANCODE_J: if (down && event.key.repeat == 0) cheats().moon_jump_enabled = !cheats().moon_jump_enabled; break;
         case SDL_SCANCODE_F8: if (down && event.key.repeat == 0) cheats().player2_to_player1_request = true; break;
         case SDL_SCANCODE_F9: if (down && event.key.repeat == 0) cheats().player1_to_player2_request = true; break;
+        case SDL_SCANCODE_F10: if (down && event.key.repeat == 0 && !coop_online()) shared_world_reset_camera(); break;
         case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
         case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;

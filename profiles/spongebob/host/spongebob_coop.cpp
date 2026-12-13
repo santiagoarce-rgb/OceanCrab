@@ -21,6 +21,7 @@
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -58,7 +59,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 10u;  // 10: right-stick camera in the pads (9: thread preemption)
+constexpr std::uint16_t kProtocol = 11u;  // 11: gadgets react to player 2, who takes damage (10: right-stick camera in the pads)
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
@@ -1029,9 +1030,18 @@ HostInputState coop_player1_input() {
     return input;
 }
 
+bool coop_split_screen() {
+    // PSPRECOMP_COOP_CAMERA=split|shared overrides [Coop] Camera.
+    static const char *forced = std::getenv("PSPRECOMP_COOP_CAMERA");
+    const bool split = forced != nullptr ? std::string_view(forced) != "shared"
+                                         : spongebob_render_configuration().coop.split_screen;
+    return split && g_status.role == CoopRole::Local && !g_online;
+}
+
 PuppetTarget coop_puppet_target() {
     PuppetTarget target;
     HostInputState input;
+    std::uint8_t camera_x = 128u, camera_y = 128u;
     if (g_online && g_status.phase == CoopPhase::Playing) {
         input.buttons = g_player2.buttons;
         input.analog_x = g_player2.x;
@@ -1039,11 +1049,16 @@ PuppetTarget coop_puppet_target() {
     } else if (g_status.role == CoopRole::Local) {
         static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT2"));
         input = display_window_input_player2();
-        apply_input_script(script, world_frame(), input.buttons, input.analog_x, input.analog_y);
+        camera_x = static_cast<std::uint8_t>(128 + std::clamp(input.camera_x, -127, 127));
+        camera_y = static_cast<std::uint8_t>(128 - std::clamp(input.camera_y, -127, 127));
+        apply_input_script(script, world_frame(), input.buttons, input.analog_x, input.analog_y, &camera_x, &camera_y);
     } else {
         return target;
     }
     target.active = true;
+    target.split_screen = coop_split_screen();
+    target.camera[0] = camera_x;
+    target.camera[1] = camera_y;
     // Start pauses and L/R turn the (shared) camera: player 1 only.
     target.held_buttons = input.buttons & (0x00F0u /* d-pad */ | 0xF000u /* face buttons */);
     target.stick[0] = static_cast<float>(input.analog_x - 128) / 127.0f;

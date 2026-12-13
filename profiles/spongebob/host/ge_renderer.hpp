@@ -23,6 +23,12 @@ struct GeTransformState {
 };
 
 void reset_ge_transform_state(GeTransformState &state) noexcept;
+
+// Split screen: the frame being drawn shows only its middle half, so 2D (through
+// mode) HUD pieces near the left or right edge are moved in by a quarter of the
+// width, keeping them in the half on show. Set per frame by the game thread.
+void ge_renderer_set_split_hud(bool split) noexcept;
+[[nodiscard]] bool ge_renderer_split_hud() noexcept;
 void update_ge_transform_state(GeTransformState &state, std::uint32_t command,
                                std::uint32_t data) noexcept;
 

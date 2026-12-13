@@ -25,5 +25,7 @@ void camera_stick_set(std::uint8_t rx, std::uint8_t ry);
 bool camera_stick_used();
 // Turns the camera at `camera` by the stick for `dt` seconds. True if it moved.
 bool camera_stick_turn(psprecomp::GuestMemory &mem, std::uint32_t camera, float dt);
+// The same with another stick (PSP style), for player 2's camera in split screen.
+bool camera_stick_turn(psprecomp::GuestMemory &mem, std::uint32_t camera, float dt, std::uint8_t rx, std::uint8_t ry);
 
 }  // namespace spongebob

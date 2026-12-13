@@ -416,6 +416,11 @@ void ge_gpu_backend_display_logical_size(std::uint32_t &width, std::uint32_t &he
 [[nodiscard]] bool ge_gpu_backend_copy_game_frame_rgba(
     std::span<std::byte> destination) noexcept;
 
+// Split screen: the frame finished next is player `view`'s (1 = left half,
+// 2 = right half), drawn full size; its middle half goes to that side and the
+// other side keeps its last frame. 0 = a whole frame, as normal.
+void ge_gpu_backend_set_split_view(std::uint32_t view) noexcept;
+
 // True when the backend shows frames in the window itself (a Vulkan window):
 // no readback; the window calls ge_gpu_backend_present_window instead.
 [[nodiscard]] bool ge_gpu_backend_presents_directly() noexcept;

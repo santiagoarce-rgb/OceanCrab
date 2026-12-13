@@ -151,6 +151,9 @@ struct CoopConfiguration {
     std::uint32_t port{27450u};
     bool local{};      // local co-op: two players on this computer
     bool swap_pads{};  // local co-op: player 1 gets the second gamepad
+    // Local co-op: each player gets half the screen and a camera of their own
+    // (spongebob_split_screen.hpp); false = one camera framing both.
+    bool split_screen{true};
     std::string room_server;  // "" = the one built in, "off" = none (spongebob_rooms.hpp)
 };
 

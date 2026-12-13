@@ -630,6 +630,16 @@ HostInputState display_window_input_player2() {
     input.buttons = pad_buttons(pad);
     input.analog_x = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), false);
     input.analog_y = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY), false);
+    // The right stick turns player 2's own camera (split screen).
+    const ControlsConfiguration &controls = spongebob_render_configuration().controls;
+    if (controls.camera_stick) {
+        const int speed = static_cast<int>(controls.camera_stick_speed);
+        input.camera_x = std::clamp(
+            (stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX), false) - 128) * speed / 100, -127, 127);
+        int camera_y = (stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY), true) - 128) * speed / 100;
+        if (controls.invert_camera_y) camera_y = -camera_y;
+        input.camera_y = std::clamp(camera_y, -127, 127);
+    }
     return input;
 }
 
