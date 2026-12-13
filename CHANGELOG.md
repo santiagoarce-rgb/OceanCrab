@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.14.0 — split-screen co-op
+
+Online co-op needs this same version on both computers: 0.14.0 cannot play with 0.13.x.
+
+### New
+- **Split-screen co-op.** In local co-op each player now has half of the screen, their own camera (turned with their right stick) and their own HUD. Player 2 walks relative to their own camera. Conversations still fill the whole screen. The old shared camera is still there: F1 › Co-op › *Camera: Shared*. Online co-op keeps one camera for now.
+- **Reset camera** (F10, or F1 › Co-op): when a level event leaves a co-op camera stuck, this puts each camera back behind its player.
+- **Teleport between players** (F8 / F9, or F1 › Cheats): bring player 2 to player 1, or player 1 to player 2.
+
+### Changed
+- **Player 2 takes damage.** When player 2 runs out of health, they fall and come back next to player 1 two seconds later. It costs no lives. *Infinite health* covers both players.
+- **The moon jump is now infinite jumps:** press jump again in mid-air as many times as you like, with the game's own jump. **J** turns it on and off.
+
+### Fixed
+- **Platforms, lasers, electric arcs, vents, spinning wheels, bungees, bombs and water jets react to player 2** (before, only to player 1). Trampolines still only work for player 1.
+
 ## 0.13.0 — camera, updates and Discord
 
 Online co-op needs this same version on both computers: 0.13.0 cannot play with 0.12.x.
