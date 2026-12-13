@@ -98,13 +98,13 @@ Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the ex
 
 The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid laptops).
 
-**Cheats** (F1 → Cheats), handy for testing: infinite health, infinite lives, moon jump (hold **J**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
+**Cheats** (F1 → Cheats), handy for testing: infinite health, infinite lives, moon jump (**J**: jump again in mid-air, as many times as you like), bring player 2 to player 1 or player 1 to player 2 (**F8** / **F9**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
 
 **Developer tools** (F1 → Developer): fly through walls to explore the levels (**F6**), frame statistics, player and enemy inspectors, texture viewer, engine log and memory viewer.
 
 ## Co-op
 
-**Same screen.** Turn on F1 → Co-op → *Local co-op*; player 2 joins at the next level load. With one gamepad, player 2 gets it and player 1 uses the keyboard; with two, the first one connected is player 1. Both players move, fight and collect on their own, and the camera keeps both in view. Player 2 cannot die and returns to player 1 if left behind.
+**Same screen.** Turn on F1 → Co-op → *Local co-op*; player 2 joins at the next level load. With one gamepad, player 2 gets it and player 1 uses the keyboard; with two, the first one connected is player 1. The screen is split in two, each player with their own camera (right stick) and HUD; F1 → Co-op → *Camera* switches to one shared camera that keeps both in view. Both players move, fight and collect on their own, and platforms, lasers, electric arcs and other gadgets react to both (trampolines still only to player 1). Player 2 takes damage too: knocked out, they come back next to player 1 two seconds later, without costing a life. They also return to player 1 if left far behind. If a level event leaves a camera stuck, F1 → Co-op → *Reset camera* (**F10**) puts it back behind its player.
 
 **Online.** Both players share one world: enemies, pickups and progress are the same on both PCs. The host presses F1 → Co-op → *Host a game* and gets a six-letter room code; the guest types it and presses *Join* (both games restart). The two games then connect directly, with no port to open ([how](server/rooms/README.md)). Some networks (mobile data, some schools and offices) do not allow that: then join with the host's address instead, over a VPN such as Tailscale (UDP port 27450). The host is player 1 and the guest plays on a copy of the host's save, without touching its own. Both need the same version of Ocean Crab. Both PCs show the same camera for now.
 
@@ -217,7 +217,7 @@ Display, rendering and timing options live in [`profiles/spongebob/config/Sponge
 | — (camera) | Mouse | Right stick |
 | Start / Select | Esc / V | Start / Back |
 
-Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11** fullscreen, **J** moon jump, **Tab** turbo.
+Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11** fullscreen, **J** moon jump, **F8** / **F9** player 2 to player 1 / player 1 to player 2, **F10** reset the co-op camera, **Tab** turbo.
 
 ## Roadmap
 

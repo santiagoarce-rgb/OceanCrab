@@ -256,11 +256,21 @@ subir `kProtocol`). Códigos de sala: `server/rooms/` (Worker de Cloudflare, sol
 `PSPRECOMP_COOP_DUMP=<carpeta>@<tick>` (RAM de cada lado, para comparar tras un `DESYNC`), `PSPRECOMP_COOP_FROM=<frame>`
 (el jugador 2 entra desde ahí; con `INPUT_REPLAY`), `PSPRECOMP_COOP_RESTART_TEST=<frame>`. `PSPRECOMP_INPUT_SCRIPT2` = guion
 del jugador 2 local. El puppet se crea en cada carga de nivel (nunca a mitad: rompe el checkpoint).
+**Pantalla dividida** (local, por defecto; `[Coop] Camera = split|shared`, `PSPRECOMP_COOP_CAMERA`): el `CCameraStory`
+se actualiza dos veces por cuadro alternando la vista guardada de cada jugador; el backend Vulkan compone las mitades
+(`ge_gpu_backend_set_split_view`) y el HUD ortográfico se corre con el viewport. `PSPRECOMP_SPLIT_LOG` traza la cámara.
+Los aparatos (plataformas, trampolines, láseres, arcos) se enganchan por vtable en `kHooks`; `PSPRECOMP_VTABLE_PROBE=<vtable>,...`
+cuenta las llamadas por slot de una clase (para encontrar por dónde se actualiza). Triggers con altura de salto
+(`CTriggerEnt` +0x1E8, `CTriggerStatic` +0x1D0) ven al J2 (`Pick::Bouncy`, log `[coop] trampoline`), pero **los trampolines
+de sl03 no son esos** (NOTES 2026-12-13 (2)): siguen sin funcionar para el J2.
+El J2 recibe daño; a salud 0 (estado 15) vuelve junto al J1 a los 2 s. Reiniciar cámara: F10 / F1 › Co-op
+(`PSPRECOMP_CAMERA_RESET_AT=<cuadro>` en headless).
 Llamadas host→guest en
 `host/spongebob_guest_call.hpp`. Depuración: `PSPRECOMP_FIND_STRING`, `PSPRECOMP_OBJECT_STRINGS`,
 `PSPRECOMP_DUMP_WORDS` (ver `host/spongebob_world.cpp`).
 
-**Cheats** (`host/spongebob_cheats.hpp`, aplicados en `cheats_tick`): salud/vidas infinitas, moon jump (J),
+**Cheats** (`host/spongebob_cheats.hpp`, aplicados en `cheats_tick`): salud/vidas infinitas, moon jump (J: saltos infinitos; `PSPRECOMP_MOON_JUMP=1`),
+llevar al jugador 2 al 1 / al 1 al 2 (F8/F9),
 turbo (Tab, sin pacing), guardar/cargar posición (F5/F7), velocidad de movimiento (suma (k−1)× el
 desplazamiento propio del jugador: `kMaxSpeed` se reescribe cada cuadro desde una constante compartida),
 un golpe derrota (enemigos reales a 1 de vida), editor de vidas/puntos y teletransporte. La posición

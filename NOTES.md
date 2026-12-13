@@ -1157,3 +1157,70 @@ Después: mods en Lua (los niveles ya usan Lua; 39 librerías mapeadas), randomi
   **Sin probar**: el Discord real, el pipe de Windows y el panel de F1 en pantalla. La imagen grande necesita que el usuario
   suba un asset llamado `logo` en el Developer Portal (Rich Presence › Art Assets).
 - Ojo: `hasta_nivel9.bin` hoy carga `sl01` (el nivel 1), no el 9.
+
+## 2026-12-13 — co-op en pantalla dividida, aparatos para el jugador 2, teletransporte y moon jump (pedido del usuario)
+
+El usuario pidió: pantalla dividida como cámara por defecto del co-op (la compartida queda como opción), que el jugador 2
+reaccione a trampolines, rayos, etc., un truco para llevar a un jugador al otro y un moon jump de saltos infinitos (como el
+de Ship of Harkinian o Lighthouse).
+
+- **Orden de un cuadro** (medido): actualización de cámara (vista v) → tick de VBlank → listas GE (dibujan con la vista que
+  v dejó en el `CWCamera`). El juego hace el flip tras esperar el VBlank, así que lo presentado en un tick se dibujó dos ticks
+  antes: la etiqueta de la mitad viaja `drawn → drawing → flipping → shown`.
+- **`CCameraStory`** (vtable 0x08A741D0, 0x210 B; update = slot 2, 0x0880B1B8, f12 = dt). Palabras que **no** son estado de la
+  vista: 0x00, 0x04, 0x3C, 0x80, 0xB8, 0xFC, 0x118 (vtables de nodos), 0xEC (puntero a sí misma), 0x17C (el `CWCamera`), 0x180,
+  0x184 (entidad seguida, con refcount), 0x1DC. **+0x188 = modo**: 0 siguiendo al jugador, 4 en una conversación (planos
+  propios); en ese modo se dibuja el cuadro entero.
+- **Pantalla dividida**: la cámara se actualiza alternando la vista guardada de cada jugador (dt × 2); para la vista del
+  jugador 2 se cambia el jugador de la sesión y `+0x184` al puppet. Cada mitad muestra el centro de su cuadro (ancho/2) y la
+  compone `compose_split` en Vulkan (imagen propia, `vkCmdCopyImage`), en ventana y en readback.
+- **El movimiento es relativo al `CCameraStory`** que hay en el objeto cuando el controlador lee el stick (no al `CWCamera`):
+  durante la acción del puppet se carga la vista del jugador 2. Verificado: J2 giró su cámara a 3.8° y caminó a 3.9° (antes
+  caminaba con el rumbo de J1, 81.7°).
+- **HUD**: no es through-mode; va con una proyección ortográfica (P[0] ≈ 2/480, P[12] = −1, vtype 0x19F, coordenadas en
+  píxeles). `split_hud_shift` lo detecta, calcula la x en pantalla y corre ±ancho/4 lo del tercio izquierdo/derecho cambiando
+  el centro del viewport (0x45). Lo que ocupa ≥ 90 % del ancho (fundidos) no se mueve.
+- **Aparatos**: los slots "lector" (22, 24…) de las clases estáticas se llaman directo, no por vtable; la sonda
+  (`PSPRECOMP_VTABLE_PROBE`) mostró que se actualizan por el **slot 7** cada cuadro (CPlatformEnt: 7, 8, 11). Se engancharon
+  slot 7 (+ lectores) de CRubberBand, CWaterJet, CVentEnt, CSpinWheel(Buff), CPlatformEnt, CPuckWedge, CButtonBungie,
+  CBungieEnt, CBombEnt, CFluidGiveEnt, CLaserEnt y CElecArcEnt: ven al jugador más cercano; láser y arco eléctrico **se turnan**
+  si los dos están a < 30 unidades (los dos pueden recibir el golpe). En sl01 las 34 plataformas ya ven al J2. `kProtocol` 11.
+  **Sin probar en un nivel con trampolines o láseres** (no hay grabación que llegue).
+- **Correa del J2** en pantalla dividida: 60 unidades o > 2.5 s cayendo; 90 ticks de correa corta tras aparecer (aparece junto
+  a donde estaba J1 antes de que el nivel lo mueva a su inicio).
+- **Moon jump** = saltos infinitos: cada cuadro se borra `kFlagDoubleJumpUsed` (0x04 de `controller+0x64`) de los dos
+  jugadores. Verificado: sin el truco la 3.ª pulsación en el aire no hace nada; con él cada pulsación vuelve a saltar (y sube
+  de 2.4 a 6.5). J lo prende/apaga; `PSPRECOMP_MOON_JUMP=1` en headless.
+- **F8 / F9**: J2 → J1 / J1 → J2 (1 unidad al lado, velocidad a 0); F1 › Cheats › Co-op. Probado con `PSPRECOMP_CHEAT_TEST`.
+- Probado: hub y sl01 en headless (dumps de cuadros), la ventana Vulkan real con gamescope (mitades + HUD + panel de Co-op),
+  la carga con fundido y el modo compartido (`PSPRECOMP_COOP_CAMERA=shared`). Online sigue con cámara única (lockstep: la
+  vista de la cámara cambia el movimiento, tiene que ser la misma en las dos PCs).
+
+## 2026-12-13 (2) — prueba del usuario: trampolines, daño del J2 y reiniciar cámara
+
+Log del usuario (`~/oceancrab-coop.log`, hub → sl01 → sl09 → sl03): el rayo sí funciona; los trampolines no, y el J2 "no
+recibe daño". Pidió además un **reiniciar cámara** para cuando un evento del nivel la deja atascada.
+
+- **Daño del J2**: sí recibía los golpes (`hits=304` en sl03), pero el host le reponía la salud a 4 cada tick. Probado en
+  headless: con salud 0 el controlador pasa al estado 15 y se queda ahí; **no** toca la salud ni las vidas del J1 ni recarga el
+  nivel. Salud 4 + estado 0 (`kMoveState`) + teletransporte lo devuelve: camina y salta normal. Ahora tiene salud real; a 0
+  queda tendido `kKnockoutTicks` (120, ~2 s) y vuelve junto al J1 (`knockouts` en el log). Mientras está caído el mundo lo
+  ignora (los aparatos y enemigos eligen al J1). Salud infinita (truco) vale para los dos. El HUD sigue mostrando la del J1.
+- **Trampolines = triggers**: `lua_Trig::SetJumpHeight` (0x08893C4C) hace `dynamic_cast` a `CTriggerInterface` y escribe la
+  altura en `+0x6C`. La interfaz está en `+0x17C` de `CTriggerEnt` (vtable 0x08A74C80; la de la interfaz, 0x08A74D18) y en
+  `+0x164` de `CTriggerStatic` (vtable 0x08A74D78; interfaz 0x08A74E10, ctor común 0x088309D8). Verificado con volcados:
+  42/42 y 74/74 objetos con la interfaz ahí; altura 0 en todos los del hub y sl01. Su slot 7 (cada cuadro, sonda) lee el
+  jugador de la sesión y recorre la lista de contactos buscándolo. Se engancha el slot 7 de las dos clases con
+  `Pick::Bouncy`: **solo** los triggers con altura > 0 ven al J2 (si está más cerca); el resto (planos de muerte, guiones,
+  zonas) sigue siendo solo del J1, porque un guion corriendo con el J2 de jugador podría matar o mover al J1.
+  `[coop] trampoline <addr> (...) jump height h` y `...: player 2's turn` en el log. **Sin probar en un trampolín real.**
+  `CRubberBand` no era el trampolín (el comentario estaba mal).
+- **Reiniciar cámara** (F10, F1 › Co-op, solo local): en la siguiente actualización de cada vista, modo `+0x188` = 0,
+  elevación 0, objetivo = jugador + 1.3 en y, ojo 3.0 detrás (frente del jugador = (sen yaw, 0, cos yaw), verificado contra
+  la velocidad) y 0.9 arriba, en las cuatro copias de ojo y objetivo. Probado: la cámara del J2, que lo miraba de frente,
+  quedó detrás. Online no: la vista cambia el movimiento y tendría que viajar por el lockstep.
+- **Prueba del usuario (2026-12-13, sl03)**: el daño y la vuelta del J2 funcionan (3 × "player 2 is back"), el reinicio de
+  cámara también. Los trampolines **no**: el log no tiene ninguna línea `[coop] trampoline`, así que en sl03 ningún trigger
+  tiene altura de salto: el trampolín de ese nivel es otra clase. Siguiente paso: una grabación (`PSPRECOMP_INPUT_RECORD`,
+  con una copia de la tarjeta de memoria) hasta un trampolín, y buscar con `PSPRECOMP_VTABLE_PROBE` / volcados qué clase lanza
+  al J1 (velocidad y ≫ 5.07 sin saltar). Se publica así en la 0.14.0.
