@@ -33,6 +33,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_texture_inspector.cpp
     host/spongebob_coop.cpp
     host/spongebob_rooms.cpp
+    host/spongebob_discord.cpp
     host/spongebob_puppet.cpp
     host/spongebob_shared_world.cpp
 )
@@ -146,8 +147,14 @@ if(oceancrab_room_server STREQUAL "")
 elseif(oceancrab_room_server STREQUAL "off")
     set(oceancrab_room_server "")
 endif()
-set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp PROPERTIES
-    COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\"")
+# Discord Rich Presence (host/spongebob_discord.cpp): the Discord application. "off" = none.
+set(OCEANCRAB_DISCORD_APP_ID "1581459958707261492" CACHE STRING "Discord application id for Rich Presence (off: none)")
+set(oceancrab_discord_app_id "${OCEANCRAB_DISCORD_APP_ID}")
+if(oceancrab_discord_app_id STREQUAL "off")
+    set(oceancrab_discord_app_id "")
+endif()
+set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/spongebob_discord.cpp PROPERTIES
+    COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";OCEANCRAB_DISCORD_APP_ID=\"${oceancrab_discord_app_id}\"")
 
 # SPONGEBOB_LAUNCHER: the distributable build (packaging/appimage). Nothing from
 # the game is linked: the launcher compiles it on the player's machine as a shared

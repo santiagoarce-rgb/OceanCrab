@@ -154,6 +154,10 @@ struct CoopConfiguration {
     std::string room_server;  // "" = the one built in, "off" = none (spongebob_rooms.hpp)
 };
 
+struct DiscordConfiguration {
+    bool rich_presence{true};  // spongebob_discord.hpp
+};
+
 struct SpongebobConfiguration {
     ControlsConfiguration controls{};
     DisplayConfiguration display{};
@@ -164,6 +168,7 @@ struct SpongebobConfiguration {
     DiagnosticsConfiguration diagnostics{};
     WidescreenConfiguration widescreen{};
     CoopConfiguration coop{};
+    DiscordConfiguration discord{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};

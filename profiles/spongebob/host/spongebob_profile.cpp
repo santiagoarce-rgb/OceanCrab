@@ -16,6 +16,7 @@
 #include "spongebob_world.hpp"
 #include "spongebob_stats.hpp"
 #include "spongebob_coop.hpp"
+#include "spongebob_discord.hpp"
 #include "spongebob_guest_call.hpp"
 #include "spongebob_input_script.hpp"
 #include "spongebob_shared_world.hpp"
@@ -2515,6 +2516,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
         world_tick(rt, frame_present_count);
         object_dump_tick(rt);
         coop_tick(rt, frame_present_count);
+        discord_tick(rt, frame_present_count);
         if (!coop_online()) cheats_tick(rt);
         entity_draw_distance_tick(rt);
         frame_rate_tick(rt);

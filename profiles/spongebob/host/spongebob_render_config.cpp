@@ -657,6 +657,12 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
                     else warning(config, line_number, "Appearance colors look like FFF36B");
                 }
         }
+        else if (section == "discord") {
+            if (key == "richpresence") {
+                if (!parse_bool(value, config.discord.rich_presence))
+                    warning(config, line_number, "Discord.RichPresence expects true/false");
+            } else warning(config, line_number, "unknown [Discord] key '" + key + "'");
+        }
         else if (section == "coop") {
             if (key == "name") config.coop.name = value.substr(0u, 15u);
             else if (key == "address") config.coop.address = value;

@@ -10,6 +10,7 @@
 #include "spongebob_menu_tools.hpp"
 #include "display_window.hpp"
 #include "spongebob_coop.hpp"
+#include "spongebob_discord.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
@@ -508,6 +509,14 @@ void draw_menu_bar() {
         if (const char *update = std::getenv("OCEANCRAB_UPDATE_AVAILABLE"); update != nullptr && *update != '\0')
             ImGui::TextColored(ImVec4(1.f, 0.85f, 0.4f, 1.f), "Ocean Crab %s is available: quit, and update it from the launcher.",
                                update);
+        ImGui::Separator();
+        bool discord = spongebob_render_configuration().discord.rich_presence;
+        if (ImGui::Checkbox("Show what I'm playing on Discord", &discord)) {
+            spongebob_render_configuration_mutable().discord.rich_presence = discord;
+            save_spongebob_setting("Discord", "RichPresence", discord ? "true" : "false");
+            discord_set_enabled(discord);
+        }
+        ImGui::TextDisabled("  %s", discord_status().c_str());
         ImGui::Separator();
         if (ImGui::MenuItem("Close menu", "F1")) g_open = false;
         if (ImGui::MenuItem("Quit")) g_quit = true;

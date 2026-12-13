@@ -6,6 +6,7 @@
 #include "ge_gpu_backend.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_coop.hpp"
+#include "spongebob_discord.hpp"
 #include "spongebob_profile.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
@@ -204,6 +205,7 @@ int main(int argc, char **argv) {
 
         // 7. Cleanup.
         spongebob::coop_shutdown();
+        spongebob::discord_shutdown();
         spongebob::audio_output_shutdown();
         spongebob::display_window_shutdown();
         spongebob::shutdown_ge_gpu_backend();
