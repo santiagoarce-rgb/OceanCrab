@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0 — camera, updates and Discord
+
+Online co-op needs this same version on both computers: 0.13.0 cannot play with 0.12.x.
+
+**Coming from 0.12.1?** Download this version by hand one last time. From now on the launcher finds and installs updates by itself.
+
+### New
+- **Turn the camera with the right stick** (or the mouse) while you play. Left and right orbit around SpongeBob, and the camera stays where you leave it. Up and down tilt the view, which goes back to normal when you let go, like holding R in the original. *Settings › Controls* has the speed and *Invert camera Y*. In online co-op, the host's stick moves the camera on both computers.
+- **Online updates.** *Check for updates* in the launcher finds the newest release, checks its download and installs it: on Linux it replaces the AppImage, and on Windows it opens the new installer. It can check every time Ocean Crab starts, and F1 says when a new version is out. Uses the `curl` that comes with Windows 10/11 and most Linux systems.
+- **Discord Rich Presence:** Discord shows the level you are on (*Meeting Sandy Cheeks!*, Level 2 of 12), whether you play solo or in co-op, and for how long. It only needs the Discord app open on the same computer. F1 › Ocean Crab turns it off.
+
+### Fixed
+- **The original frame rate (F1 › Game, 60 FPS off) no longer feels slow.** The game paused its sound threads while it waited for the next frame, so the audio stuttered, about a third of the time, and the game felt like it was dragging. Sound now plays without gaps at both frame rates.
+
 ## 0.12.1 — faster first build
 
 Online co-op needs this same version on both computers: 0.12.1 cannot play with 0.12.0.
