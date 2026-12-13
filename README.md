@@ -6,7 +6,7 @@
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
 [![CI](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml/badge.svg)](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.13.0-blue)
+![Version](https://img.shields.io/badge/version-0.14.0-blue)
 ![Status](https://img.shields.io/badge/status-completable-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
@@ -68,7 +68,7 @@ The long-term goal is a full PC port in the spirit of community projects such as
 | Gameplay | ✅ | Playable start to finish (levels, boss, ending, minigames) |
 | VFPU | 🚧 | Translated by the code generator; the instructions the Bink decoder uses all run. Remaining unlowered sites are being audited |
 | Bink videos | ✅ | Decoded natively, with correct colors and audio |
-| Local co-op | 🚧 | Playable; bosses and level events still follow player 1 only |
+| Local co-op | 🚧 | Playable in split screen; bosses, trampolines and level events still follow player 1 only |
 | Online co-op | 🚧 | One shared world, joined with a six-letter room code (or an address); Linux and Windows play together |
 | Saving | ✅ | The three story slots, with autosave |
 
@@ -227,7 +227,7 @@ Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11*
 | **1 · Correctness** | 🚧 | Done: VFPU translation, native Bink video and audio, real heap sizing, texture matrices, soft alpha, no workarounds. Left: audit the remaining unlowered VFPU sites, last texture glitches |
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
 | 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors, right-stick camera, online updates, Discord Rich Presence. Left: texture packs (`mods/` folder), gamepad remapping with rumble and gyro, difficulty options, first-person mode, ultrawide, post-processing, Lua mods, randomizer |
-| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op (bosses and level events left), online co-op with a shared world and room codes (bosses and the guest's camera left) |
+| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op in split screen (bosses, trampolines and level events left), online co-op with a shared world and room codes (bosses and the guest's camera left) |
 | 5 · Platforms | 🚧 | Done: a launcher that builds the game from your own disc image, for Linux (`packaging/appimage`) and Windows (`packaging/windows`). Left: macOS |
 
 ## Project layout
