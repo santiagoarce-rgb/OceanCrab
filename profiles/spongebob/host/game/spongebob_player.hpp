@@ -95,7 +95,7 @@ enum MoveState : std::uint32_t {
 };
 // kAction ids seen: 0 idle, 1 walk, 0x13 jump, 0x17 double jump, 0x11/0x15 airborne,
 // 0x10 landing?, 9 spin slap, 2/3 spatula, 4 water balloon, 0xC on ground after an attack.
-inline constexpr std::uint32_t kFlagDoubleJumpUsed = 0x04u;  // likely
+inline constexpr std::uint32_t kFlagDoubleJumpUsed = 0x04u;  // verified: set by the second jump, cleared on landing
 inline constexpr std::uint32_t kFlagMoving = 0x10u;          // likely
 inline constexpr std::uint32_t kFlagOnGround = 0x40u;        // likely
 }  // namespace controller

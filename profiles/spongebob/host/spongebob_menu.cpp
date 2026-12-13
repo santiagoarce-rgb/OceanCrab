@@ -466,7 +466,7 @@ void cheats_menu() {
     ImGui::SeparatorText("Player");
     toggle("Infinite health", c.infinite_health);
     toggle("Infinite lives", c.infinite_lives);
-    toggle("Moon jump (hold J)", c.moon_jump_enabled);
+    toggle("Moon jump: jump again in mid-air (J)", c.moon_jump_enabled);
     int move_speed = static_cast<int>(c.move_speed_percent.load());
     ImGui::SetNextItemWidth(200.0f);
     if (ImGui::SliderInt("Movement speed", &move_speed, 50, 300, "%d%%"))
@@ -490,6 +490,14 @@ void cheats_menu() {
     ImGui::SameLine();
     if (ImGui::Button("Set score")) c.set_score_request = score;
     ImGui::TextDisabled("Applied on the next frame while a level is loaded.");
+
+    ImGui::SeparatorText("Co-op");
+    ImGui::BeginDisabled(puppet_status().entity == 0u);
+    if (ImGui::Button("Player 2 to player 1 (F8)")) c.player2_to_player1_request = true;
+    ImGui::SameLine();
+    if (ImGui::Button("Player 1 to player 2 (F9)")) c.player1_to_player2_request = true;
+    ImGui::EndDisabled();
+    if (puppet_status().entity == 0u) ImGui::TextDisabled("With a player 2 in the level (F1 > Co-op).");
 
     ImGui::SeparatorText("Testing");
     toggle("Turbo (hold Tab)", c.turbo_enabled);
@@ -687,7 +695,9 @@ void menu_handle_event(const SDL_Event &event) {
     if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) && !ImGui::GetIO().WantCaptureKeyboard) {
         const bool down = event.type == SDL_KEYDOWN;
         switch (event.key.keysym.scancode) {
-        case SDL_SCANCODE_J: cheats().moon_jump_held = down; break;
+        case SDL_SCANCODE_J: if (down && event.key.repeat == 0) cheats().moon_jump_enabled = !cheats().moon_jump_enabled; break;
+        case SDL_SCANCODE_F8: if (down && event.key.repeat == 0) cheats().player2_to_player1_request = true; break;
+        case SDL_SCANCODE_F9: if (down && event.key.repeat == 0) cheats().player1_to_player2_request = true; break;
         case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
         case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;

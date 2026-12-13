@@ -2317,12 +2317,13 @@ void cheats_tick(psprecomp::Runtime &rt) {
     const auto f32 = [](std::uint32_t bits) { float f; std::memcpy(&f, &bits, 4u); return f; };
     const auto bits32 = [](float f) { std::uint32_t b; std::memcpy(&b, &f, 4u); return b; };
     // PSPRECOMP_CHEAT_TEST=1: scripted check for headless runs (save at frame 2500,
-    // load at 2800, moon jump during 2900-2950).
+    // load at 2800, moon jump during 2900-2950; with a player 2, player 2 to player 1
+    // at frame 1960 and player 1 to player 2 at 1990).
     static const bool scripted = std::getenv("PSPRECOMP_CHEAT_TEST") != nullptr;
     if (scripted) {
         if (frame_present_count == 2500u) c.save_position_request = true;
         if (frame_present_count == 2800u) c.load_position_request = true;
-        c.moon_jump_held = frame_present_count >= 2900u && frame_present_count <= 2950u;
+        c.moon_jump_enabled = frame_present_count >= 2900u && frame_present_count <= 2950u;
         // From frame 5100 (after PSPRECOMP_INPUT_REPLAY=hasta_nivel9.bin reaches level 9):
         // movement x2, one-hit kills, lives 42 / score 1234, and a status line every 300 frames.
         if (frame_present_count == 5100u) {
@@ -2346,7 +2347,11 @@ void cheats_tick(psprecomp::Runtime &rt) {
         }
     }
     const std::uint32_t controller = player + g::player::kController;
-    if (c.infinite_health) mem.store32(controller + g::controller::kHealth, 4u);
+    if (c.infinite_health) {
+        mem.store32(controller + g::controller::kHealth, 4u);
+        if (const std::uint32_t player2 = puppet_status().entity; player2 != 0u && mem.load32(player2) == g::kSpongeBobEntVtable)
+            mem.store32(player2 + g::player::kController + g::controller::kHealth, 4u);
+    }
     const std::uint32_t progress = mem.load32(g::kPlayerProgressPtr);
     if (c.infinite_lives && progress != 0u && mem.load32(progress + g::kProgressLives) < 9u)
         mem.store32(progress + g::kProgressLives, 9u);
@@ -2378,27 +2383,63 @@ void cheats_tick(psprecomp::Runtime &rt) {
             for (const std::uint32_t copy : g::rigid_body::kPositionCopies)
                 for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(body + copy + i * 4u, xyz[i]);
     };
-    // Moon jump: lift the position directly (velocity is recomputed by physics,
-    // and some areas such as the hub do not allow jumping at all).
-    if (c.moon_jump_enabled && c.moon_jump_held) {
-        std::array<std::uint32_t, 3> xyz{};
-        for (std::uint32_t i = 0u; i < 3u; ++i) xyz[i] = mem.load32(player + g::player::kPosition + i * 4u);
-        xyz[1] = bits32(f32(xyz[1]) + 0.12f);  // ~7 units/s at 60 fps
-        set_position(xyz);
-        mem.store32(player + g::player::kVelocity + 4u, 0u);
+    // Moon jump: infinite jumps, as in Ship of Harkinian or Banjo's Lighthouse.
+    // The controller allows one double jump per jump and marks it used in its
+    // flags; clearing that mark every frame lets jump work again in mid-air, with
+    // the game's own jump (animation, sound, height). For player 2 too.
+    if (c.moon_jump_enabled) {
+        for (const std::uint32_t entity : {player, puppet_status().entity}) {
+            if (entity == 0u || mem.load32(entity) != g::kSpongeBobEntVtable) continue;
+            const std::uint32_t flags = entity + g::player::kController + g::controller::kFlags;
+            mem.store32(flags, mem.load32(flags) & ~g::controller::kFlagDoubleJumpUsed);
+        }
+    }
+    // Co-op: bring one player to the other (F8 / F9).
+    if (const std::uint32_t player2 = puppet_status().entity; player2 != 0u && mem.load32(player2) == g::kSpongeBobEntVtable) {
+        if (c.player2_to_player1_request.exchange(false)) {
+            const float xyz[3] = {f32(mem.load32(player + g::player::kPosition)) + 1.0f,
+                                  f32(mem.load32(player + g::player::kPosition + 4u)) + 0.2f,
+                                  f32(mem.load32(player + g::player::kPosition + 8u))};
+            set_entity_position(mem, player2, xyz);
+            std::cerr << "[cheats] player 2 to player 1\n";
+        }
+        if (c.player1_to_player2_request.exchange(false)) {
+            set_position({bits32(f32(mem.load32(player2 + g::player::kPosition)) + 1.0f),
+                          bits32(f32(mem.load32(player2 + g::player::kPosition + 4u)) + 0.2f),
+                          mem.load32(player2 + g::player::kPosition + 8u)});
+            for (std::uint32_t i = 0u; i < 3u; ++i) mem.store32(player + g::player::kVelocity + i * 4u, 0u);
+            std::cerr << "[cheats] player 1 to player 2\n";
+        }
+    } else {
+        c.player2_to_player1_request = false;
+        c.player1_to_player2_request = false;
     }
     // Movement speed: the run speed comes from a constant shared with other code
     // (controller kMaxSpeed is rewritten every frame), so instead add (k - 1) x the
     // horizontal distance the game itself moved the player since the last tick.
     // Self-consistent at any frame rate; large jumps (teleports, level loads) are skipped.
+        c.player2_to_player1_request = false;
+        c.player1_to_player2_request = false;
     {
         static std::uint32_t last_player = 0u;
+    // PSPRECOMP_MOON_JUMP=1: on from the start (headless runs).
+    static const bool moon_jump_forced = std::getenv("PSPRECOMP_MOON_JUMP") != nullptr;
+    if (moon_jump_forced) c.moon_jump_enabled = true;
         static float last_x = 0.0f, last_z = 0.0f;
         const float x = f32(mem.load32(player + g::player::kPosition));
         const float z = f32(mem.load32(player + g::player::kPosition + 8u));
         const float k = static_cast<float>(c.move_speed_percent.load()) / 100.0f;
         float new_x = x, new_z = z;
         if (last_player == player && k != 1.0f) {
+        if (frame_present_count == 1960u) c.player2_to_player1_request = true;
+        if (frame_present_count == 1990u) c.player1_to_player2_request = true;
+        if (const std::uint32_t player2 = puppet_status().entity; player2 != 0u && frame_present_count >= 1950u &&
+                                                                    frame_present_count <= 2000u && frame_present_count % 10u == 5u)
+            std::cerr << "[cheat-test] frame " << frame_present_count << " p1=("
+                      << f32(mem.load32(player + g::player::kPosition)) << ", "
+                      << f32(mem.load32(player + g::player::kPosition + 8u)) << ") p2=("
+                      << f32(mem.load32(player2 + g::player::kPosition)) << ", "
+                      << f32(mem.load32(player2 + g::player::kPosition + 8u)) << ")\n";
             const float dx = x - last_x, dz = z - last_z;
             if (dx * dx + dz * dz < 1.0f) {
                 new_x = x + dx * (k - 1.0f);
