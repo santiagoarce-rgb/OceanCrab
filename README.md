@@ -74,7 +74,7 @@ The long-term goal is a full PC port in the spirit of community projects such as
 
 ### Current investigation
 
-- **Co-op.** Room codes connect the two games directly; they still need testing between two different home networks. The guest still needs its own camera.
+- **Co-op.** Room codes connect the two games directly; they still need testing between two different home networks.
 
 ## Enhancements
 
@@ -98,7 +98,7 @@ Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the ex
 
 The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid laptops).
 
-**Cheats** (F1 → Cheats), handy for testing: infinite health, infinite lives, moon jump (**J**: jump again in mid-air, as many times as you like), bring player 2 to player 1 or player 1 to player 2 (**F8** / **F9**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
+**Cheats** (F1 → Cheats), handy for testing (online too: each player's cheats change their own SpongeBob): infinite health, infinite lives, moon jump (**J**: jump again in mid-air, as many times as you like), bring player 2 to player 1 or player 1 to player 2 (**F8** / **F9**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
 
 **Developer tools** (F1 → Developer): fly through walls to explore the levels (**F6**), frame statistics, player and enemy inspectors, texture viewer, engine log and memory viewer.
 
@@ -106,7 +106,7 @@ The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid l
 
 **Same screen.** Turn on F1 → Co-op → *Local co-op*; player 2 joins at the next level load. With one gamepad, player 2 gets it and player 1 uses the keyboard; with two, the first one connected is player 1. The screen is split in two, each player with their own camera (right stick) and HUD; F1 → Co-op → *Camera* switches to one shared camera that keeps both in view. Both players move, fight and collect on their own, and platforms, lasers, electric arcs and other gadgets react to both (trampolines still only to player 1). Player 2 takes damage too: knocked out, they come back next to player 1 two seconds later, without costing a life. They also return to player 1 if left far behind. If a level event leaves a camera stuck, F1 → Co-op → *Reset camera* (**F10**) puts it back behind its player.
 
-**Online.** Both players share one world: enemies, pickups and progress are the same on both PCs. The host presses F1 → Co-op → *Host a game* and gets a six-letter room code; the guest types it and presses *Join* (both games restart). The two games then connect directly, with no port to open ([how](server/rooms/README.md)). Some networks (mobile data, some schools and offices) do not allow that: then join with the host's address instead, over a VPN such as Tailscale (UDP port 27450). The host is player 1 and the guest plays on a copy of the host's save, without touching its own. Both need the same version of Ocean Crab. Both PCs show the same camera for now.
+**Online.** Both players share one world: enemies, pickups and progress are the same on both PCs. The host presses F1 → Co-op → *Host a game* and gets a six-letter room code; the guest types it and presses *Join* (both games restart). The two games then connect directly, with no port to open ([how](server/rooms/README.md)). Some networks (mobile data, some schools and offices) do not allow that: then join with the host's address instead, over a VPN such as Tailscale (UDP port 27450). The host is player 1 and the guest plays on a copy of the host's save, without touching its own. Both need the same version of Ocean Crab. Each player sees their own camera on the whole screen and turns it with the right stick; the host can pick one shared camera instead (F1 → Co-op → *Camera*, before hosting).
 
 ## How it works
 
@@ -227,7 +227,7 @@ Host keys: **F1** menu, **F5** / **F7** save / load position, **F6** fly, **F11*
 | **1 · Correctness** | 🚧 | Done: VFPU translation, native Bink video and audio, real heap sizing, texture matrices, soft alpha, no workarounds. Left: audit the remaining unlowered VFPU sites, last texture glitches |
 | 2 · Understanding | 🚧 | Done: automatic symbol map, Lua API of the level scripts (39 libraries), player/camera/enemy/boss structures. Left: level loader, AI, moving logic into native C++ overrides |
 | 3 · Enhancements | 🚧 | Done: F1 menu, high-resolution rendering, MSAA, draw distance up to 64x, 60 FPS, keyboard remapping, character colors, right-stick camera, online updates, Discord Rich Presence. Left: texture packs (`mods/` folder), gamepad remapping with rumble and gyro, difficulty options, first-person mode, ultrawide, post-processing, Lua mods, randomizer |
-| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op in split screen (bosses, trampolines and level events left), online co-op with a shared world and room codes (bosses and the guest's camera left) |
+| 4 · Co-op | 🚧 | In this order: **(a)** local co-op, two controllers on one screen; **(b)** online co-op with a shared world (progress, then enemies and bosses); **(c)** the original ad hoc multiplayer of the minigames. Done: local co-op in split screen (bosses, trampolines and level events left), online co-op with a shared world, room codes and a camera per player (bosses left) |
 | 5 · Platforms | 🚧 | Done: a launcher that builds the game from your own disc image, for Linux (`packaging/appimage`) and Windows (`packaging/windows`). Left: macOS |
 
 ## Project layout

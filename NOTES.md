@@ -1224,3 +1224,23 @@ recibe daño". Pidió además un **reiniciar cámara** para cuando un evento del
   tiene altura de salto: el trampolín de ese nivel es otra clase. Siguiente paso: una grabación (`PSPRECOMP_INPUT_RECORD`,
   con una copia de la tarjeta de memoria) hasta un trampolín, y buscar con `PSPRECOMP_VTABLE_PROBE` / volcados qué clase lanza
   al J1 (velocidad y ≫ 5.07 sin saltar). Se publica así en la 0.14.0.
+
+## 2026-12-13 (3) — cámara propia en el co-op online (pedido del usuario)
+
+- El usuario se quejó de que la pantalla dividida era solo local. Online es lockstep y la vista de `CCameraStory` decide
+  hacia dónde camina cada jugador, así que **las dos PCs corren las dos cámaras** (lo mismo que el split local: dos
+  actualizaciones por cuadro, vistas guardadas, el stick derecho de cada uno viaja en su `Pad`) y la memoria del juego sigue
+  idéntica; lo único distinto es **qué se muestra**: `coop_own_view()` = 1 en el host, 2 en el invitado, y el backend Vulkan
+  (`split_only`) copia a pantalla completa solo los cuadros de esa vista y repite el último sobre los del otro. HUD sin
+  correr (cuadro entero). Cada jugador ve su cámara a la mitad de cuadros (como cada mitad del split local).
+- El host elige (`[Coop] Camera`, F1 › Co-op antes de hospedar) y viaja en `Welcome::own_cameras`; `kProtocol` 12.
+- Probado en headless con host + invitado en 127.0.0.1 (New Game, hub): 59 checksums idénticos, sin `DESYNC`; el host ve a
+  J1 y el invitado a J2 desde atrás, y el invitado giró su cámara y caminó sin cambiar la vista del host.
+- **Trucos y reiniciar cámara online** (el usuario: "yo pensé que las mejoras eran para los 2"): antes `cheats_tick` no
+  corría online. Ahora cada `Pad` lleva los trucos de su jugador (`PlayerCheats`: salud infinita, vidas infinitas, moon jump,
+  un golpe, velocidad /5, y un evento por tick: guardar/cargar posición, J2→J1, J1→J2, reiniciar cámara, vidas=N, puntos=N
+  en 3 bytes); `Pad` pasa de 6 a 12 B. Las dos PCs aplican los de los dos en el mismo tick: salud, moon jump, velocidad y
+  posición guardada a **su propio** Bob Esponja; vidas y enemigos a todo el juego. En local el menú vale para los dos.
+  `PSPRECOMP_CHEAT_EVENT` para probar. Probado con host + invitado en 127.0.0.1: los mismos `[cheats]`/`[camera] reset` en
+  los dos logs y 48 checksums idénticos. Ojo: teletransportar al J1 junto al J2 en el hub puede abrir un diálogo (el mundo se
+  congela hasta cerrarlo, en las dos PCs igual). Turbo, vuelo y teletransporte de Developer siguen solo locales.

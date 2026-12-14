@@ -256,7 +256,8 @@ subir `kProtocol`). Códigos de sala: `server/rooms/` (Worker de Cloudflare, sol
 `PSPRECOMP_COOP_DUMP=<carpeta>@<tick>` (RAM de cada lado, para comparar tras un `DESYNC`), `PSPRECOMP_COOP_FROM=<frame>`
 (el jugador 2 entra desde ahí; con `INPUT_REPLAY`), `PSPRECOMP_COOP_RESTART_TEST=<frame>`. `PSPRECOMP_INPUT_SCRIPT2` = guion
 del jugador 2 local. El puppet se crea en cada carga de nivel (nunca a mitad: rompe el checkpoint).
-**Pantalla dividida** (local, por defecto; `[Coop] Camera = split|shared`, `PSPRECOMP_COOP_CAMERA`): el `CCameraStory`
+**Pantalla dividida** (por defecto; `[Coop] Camera = split|shared`, `PSPRECOMP_COOP_CAMERA`; online decide el host y viaja en
+el `Welcome`, y cada PC muestra su propia vista a pantalla completa: `coop_own_view()`): el `CCameraStory`
 se actualiza dos veces por cuadro alternando la vista guardada de cada jugador; el backend Vulkan compone las mitades
 (`ge_gpu_backend_set_split_view`) y el HUD ortográfico se corre con el viewport. `PSPRECOMP_SPLIT_LOG` traza la cámara.
 Los aparatos (plataformas, trampolines, láseres, arcos) se enganchan por vtable en `kHooks`; `PSPRECOMP_VTABLE_PROBE=<vtable>,...`
@@ -275,6 +276,9 @@ turbo (Tab, sin pacing), guardar/cargar posición (F5/F7), velocidad de movimien
 desplazamiento propio del jugador: `kMaxSpeed` se reescribe cada cuadro desde una constante compartida),
 un golpe derrota (enemigos reales a 1 de vida), editor de vidas/puntos y teletransporte. La posición
 autoritativa está en el `CSPRigidBody` (`player+0x138`), no solo en la matriz del jugador.
+**Online** viajan en el `Pad` de cada jugador (`PlayerCheats`: banderas, velocidad, un evento por tick con valor) y las dos
+PCs los aplican en el mismo tick, cada uno a su Bob Esponja; `PSPRECOMP_CHEAT_EVENT=<cuadro>:save|load|p2top1|p1top2|camera|lives=N|score=N|health|moon,...`
+los dispara en headless (también online). Turbo, vuelo y el teletransporte de Developer siguen siendo solo locales.
 `PSPRECOMP_CHEAT_TEST=1` los prueba en headless (con `PSPRECOMP_INPUT_REPLAY=hasta_nivel9.bin`, desde el
 cuadro 5100: velocidad `PSPRECOMP_CHEAT_TEST_SPEED` (200), un golpe, vidas 42 / puntos 1234).
 
