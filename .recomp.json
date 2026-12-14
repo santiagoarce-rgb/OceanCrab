@@ -1,0 +1,32 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "SpongeBob's Truth or Square",
+  "wikidata": "Q5730841",
+  "system": "PSP",
+  "type": "recomp",
+  "original": {
+    "region": "USA",
+    "revision": "1.00",
+    "serial": "ULUS-10478",
+    "sha1": "a0948ee2e609a110f0eaaa8f9091cc430b5ed3ba"
+  },
+  "project": "Ocean Crab",
+  "status": "playable",
+  "targets": ["Windows", "Linux"],
+  "toolchain": "PSPRecomp",
+  "approach": "Static recompilation (AOT) of the Allegrex MIPS code to C++, HLE runtime, Vulkan renderer",
+  "started": "2026-09-28",
+  "maintainers": [
+    {"name": "santiagoarce-rgb", "link": "https://github.com/santiagoarce-rgb"}
+  ],
+  "links": [
+    {"label": "Releases", "url": "https://github.com/santiagoarce-rgb/OceanCrab/releases/latest"},
+    {"label": "Changelog", "url": "https://github.com/santiagoarce-rgb/OceanCrab/blob/main/CHANGELOG.md"}
+  ],
+  "help": [
+    "Reverse engineering: naming functions and structures in Ghidra",
+    "Testing on Windows and different GPUs"
+  ],
+  "tags": ["co-op", "online co-op", "split-screen", "vulkan"],
+  "notes": "Completable start to finish. The launcher compiles the game once from your own disc image (sha1 above) plus its decrypted EBOOT. Adds local and online co-op, a right-stick camera and a settings menu."
+}
