@@ -27,6 +27,7 @@ struct CheatState {
     // Co-op: bring one player to the other (F8: player 2 to player 1, F9: player 1 to player 2).
     std::atomic<bool> player2_to_player1_request{false};
     std::atomic<bool> player1_to_player2_request{false};
+    std::atomic<bool> reset_camera_request{false};  // F10 (co-op)
     // Live key state / one-shot requests (set by the window layer).
     std::atomic<bool> turbo_held{false};
     std::atomic<bool> save_position_request{false};  // F5
@@ -36,5 +37,33 @@ struct CheatState {
 };
 
 CheatState &cheats();
+
+// Cheats that change the game, as one player sends them: online they travel
+// with that player's controls every tick and both computers apply both
+// players' at the same tick (lockstep), each to that player's own SpongeBob.
+enum CheatFlag : std::uint8_t {
+    kCheatInfiniteHealth = 1u,
+    kCheatInfiniteLives = 2u,
+    kCheatMoonJump = 4u,
+    kCheatOneHitKills = 8u,
+};
+enum class CheatEvent : std::uint8_t {
+    None,
+    SavePosition,
+    LoadPosition,
+    Player2ToPlayer1,
+    Player1ToPlayer2,
+    ResetCamera,
+    SetLives,  // value
+    SetScore,  // value
+};
+struct PlayerCheats {
+    std::uint8_t flags{};                // CheatFlag
+    std::uint16_t speed_percent{100u};   // movement speed
+    CheatEvent event{CheatEvent::None};  // at most one a tick
+    std::uint32_t value{};
+};
+// This computer's cheats; takes one pending one-shot request, if any.
+[[nodiscard]] PlayerCheats take_local_cheats();
 
 }  // namespace spongebob

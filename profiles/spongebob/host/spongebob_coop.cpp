@@ -59,7 +59,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 12u;  // 12: a camera per player online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads)
+constexpr std::uint16_t kProtocol = 12u;  // 12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads)
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
@@ -101,7 +101,13 @@ struct Pad {
     std::uint16_t buttons{};
     std::uint8_t x{128u}, y{128u};
     std::uint8_t camera_x{128u}, camera_y{128u};  // the right stick (spongebob_camera_stick.hpp)
+    // This player's cheats (spongebob_cheats.hpp: PlayerCheats).
+    std::uint8_t cheat_flags{};
+    std::uint8_t cheat_speed{20u};  // movement speed / 5 (%)
+    std::uint8_t cheat_event{};
+    std::uint8_t cheat_value[3]{};  // little endian
 };
+static_assert(sizeof(Pad) == 12u);
 
 constexpr std::uint32_t kMaxInputs = 64u;
 struct Input {  // both ways, every tick
@@ -446,9 +452,23 @@ Pad sample_pad(std::uint64_t frame) {
     pad.camera_y = static_cast<std::uint8_t>(128 - std::clamp(input.camera_y, -127, 127));
     apply_input_script(script, frame, buttons, pad.x, pad.y, &pad.camera_x, &pad.camera_y);
     pad.buttons = static_cast<std::uint16_t>(buttons);
+    const PlayerCheats mine = take_local_cheats();
+    pad.cheat_flags = mine.flags;
+    pad.cheat_speed = static_cast<std::uint8_t>(std::clamp<std::uint32_t>(mine.speed_percent / 5u, 1u, 255u));
+    pad.cheat_event = static_cast<std::uint8_t>(mine.event);
+    for (std::uint32_t i = 0u; i < 3u; ++i) pad.cheat_value[i] = static_cast<std::uint8_t>(mine.value >> (i * 8u));
     return pad;
 }
 
+PlayerCheats cheats_of(const Pad &pad) {
+    PlayerCheats cheats;
+    cheats.flags = pad.cheat_flags;
+    cheats.speed_percent = static_cast<std::uint16_t>(pad.cheat_speed * 5u);
+    cheats.event = pad.cheat_event <= static_cast<std::uint8_t>(CheatEvent::SetScore) ? static_cast<CheatEvent>(pad.cheat_event)
+                                                                                       : CheatEvent::None;
+    cheats.value = pad.cheat_value[0] | (pad.cheat_value[1] << 8u) | (pad.cheat_value[2] << 16u);
+    return cheats;
+}
 
 void send_inputs() {
     Input packet;
@@ -1025,6 +1045,11 @@ void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame) {
     if (tick % 300u == 0u)
         std::cerr << "[coop] tick " << tick << " frame " << frame << " ping=" << g_status.ping_ms << " check="
                   << g_checks[(tick / kCheckEvery) % g_checks.size()].value << (g_status.desynced ? " DESYNCED" : "") << "\n";
+}
+
+void coop_cheats(PlayerCheats &player1, PlayerCheats &player2) {
+    player1 = cheats_of(g_player1);
+    player2 = cheats_of(g_player2);
 }
 
 HostInputState coop_player1_input() {

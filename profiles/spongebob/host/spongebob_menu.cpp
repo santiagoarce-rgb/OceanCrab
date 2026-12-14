@@ -346,7 +346,7 @@ void coop_menu() {
                                           : "Connect a controller for player 2.");
         }
         camera_choice("Each player has half the screen and a camera (right stick).");
-        if (ImGui::Button("Reset camera (F10)")) shared_world_reset_camera();
+        if (ImGui::Button("Reset camera (F10)")) cheats().reset_camera_request = true;
         ImGui::SameLine();
         ImGui::TextDisabled("When a level event leaves it stuck.");
         if (puppet_status().entity == 0u) ImGui::TextDisabled("Player 2 joins at the next level load.");
@@ -368,6 +368,7 @@ void coop_menu() {
         if (s.phase == CoopPhase::Playing)
             ImGui::TextUnformatted(coop_split_screen() ? "Camera: each player sees their own (the host chose)."
                                                        : "Camera: shared, the host's (the host chose).");
+        if (s.phase == CoopPhase::Playing && ImGui::Button("Reset camera (F10)")) cheats().reset_camera_request = true;
         if (s.desynced) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "The two games no longer match: connect again.");
         if (ImGui::Button("Disconnect")) coop_stop();
         return;
@@ -487,6 +488,8 @@ void cheats_menu() {
         bool value = flag.load();
         if (ImGui::Checkbox(label, &value)) flag.store(value);
     };
+    if (coop_online())
+        ImGui::TextDisabled("Online: your cheats change your own SpongeBob (lives and enemies: everyone's).");
     ImGui::SeparatorText("Player");
     toggle("Infinite health", c.infinite_health);
     toggle("Infinite lives", c.infinite_lives);
@@ -702,6 +705,30 @@ CheatState &cheats() {
     return state;
 }
 
+// Takes this computer's cheats: the toggles, and at most one one-shot request.
+PlayerCheats take_local_cheats() {
+    CheatState &c = cheats();
+    PlayerCheats mine;
+    if (c.infinite_health) mine.flags |= kCheatInfiniteHealth;
+    if (c.infinite_lives) mine.flags |= kCheatInfiniteLives;
+    if (c.moon_jump_enabled) mine.flags |= kCheatMoonJump;
+    if (c.one_hit_kills) mine.flags |= kCheatOneHitKills;
+    mine.speed_percent = static_cast<std::uint16_t>(std::clamp<std::uint32_t>(c.move_speed_percent.load(), 5u, 1000u));
+    if (c.save_position_request.exchange(false)) mine.event = CheatEvent::SavePosition;
+    else if (c.load_position_request.exchange(false)) mine.event = CheatEvent::LoadPosition;
+    else if (c.player2_to_player1_request.exchange(false)) mine.event = CheatEvent::Player2ToPlayer1;
+    else if (c.player1_to_player2_request.exchange(false)) mine.event = CheatEvent::Player1ToPlayer2;
+    else if (c.reset_camera_request.exchange(false)) mine.event = CheatEvent::ResetCamera;
+    else if (const std::int64_t lives = c.set_lives_request.exchange(-1); lives >= 0) {
+        mine.event = CheatEvent::SetLives;
+        mine.value = static_cast<std::uint32_t>(std::min<std::int64_t>(lives, 99));
+    } else if (const std::int64_t score = c.set_score_request.exchange(-1); score >= 0) {
+        mine.event = CheatEvent::SetScore;
+        mine.value = static_cast<std::uint32_t>(std::min<std::int64_t>(score, 999999));
+    }
+    return mine;
+}
+
 void menu_handle_event(const SDL_Event &event) {
     if (!g_ready) return;
     // Settings > Controls is waiting for a key: take this press.
@@ -722,7 +749,7 @@ void menu_handle_event(const SDL_Event &event) {
         case SDL_SCANCODE_J: if (down && event.key.repeat == 0) cheats().moon_jump_enabled = !cheats().moon_jump_enabled; break;
         case SDL_SCANCODE_F8: if (down && event.key.repeat == 0) cheats().player2_to_player1_request = true; break;
         case SDL_SCANCODE_F9: if (down && event.key.repeat == 0) cheats().player1_to_player2_request = true; break;
-        case SDL_SCANCODE_F10: if (down && event.key.repeat == 0 && !coop_online()) shared_world_reset_camera(); break;
+        case SDL_SCANCODE_F10: if (down && event.key.repeat == 0) cheats().reset_camera_request = true; break;
         case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
         case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;
