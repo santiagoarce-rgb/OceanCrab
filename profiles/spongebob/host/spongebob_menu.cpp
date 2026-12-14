@@ -311,6 +311,21 @@ void coop_menu() {
         save_spongebob_setting("Coop", "Address", cfg.address);
         save_spongebob_setting("Coop", "Port", std::to_string(cfg.port));
     };
+    // [Coop] Camera: a camera per player or one for both. Online the host's counts.
+    const auto camera_choice = [&cfg](const char *own_text) {
+        int camera = cfg.split_screen ? 0 : 1;
+        ImGui::TextUnformatted("Camera:");
+        ImGui::SameLine();
+        bool changed = ImGui::RadioButton("Split screen", &camera, 0);
+        ImGui::SameLine();
+        changed |= ImGui::RadioButton("Shared", &camera, 1);
+        if (changed) {
+            cfg.split_screen = camera == 0;
+            save_spongebob_setting("Coop", "Camera", cfg.split_screen ? "split" : "shared");
+        }
+        ImGui::TextDisabled("%s", cfg.split_screen ? own_text : "One camera frames both players.");
+        if (std::getenv("PSPRECOMP_COOP_CAMERA") != nullptr) ImGui::TextDisabled("PSPRECOMP_COOP_CAMERA overrides this.");
+    };
     ImGui::SeparatorText("Same screen (2 players)");
     bool local = s.role == CoopRole::Local;
     ImGui::BeginDisabled(coop_online());
@@ -330,19 +345,7 @@ void coop_menu() {
             ImGui::TextDisabled(pads == 1 ? "Player 1: keyboard. Player 2: the controller."
                                           : "Connect a controller for player 2.");
         }
-        int camera = cfg.split_screen ? 0 : 1;
-        ImGui::TextUnformatted("Camera:");
-        ImGui::SameLine();
-        bool changed = ImGui::RadioButton("Split screen", &camera, 0);
-        ImGui::SameLine();
-        changed |= ImGui::RadioButton("Shared", &camera, 1);
-        if (changed) {
-            cfg.split_screen = camera == 0;
-            save_spongebob_setting("Coop", "Camera", cfg.split_screen ? "split" : "shared");
-        }
-        ImGui::TextDisabled(cfg.split_screen ? "Each player has half the screen and a camera (right stick)."
-                                             : "One camera frames both players.");
-        if (std::getenv("PSPRECOMP_COOP_CAMERA") != nullptr) ImGui::TextDisabled("PSPRECOMP_COOP_CAMERA overrides this.");
+        camera_choice("Each player has half the screen and a camera (right stick).");
         if (ImGui::Button("Reset camera (F10)")) shared_world_reset_camera();
         ImGui::SameLine();
         ImGui::TextDisabled("When a level event leaves it stuck.");
@@ -362,11 +365,15 @@ void coop_menu() {
         }
         if (s.phase == CoopPhase::Playing)
             ImGui::Text("Ping %.0f ms, controls delayed %u frames", s.ping_ms, s.delay);
+        if (s.phase == CoopPhase::Playing)
+            ImGui::TextUnformatted(coop_split_screen() ? "Camera: each player sees their own (the host chose)."
+                                                       : "Camera: shared, the host's (the host chose).");
         if (s.desynced) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "The two games no longer match: connect again.");
         if (ImGui::Button("Disconnect")) coop_stop();
         return;
     }
     if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", s.error.c_str());
+    camera_choice("Each player sees their own camera, on the whole screen (the host's choice counts).");
     ImGui::SetNextItemWidth(200.0f);
     ImGui::InputText("Your name", name, sizeof name);
     ImGui::SetNextItemWidth(200.0f);

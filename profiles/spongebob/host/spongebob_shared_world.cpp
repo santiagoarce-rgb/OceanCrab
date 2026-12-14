@@ -129,6 +129,7 @@ constexpr std::array<std::uint32_t, 12> kCameraNotState = {0x000u, 0x004u, 0x03C
                                                            0x0FCu, 0x118u, 0x17Cu, 0x180u, 0x184u, 0x1DCu};
 struct Split {
     bool enabled{};
+    std::uint32_t own_view{};  // online: the view this computer shows (coop_own_view)
     std::uint32_t camera{};  // the CCameraStory the saved views belong to
     std::array<std::array<std::uint32_t, kCameraSize / 4u>, 2> views{};
     bool player2_saved{};    // views[1] holds player 2's view
@@ -411,7 +412,7 @@ void split_tick(psprecomp::GuestMemory &mem) {
     g_split.flipping = g_split.drawing;
     g_split.drawing = g_split.drawn;
     g_split.drawn = 0u;
-    ge_renderer_set_split_hud(g_split.drawing != 0u);
+    ge_renderer_set_split_hud(g_split.drawing != 0u && g_split.own_view == 0u);  // online: whole frames
 }
 
 void camera_trampoline(psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
@@ -568,12 +569,13 @@ void shared_world_install(psprecomp::Runtime &rt) {
     rt.register_function(kReturnTrampoline, &return_trampoline, "shared_world_return");
 }
 
-void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool split_screen) {
+void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool split_screen, std::uint32_t own_view) {
     auto &mem = rt.memory();
     split_tick(mem);
     probe_install(rt);
     probe_report();
     g_split.enabled = split_screen && puppet != 0u;
+    g_split.own_view = own_view;
     // PSPRECOMP_CAMERA_RESET_AT=<frame>: press "Reset camera" then (headless tests).
     static const long reset_at = std::getenv("PSPRECOMP_CAMERA_RESET_AT") ? std::atol(std::getenv("PSPRECOMP_CAMERA_RESET_AT")) : -1;
     if (reset_at >= 0 && world_frame() == static_cast<std::uint64_t>(reset_at)) shared_world_reset_camera();

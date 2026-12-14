@@ -59,7 +59,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 11u;  // 11: gadgets react to player 2, who takes damage (10: right-stick camera in the pads)
+constexpr std::uint16_t kProtocol = 12u;  // 12: a camera per player online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads)
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
@@ -87,6 +87,7 @@ struct Welcome {  // host -> guest
     std::uint32_t delay{};
     std::uint32_t frame_rate{}, draw_distance{};
     std::uint32_t save_bytes{};
+    std::uint32_t own_cameras{};  // 1: each player has a camera ([Coop] Camera = split); 0: one shared
 };
 
 constexpr std::size_t kChunkBytes = 1024u;
@@ -149,6 +150,7 @@ std::uint64_t g_session = 0u;
 std::uint64_t g_peer_time = 0u, g_peer_time_at = 0u;  // last send_time received, and when
 Clock::time_point g_last_receive{}, g_last_send{}, g_ended_at{};
 std::uint32_t g_frame_rate = 60u, g_draw_distance = 1u;
+bool g_own_cameras = true;  // online: the host's [Coop] Camera
 fs::path g_guest_stick;
 
 // Room codes (spongebob_rooms.hpp). The host is also reachable by address.
@@ -447,6 +449,7 @@ Pad sample_pad(std::uint64_t frame) {
     return pad;
 }
 
+
 void send_inputs() {
     Input packet;
     packet.send_time = now_us();
@@ -729,6 +732,8 @@ private:
             save_ = pack_save();
             g_frame_rate = config.timing.frame_rate;
             g_draw_distance = config.rendering.draw_distance_scale;
+            g_own_cameras = config.coop.split_screen;
+            if (const char *forced = std::getenv("PSPRECOMP_COOP_CAMERA")) g_own_cameras = std::string_view(forced) != "shared";
             use_colors(config.appearance.players[0], hello.colors);
             ready_ = true;
         }
@@ -742,6 +747,7 @@ private:
         welcome.delay = delay_;
         welcome.frame_rate = g_frame_rate;
         welcome.draw_distance = g_draw_distance;
+        welcome.own_cameras = g_own_cameras ? 1u : 0u;
         welcome.save_bytes = static_cast<std::uint32_t>(save_.size());
         send(welcome);
         if (!ready_) return;
@@ -792,6 +798,7 @@ public:
             }
             g_frame_rate = welcome_.frame_rate;
             g_draw_distance = std::clamp(welcome_.draw_distance, 1u, 1000u);
+            g_own_cameras = welcome_.own_cameras != 0u;
             use_colors(welcome_.colors, config.appearance.players);
             start_playing(std::clamp(welcome_.delay, kMinDelay, kMaxDelay));
         }
@@ -1031,11 +1038,19 @@ HostInputState coop_player1_input() {
 }
 
 bool coop_split_screen() {
+    // Online: the host's choice, sent with the welcome (it changes how player 2
+    // moves, so both computers must agree). Each computer then shows its own view.
+    if (g_online) return g_status.phase == CoopPhase::Playing && g_own_cameras;
     // PSPRECOMP_COOP_CAMERA=split|shared overrides [Coop] Camera.
     static const char *forced = std::getenv("PSPRECOMP_COOP_CAMERA");
     const bool split = forced != nullptr ? std::string_view(forced) != "shared"
                                          : spongebob_render_configuration().coop.split_screen;
-    return split && g_status.role == CoopRole::Local && !g_online;
+    return split && g_status.role == CoopRole::Local;
+}
+
+std::uint32_t coop_own_view() {
+    if (!g_online || !coop_split_screen()) return 0u;
+    return g_status.role == CoopRole::Host ? 1u : 2u;
 }
 
 PuppetTarget coop_puppet_target() {
@@ -1046,6 +1061,8 @@ PuppetTarget coop_puppet_target() {
         input.buttons = g_player2.buttons;
         input.analog_x = g_player2.x;
         input.analog_y = g_player2.y;
+        camera_x = g_player2.camera_x;  // their own camera (coop_split_screen)
+        camera_y = g_player2.camera_y;
     } else if (g_status.role == CoopRole::Local) {
         static const std::vector<ScriptedPress> script = parse_input_script(std::getenv("PSPRECOMP_INPUT_SCRIPT2"));
         input = display_window_input_player2();

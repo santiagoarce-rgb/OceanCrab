@@ -182,6 +182,7 @@ struct VulkanState {
     GpuImage split{};
     std::uint32_t split_view{};    // the view of the frame being finished: 0 none, 1 left, 2 right
     bool split_fresh{};            // `split` holds nothing yet: clear it first
+    std::uint32_t split_only{};    // 1 or 2: whole frames of that view only (online)
     GeGpuBackendReport report{};
     bool enabled{};
     VkInstance instance{};
@@ -2602,6 +2603,11 @@ bool compose_split(VulkanState &s, Target &display) {
         vkCmdClearColorImage(s.command, s.split.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1u, &range);
         s.split_fresh = false;
     }
+    if (s.split_only != 0u && s.split_view != s.split_only) {  // the other player's: keep ours
+        transition_image(s.command, s.split.image, s.split.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        return true;
+    }
     const VkImageLayout restore = display.color.layout == VK_IMAGE_LAYOUT_UNDEFINED
                                       ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : display.color.layout;
     transition_image(s.command, display.color.image, display.color.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -2616,6 +2622,11 @@ bool compose_split(VulkanState &s, Target &display) {
     region.srcOffset = {(w - part) / 2, 0, 0};
     region.dstOffset = {s.split_view == 1u ? 0 : half + gap, 0, 0};
     region.extent = {static_cast<std::uint32_t>(part), static_cast<std::uint32_t>(h), 1u};
+    if (s.split_only != 0u) {  // our own view, whole
+        region.srcOffset = {0, 0, 0};
+        region.dstOffset = {0, 0, 0};
+        region.extent = {width, height, 1u};
+    }
     vkCmdCopyImage(s.command, display.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.split.image,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &region);
     transition_image(s.command, display.color.image, display.color.layout, restore, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
@@ -2984,11 +2995,12 @@ bool ge_gpu_backend_copy_game_frame_rgba(std::span<std::byte> destination) noexc
 }
 bool ge_gpu_backend_presents_directly() noexcept { return state().present.active; }
 
-void ge_gpu_backend_set_split_view(std::uint32_t view) noexcept {
+void ge_gpu_backend_set_split_view(std::uint32_t view, std::uint32_t only) noexcept {
     VulkanState &s = state();
     std::lock_guard<std::recursive_mutex> guard(s.mutex);
     if (view != 0u && s.split_view == 0u) s.split_fresh = true;  // a new split: no stale half
     s.split_view = view;
+    s.split_only = only;
 }
 
 bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const char *shot_path) noexcept {

@@ -2657,8 +2657,8 @@ void register_display_hle(psprecomp::Runtime &rt) {
             fly_tick(rt.memory(), last_pad_buttons, last_pad_lx, last_pad_ly, dt);
         }
         appearance_tick(rt.memory(), game::find_player(rt.memory()), puppet_status().entity);
-        shared_world_tick(rt, puppet_status().entity, coop_split_screen());
-        ge_gpu_backend_set_split_view(shared_world_split_view());
+        shared_world_tick(rt, puppet_status().entity, coop_split_screen(), coop_own_view());
+        ge_gpu_backend_set_split_view(shared_world_split_view(), coop_own_view());
         if (coop_status().phase == CoopPhase::Playing && frame_present_count % (std::getenv("PSPRECOMP_PLAYER_LOG") != nullptr ? 30u : 300u) == 0u) {
             const SharedWorldStatus &shared = shared_world_status();
             std::cerr << "[coop] frame " << frame_present_count << " level=" << world_level_name() << " p2="

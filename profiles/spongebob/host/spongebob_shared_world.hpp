@@ -34,7 +34,7 @@ void shared_world_install(psprecomp::Runtime &rt);
 // updates take turns, one frame player 1's view, the next player 2's, each
 // kept in its own saved camera state; the window shows each on its half
 // (shared_world_split_view). Otherwise one camera frames both (above).
-void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool split_screen);
+void shared_world_tick(psprecomp::Runtime &rt, std::uint32_t puppet, bool split_screen, std::uint32_t own_view = 0u);
 // The view of the frame being presented: 0 a whole frame, 1 player 1's (left
 // half), 2 player 2's (right half).
 [[nodiscard]] std::uint32_t shared_world_split_view();

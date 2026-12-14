@@ -72,12 +72,15 @@ void coop_tick(psprecomp::Runtime &rt, std::uint64_t frame);
 [[nodiscard]] HostInputState coop_player1_input();
 [[nodiscard]] PuppetTarget coop_puppet_target();
 [[nodiscard]] bool coop_wants_player2(std::uint64_t frame);
-// Local co-op with a camera per player, each on half the screen ([Coop] Camera,
-// PSPRECOMP_COOP_CAMERA=split|shared). Online both share one camera for now.
+// A camera per player ([Coop] Camera, PSPRECOMP_COOP_CAMERA=split|shared):
+// locally each on half the screen; online the host decides for both.
 [[nodiscard]] bool coop_split_screen();
 
 // The host's settings that change the simulation; only when coop_online().
 [[nodiscard]] std::uint32_t coop_frame_rate() noexcept;
+// Online with a camera per player: the view this computer shows on the whole
+// screen (1 = player 1's, the host; 2 = player 2's, the guest). 0 otherwise.
+[[nodiscard]] std::uint32_t coop_own_view();
 [[nodiscard]] std::uint32_t coop_draw_distance() noexcept;
 
 // Something to tell the player over the game ("" = nothing).
