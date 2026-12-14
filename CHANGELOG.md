@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0 — online co-op catches up
+
+Online co-op needs this same version on both computers: 0.15.0 cannot play with 0.14.x.
+
+### New
+- **Each player has their own camera in online co-op.** Each computer shows its own player on the whole screen, and each player turns their camera with the right stick, like in split screen. The host can still choose one shared camera (F1 › Co-op › *Camera*, before hosting); the guest gets the host's choice.
+- **Cheats work in online co-op.** Each player's cheats change their own SpongeBob: infinite health, moon jump, movement speed and save / load position (F5 / F7). Infinite lives, one-hit kills and the lives and score editor change the whole game. Either player can bring one player to the other (F8 / F9).
+- **Reset camera (F10) works online**, from either player, and resets both cameras.
+
+Still on one computer only: turbo (Tab), fly (F6) and the Developer teleport. Trampolines still only work for player 1.
+
 ## 0.14.0 — split-screen co-op
 
 Online co-op needs this same version on both computers: 0.14.0 cannot play with 0.13.x.
