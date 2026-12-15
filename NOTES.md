@@ -1390,3 +1390,22 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   Botones de BFBB (`btn_basicbase/top`) y discos de hockey (`puck`) aparecen en los niveles cortados (st01/dkf1/dbb1/level1).
   Sin rastro por nombre: el restaurante en el barco de la botella, la escena monocromática en negro, Patbot y los Happiness
   Nuggets viejos (si están, son piezas del escenario de algún nivel, sin nombre propio).
+
+## 2026-12-15 (5) — visor de niveles (maquetas) y repaso de la distancia de dibujo
+
+- Launcher › Models › **Levels** (`ModelLibrary::load_level`): las 28 escenas `.bms` del disco (historia, hub, niveles cortados,
+  Rock Bottom beta, pistas de prueba de Collide & Conch-er, pista de Check Please!, menú viejo, mapas de Incoming!!) con las
+  entidades de su `.mnf`, sobre una base de madera. Formatos en `models.hpp`: `.bms` = cabecera 0x18 + registros de 0xB4
+  (posición @8, malla @0x6C, caja @0x8C; solo traslación: caja de la malla + posición = caja guardada; en dbb1/st01 la caja
+  vale 0); `.ent` = posición @8, rotación @0x14, escala @0x20, clase @0x2C, malla @0x84 (`.ahf` → `.msh` del mismo nombre).
+  Los domos de cielo se detectan por geometría (altos, redondos y con el centro de ≥ la mitad de las piezas dentro) y van
+  ocultos; "Cut" corta lo de arriba (techos). El color de vértice de las mallas formato 5 va **doblado** (el GE dobla: el
+  canal se concentra en 2–8 con pico en 15). Carga ~0.1 s y dibujo ~0.04 s por nivel; ASan limpio en los 28.
+  `OCEANCRAB_SHOT_LEVEL=<nombre>[@<corte>]`.
+- **Distancia de dibujo**: ya estaba hecha (sesión 2026-11-21 (11), `Rendering.DrawDistance` 1–64). Medido otra vez: en juego la
+  `CPSPViewport` (`0x08D57B54`; FOV +0x28, aspecto +0x2C, near +0x30, far +0x34) usa FOV 53°, near 0.2, far 85 (en el menú 0.1 /
+  100); niebla despejada hasta 34 y total a 72. Los niveles miden 200–600 unidades. Con 64 (el `.ini` de pruebas ya lo tiene) se ve
+  el escenario lejano en sl01 y sl07 y los enemigos colocados (`StdEnemyEnt`) por los globales `0x08A7D514/24`.
+  Lo que no aparece de lejos: los enemigos de **oleadas**. `CWSpawnPoint` (0xE8 bytes) no guarda ningún rango: los scripts los
+  sueltan por eventos (`spawner_001`, `SpawnerAddLink`, `setN_enemy_kill_counter`, triggers). Adelantarlos cambiaría el diseño de
+  los encuentros (y la memoria: ~4 MB libres en el nivel 1), no es distancia de dibujo.
