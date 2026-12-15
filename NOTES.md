@@ -1409,3 +1409,16 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   Lo que no aparece de lejos: los enemigos de **oleadas**. `CWSpawnPoint` (0xE8 bytes) no guarda ningún rango: los scripts los
   sueltan por eventos (`spawner_001`, `SpawnerAddLink`, `setN_enemy_kill_counter`, triggers). Adelantarlos cambiaría el diseño de
   los encuentros (y la memoria: ~4 MB libres en el nivel 1), no es distancia de dibujo.
+
+## 2026-12-15 (6) — looks de miedo y shaders de ReShade (0.18.0)
+
+- `post.frag` gana tinte (mezcla "overlay" con `TintColor`, conserva la luz), `Warp` (ondas que crecen hacia los bordes + zoom que
+  respira) y `Pulse` (viñeta con latido lub-dub, ~70 lpm). Presets de miedo en una fila "Scary:" (botones rojos): Nightmare,
+  Haunted VHS, Ashen Fog, Blood Moon, Drowned, Night Vision. Solo render: no tocan la memoria (co-op en línea a salvo).
+- **vkBasalt funciona sin cambios**: compilado en el scratchpad (meson en un venv + SPIRV-Headers), cargado con
+  `VK_ADD_IMPLICIT_LAYER_PATH` + `ENABLE_VKBASALT=1`; CAS, MagicBloom, FilmicPass y Glitch.fx de `crosire/reshade-shaders`
+  (ramas `slim` + `legacy`, juntar las carpetas). Actúa al presentar, así que `PSPRECOMP_WINDOW_SHOT` NO lo ve: capturar con
+  `gamescopectl screenshot <png>` desde dentro de `gamescope --backend headless` (script que espera la línea `[window] shot`).
+  También afecta al menú F1; no a las fotos del modo foto. ReShade en Windows (Vulkan, `engine\SpongeBobNative.exe`): sin probar.
+- Ojo en pruebas: con 6 juegos en paralelo bajo gamescope, `PSPRECOMP_WINDOW_SHOT_AT` cae antes de cargar el nivel; de 2 en 2 va bien.
+- La alternativa propia (carpeta `shaders/` con GLSL compilado al vuelo con glslang) queda como idea si vkBasalt/ReShade no bastan.

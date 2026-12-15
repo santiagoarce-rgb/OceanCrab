@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.18.0 — Scary looks and ReShade shaders
+
+Online co-op needs this same version on both computers.
+
+### New
+- **Scary looks** (F1 › Settings › Graphics › *Scary*): **Nightmare**, **Haunted VHS**, **Ashen Fog**, **Blood Moon**, **Drowned** and **Night Vision**.
+- **Three new effects**, also on their own sliders: **Tint** (washes the picture in a color you pick, keeping its light and shade), **Warp** (the picture wobbles slowly, as if under water or in a fever) and **Heartbeat** (the corners darken with a heartbeat, about 70 a minute). Photo mode has them too.
+- **ReShade shaders on top of the game.** The game draws with Vulkan, so [vkBasalt](https://github.com/DadSchoorse/vkBasalt) on Linux loads ReShade's `.fx` effects over it (sharpening, bloom, film looks, glitches…): `ENABLE_VKBASALT=1 ./OceanCrab-x86_64.AppImage`. The README has a sample `vkBasalt.conf`. On Windows, [ReShade](https://reshade.me) on `engine\SpongeBobNative.exe` in Vulkan mode should work the same way (not tried yet).
+
+![Six scary looks: Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned and Night Vision](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.0/docs/assets/screenshots/scary-looks.jpg)
+
+![The post-processing settings with the scary looks, over Blood Moon](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.0/docs/assets/screenshots/post-process-menu.jpg)
+
+![vkBasalt over the game. Left: CAS, MagicBloom and FilmicPass. Right: Glitch.fx](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.0/docs/assets/screenshots/reshade-vkbasalt.jpg)
+
+### Fixes
+- When the launcher refuses an EBOOT it now says why: the file has the wrong size, or the right size with different contents (a modified or patched copy of the game).
+
 ## 0.17.2 — Rock Bottom beta and a level viewer
 
 Online co-op needs this same version on both computers: 0.17.2 cannot play with 0.17.1.

@@ -6,7 +6,7 @@
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
 [![CI](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml/badge.svg)](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.17.2-blue)
+![Version](https://img.shields.io/badge/version-0.18.0-blue)
 ![Status](https://img.shields.io/badge/status-completable-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
@@ -173,6 +173,10 @@ The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid l
 
 **Cheats** (F1 → Cheats), handy for testing (online too: each player's cheats change their own SpongeBob): infinite health, infinite lives, moon jump (**J**: jump again in mid-air, as many times as you like), bring player 2 to player 1 or player 1 to player 2 (**F8** / **F9**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
 
+### Scary looks
+
+![Six scary looks in Jellyfish Fields and SpongeBob's house: Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned and Night Vision](docs/assets/screenshots/scary-looks.jpg)
+
 ### ReShade shaders
 
 The game draws with Vulkan, so the usual shader injectors work on top of it, with ReShade's whole library of effects (sharpening, bloom, film looks, CRT, glitches…). They apply to everything shown in the window, the F1 menu included, but not to photo mode's pictures.
@@ -191,6 +195,8 @@ The game draws with Vulkan, so the usual shader injectors work on top of it, wit
   ENABLE_VKBASALT=1 ./OceanCrab-x86_64.AppImage
   ```
   *Home* turns the effects on and off. Built in, with no `.fx` files: `cas` (sharpening), `fxaa`, `smaa`, `dls` and `lut`. The `.fx` files come from [reshade-shaders](https://github.com/crosire/reshade-shaders) (branches `slim` and `legacy`) or any other ReShade collection.
+
+  ![vkBasalt over the game. Left: CAS, MagicBloom and FilmicPass. Right: Glitch.fx](docs/assets/screenshots/reshade-vkbasalt.jpg)
 - **Windows: [ReShade](https://reshade.me)**. In its installer pick `engine\SpongeBobNative.exe` inside the Ocean Crab folder (not `OceanCrab.exe`, which is only the launcher) and choose **Vulkan**. Not tried yet: tell us how it goes.
 
 **Developer tools** (F1 → Developer): fly through walls to explore the levels (**F6**), frame statistics, player and enemy inspectors, texture viewer, engine log and memory viewer.
