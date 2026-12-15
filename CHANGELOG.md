@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.17.0 — lost levels
+
+Online co-op needs this same version on both computers: 0.17.0 cannot play with 0.16.x.
+
+### New
+- **Three lost levels, playable.** The disc holds levels that the game never loads: no script, menu or door leads to them. Play them from F1 › Game › Level select › *Unused levels*:
+  - **st01**: green hills, purple coral and a sandy path; a test level with enemies, a checkpoint and platforms placed.
+  - **dkf1**: a kelp forest with water, rocks and stone ledges.
+  - **dbb1**: an early Bikini Bottom street, with Coral Cola signs, a taxi and motorbikes.
+  - **level1**, **level2** and **level3**: other builds of those three.
+
+  They are older than the final game's formats, so Ocean Crab makes what they lack from what each level carries: the scenery package, the world collision (converted from the old format, so you can walk on them), a start point and a level script. They have no story, goals or cutscenes; expect rough edges.
+
+| | |
+|:---:|:---:|
+| ![st01](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-st01.jpg) | ![dkf1, the kelp forest](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dkf1.jpg) |
+| st01 | dkf1 |
+| ![dbb1, an early Bikini Bottom](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dbb1.jpg) | ![dbb1](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.0/docs/assets/screenshots/cut-dbb1-street.jpg) |
+| dbb1 | dbb1 |
+
+### Fixes
+- The launcher's movies called "commercials" are concept art videos, and are now named that way.
+
 ## 0.16.0 — photo mode, level select and a new launcher
 
 Online co-op needs this same version on both computers: 0.16.0 cannot play with 0.15.x.
