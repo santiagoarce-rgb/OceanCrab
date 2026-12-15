@@ -13,7 +13,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 ![Vulkan](https://img.shields.io/badge/graphics-Vulkan-AC162C?logo=vulkan&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Screenshots](#screenshots) · [Status](#status) · [Enhancements](#enhancements) · [Co-op](#co-op) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Controls](#controls) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Screenshots](#screenshots) · [Lost levels](#lost-levels) · [Status](#status) · [Enhancements](#enhancements) · [Co-op](#co-op) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Controls](#controls) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -40,6 +40,24 @@ On Linux, make the AppImage executable first (`chmod +x OceanCrab-x86_64.AppImag
 | 1080p, 60 FPS | Co-op: two SpongeBobs in one world |
 | ![The F1 menu's graphics settings over SpongeBob's house](docs/assets/screenshots/menu.jpg) | ![The launcher asking for the disc image](docs/assets/screenshots/launcher.png) |
 | The F1 menu | The launcher |
+
+## Lost levels
+
+The disc holds three levels that the game never loads: no script, menu or door leads to them, and the executable never names them. They are older than the final game's formats, so they lack files the loader asks for. Ocean Crab fills those gaps from what each level does carry, and you can play them from **F1 → Game → Level select → Unused levels**:
+
+- **st01**: green hills, purple coral and a sandy path. A test level, with enemies, a checkpoint and platforms placed.
+- **dkf1**: a kelp forest with water, rocks and stone ledges.
+- **dbb1**: an early Bikini Bottom street, with Coral Cola signs, a taxi and motorbikes.
+- **level1**, **level2**, **level3**: other builds of those three.
+
+They have no story, goals or cutscenes. Their old collision is converted to the final game's format, so you can walk around them, but expect rough edges.
+
+| | |
+|:---:|:---:|
+| ![SpongeBob on the sandy path of the cut level st01, among green hills and purple coral](docs/assets/screenshots/cut-st01.jpg) | ![SpongeBob on a rock in the cut level dkf1, a kelp forest with water](docs/assets/screenshots/cut-dkf1.jpg) |
+| st01 | dkf1, the kelp forest |
+| ![SpongeBob in the cut level dbb1, an early Bikini Bottom street with Coral Cola signs](docs/assets/screenshots/cut-dbb1.jpg) | ![SpongeBob running down the street of dbb1, past motorbikes](docs/assets/screenshots/cut-dbb1-street.jpg) |
+| dbb1, an early Bikini Bottom | dbb1 |
 
 ## Why
 
