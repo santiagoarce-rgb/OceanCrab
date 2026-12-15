@@ -33,6 +33,8 @@ constexpr std::array kLevels{
     LevelInfo{"level1", "level1: other build of st01", kUnusedLevel},
     LevelInfo{"level2", "level2: other build of dkf1", kUnusedLevel},
     LevelInfo{"level3", "level3: other build of dbb1", kUnusedLevel},
+    // The main menu's Mini Games (Check Please!, Collide & Conch-er, Incoming!!).
+    LevelInfo{"minigames", "Mini games menu", kMiniGames},
 };
 
 constexpr std::uint32_t kModeManagerPtr = 0x08A825D4u;
@@ -40,6 +42,7 @@ constexpr std::uint32_t kManagerFirstMode = 0x10u;
 constexpr std::uint32_t kModeNext = 0x08u;
 constexpr std::uint32_t kModeId = 0x14u;
 constexpr std::uint32_t kMainGameId = 7u;
+constexpr std::uint32_t kMiniGamesId = 5u;    // Mini::CModeOptions (the mode factory, 0x08888260)
 constexpr std::uint32_t kMainGameVtable = 0x08A77BC0u;
 constexpr std::uint32_t kLeaveSlot = 4u;              // vfunc_04: fade out, leave
 constexpr std::uint32_t kMainGameDeath = 0x344u;      // 0 playing, 1 dying, 2 reloading the checkpoint
@@ -103,18 +106,19 @@ bool level_load(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller
     }
     const std::uint32_t mode = level_main_game(mem);
     const std::uint32_t session = mem.load32(game::kGameSessionPtr);
+    const bool mini_games = kLevels[index].number == kMiniGames;
     // Every level starts at "sb_spawn01" (the session holds it in the hub and in
     // level 1 after New Game); an empty name finds no spawn point and crashes.
     char name[32]{}, spawn[32]{};
     std::strncpy(name, kLevels[index].code, sizeof(name) - 1u);
     std::strncpy(spawn, kStartSpawn, sizeof(spawn) - 1u);
-    for (std::uint32_t i = 0u; i < sizeof(name); ++i) {
+    for (std::uint32_t i = 0u; !mini_games && i < sizeof(name); ++i) {
         mem.store8(session + game::kSessionLevelName + i, static_cast<std::uint8_t>(name[i]));
         mem.store8(session + kSessionSpawn + i, static_cast<std::uint8_t>(spawn[i]));
     }
     const GuestCallResult leave = host_call_guest(rt, caller, mem.load32(mem.load32(mode) + kLeaveSlot * 4u), {mode});
     if (!leave.ok) std::cerr << "[level] load: the fade out did not run\n";
-    mem.store32(mode + kMainGameNextMode, kMainGameId);
+    mem.store32(mode + kMainGameNextMode, mini_games ? kMiniGamesId : kMainGameId);
     std::cerr << "[level] loading " << kLevels[index].code << " (" << kLevels[index].title << ")\n";
     return true;
 }

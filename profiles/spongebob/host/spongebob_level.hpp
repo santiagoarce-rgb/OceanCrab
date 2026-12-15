@@ -30,6 +30,7 @@ struct LevelInfo {
     int number;         // story order (the level select's, Act 1-3), 0 = the hub, kUnusedLevel = cut content
 };
 inline constexpr int kUnusedLevel = -1;
+inline constexpr int kMiniGames = -2;  // not a level: the mini games menu (mode 5)
 [[nodiscard]] std::span<const LevelInfo> level_list() noexcept;
 inline constexpr int kStoryLevelCount = 12;
 // Null if `code` is not in the list.

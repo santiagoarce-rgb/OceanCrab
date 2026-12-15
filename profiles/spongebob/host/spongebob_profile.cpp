@@ -2633,8 +2633,12 @@ void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) 
         case CheatEvent::ResetCheckpoint:  // F3
             level_reset_checkpoint(mem);
             break;
-        case CheatEvent::LoadLevel:  // F1 > Game > Level select
-            level_load(rt, ctx, mine.value);
+        case CheatEvent::LoadLevel:  // F1 > Game > Level select (the mini games: not in co-op)
+            if (const auto levels = level_list(); mine.value < levels.size() && levels[mine.value].number == kMiniGames &&
+                                                  coop_status().phase == CoopPhase::Playing)
+                std::cerr << "[level] the mini games are not available in co-op\n";
+            else
+                level_load(rt, ctx, mine.value);
             break;
         default:
             break;

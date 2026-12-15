@@ -284,19 +284,34 @@ void levels_section() {
                     ImGui::SetItemTooltip("Left on the disc but never loaded by the game: no script, enemies or\n"
                                           "goals, and they may not load at all.");
                 }
+                const bool mini_games = levels[i].number == kMiniGames;
+                if (mini_games) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TableNextColumn();
+                    ImGui::SeparatorText("Mini games");
+                }
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 if (levels[i].number > 0) ImGui::Text("%d", levels[i].number);
                 else if (levels[i].number == kUnusedLevel) ImGui::TextDisabled("cut");
+                else if (mini_games) ImGui::TextDisabled("mini");
                 else ImGui::TextDisabled("hub");
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(levels[i].title);
                 ImGui::TableNextColumn();
                 ImGui::PushID(static_cast<int>(i));
+                // Co-op makes player 2 in the main game: the mini games have their own players.
+                const bool coop = coop_status().phase == CoopPhase::Playing;
+                ImGui::BeginDisabled(mini_games && coop);
                 if (ImGui::SmallButton(here == &levels[i] ? "Restart" : "Go")) {
                     cheats().load_level_request = static_cast<std::int64_t>(i);
                     close_menu_after_action();
                 }
+                ImGui::EndDisabled();
+                if (mini_games)
+                    ImGui::SetItemTooltip(coop ? "Not during co-op." : "Check Please!, Collide & Conch-er and Incoming!!, as from the\n"
+                                                                     "main menu. Back there with Circle; Story Mode returns to the game.");
                 ImGui::PopID();
             }
             ImGui::EndTable();
