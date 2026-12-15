@@ -1,4 +1,5 @@
 #include "spongebob_discord.hpp"
+#include "spongebob_level.hpp"
 
 #include "spongebob_coop.hpp"
 #include "spongebob_puppet.hpp"
@@ -49,28 +50,6 @@ using Clock = std::chrono::steady_clock;
 // Discord's IPC frames: u32 opcode, u32 length (little endian), then JSON.
 enum Op : std::uint32_t { kHandshake = 0, kFrame = 1, kClose = 2, kPing = 3, kPong = 4 };
 
-struct Level {
-    const char *code;
-    const char *title;  // the game's own name for it (strdb_en.pkg, NAM_*)
-    int number;         // story order, 0 = not a story level
-};
-// The story order is the level select's (Act 1-3); sl07 is the ninth.
-constexpr std::array kLevels{
-    Level{"hub", "Home Sweet Home!", 0},
-    Level{"sl01", "Fun times jellyfishing with Patrick", 1},
-    Level{"sl02", "Meeting Sandy Cheeks!", 2},
-    Level{"sl03", "Bikini Bottom", 3},
-    Level{"sbb1", "Pretending to be tuff with Patrick", 4},
-    Level{"sl04", "Becoming a FRY COOK!!!", 5},
-    Level{"sl05", "Santa! Santa!! SANTA!!!", 6},
-    Level{"sl06", "Meeting Mermaidman and Barnacleboy!", 7},
-    Level{"sbb2", "Squidward's first yummy Krabby Patty", 8},
-    Level{"sl07", "24 hours of Fun at the Krusty Krab with Squidward", 9},
-    Level{"sl08", "Kara-TAY with Sandy!", 10},
-    Level{"sl09", "Krusty Krab", 11},
-    Level{"sbb3", "Hey that's not your formula, Plankton!", 12},
-};
-constexpr int kStoryLevels = 12;
 
 struct Presence {
     std::string details;
@@ -429,11 +408,10 @@ Presence presence_now() {
         presence.details = "In the menus";
         return presence;
     }
-    for (const Level &level : kLevels) {
-        if (code != level.code) continue;
-        presence.details = level.title;
-        if (level.number > 0)
-            presence.state = "Level " + std::to_string(level.number) + " of " + std::to_string(kStoryLevels) + " · " + presence.state;
+    if (const LevelInfo *level = level_info(code)) {
+        presence.details = level->title;
+        if (level->number > 0)
+            presence.state = "Level " + std::to_string(level->number) + " of " + std::to_string(kStoryLevelCount) + " · " + presence.state;
         return presence;
     }
     presence.details = "Exploring Bikini Bottom";

@@ -24,6 +24,7 @@
 #include "spongebob_fly.hpp"
 #include "spongebob_savedata.hpp"
 #include "spongebob_puppet.hpp"
+#include "spongebob_level.hpp"
 #include "game/spongebob_enemy.hpp"
 
 #include "psprecomp/common.hpp"
@@ -2383,7 +2384,7 @@ void frame_rate_tick(psprecomp::Runtime &rt) {
 
 // Cheats (F1 > Cheats, hotkeys J / Tab / F5 / F7), applied once per frame to
 // the live player found through the game session (game/spongebob_player.hpp).
-void cheats_tick(psprecomp::Runtime &rt) {
+void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) {
     namespace g = spongebob::game;
     CheatState &c = cheats();
     auto &mem = rt.memory();
@@ -2391,7 +2392,8 @@ void cheats_tick(psprecomp::Runtime &rt) {
     const bool online = coop_online();
     // PSPRECOMP_CHEAT_EVENT=<frame>:<what>[,...]: press a cheat at that frame
     // (headless runs, online too). what = save, load, p2top1, p1top2, camera,
-    // lives=<n>, score=<n>, health, moon (the last two turn on).
+    // lives=<n>, score=<n>, health, moon (the last two turn on), checkpoint,
+    // level=<index in level_list()>.
     static const std::vector<std::pair<std::uint64_t, std::string>> scripted_events = [] {
         std::vector<std::pair<std::uint64_t, std::string>> out;
         const char *text = std::getenv("PSPRECOMP_CHEAT_EVENT");
@@ -2412,6 +2414,8 @@ void cheats_tick(psprecomp::Runtime &rt) {
         else if (what == "p2top1") c.player2_to_player1_request = true;
         else if (what == "p1top2") c.player1_to_player2_request = true;
         else if (what == "camera") c.reset_camera_request = true;
+        else if (what == "checkpoint") c.reset_checkpoint_request = true;
+        else if (what.rfind("level=", 0u) == 0u) c.load_level_request = std::atoll(what.c_str() + 6u);
         else if (what == "health") c.infinite_health = true;
         else if (what == "moon") c.moon_jump_enabled = true;
         else if (what.rfind("lives=", 0u) == 0u) c.set_lives_request = std::atoll(what.c_str() + 6u);
@@ -2607,6 +2611,12 @@ void cheats_tick(psprecomp::Runtime &rt) {
         case CheatEvent::ResetCamera:  // F10
             shared_world_reset_camera();
             break;
+        case CheatEvent::ResetCheckpoint:  // F3
+            level_reset_checkpoint(mem);
+            break;
+        case CheatEvent::LoadLevel:  // F1 > Game > Level select
+            level_load(rt, ctx, mine.value);
+            break;
         default:
             break;
         }
@@ -2699,7 +2709,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
         object_dump_tick(rt);
         coop_tick(rt, frame_present_count);
         discord_tick(rt, frame_present_count);
-        cheats_tick(rt);  // online: both players' cheats, from their controls
+        cheats_tick(rt, ctx);  // online: both players' cheats, from their controls
         entity_draw_distance_tick(rt);
         frame_rate_tick(rt);
         player_log_tick(rt);

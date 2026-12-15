@@ -59,7 +59,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 13u;  // 13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads))
+constexpr std::uint16_t kProtocol = 14u;  // 14: checkpoint and level select events (13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads)))
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
@@ -464,7 +464,7 @@ PlayerCheats cheats_of(const Pad &pad) {
     PlayerCheats cheats;
     cheats.flags = pad.cheat_flags;
     cheats.speed_percent = static_cast<std::uint16_t>(pad.cheat_speed * 5u);
-    cheats.event = pad.cheat_event <= static_cast<std::uint8_t>(CheatEvent::SetScore) ? static_cast<CheatEvent>(pad.cheat_event)
+    cheats.event = pad.cheat_event <= static_cast<std::uint8_t>(CheatEvent::LoadLevel) ? static_cast<CheatEvent>(pad.cheat_event)
                                                                                        : CheatEvent::None;
     cheats.value = pad.cheat_value[0] | (pad.cheat_value[1] << 8u) | (pad.cheat_value[2] << 16u);
     return cheats;

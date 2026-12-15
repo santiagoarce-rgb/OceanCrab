@@ -1,5 +1,7 @@
 #include "spongebob_savedata.hpp"
 #include "spongebob_menu.hpp"
+#include "spongebob_level.hpp"
+#include "spongebob_world.hpp"
 #include "spongebob_post_process.hpp"
 
 #include "spongebob_render_config.hpp"
@@ -251,6 +253,49 @@ void controls_menu() {
     ImGui::TextDisabled("Gamepads use the standard layout (A = Cross, B = Circle, ...).");
 }
 
+// After an action that changes the game: get out of the way, unless paused with the menu.
+void close_menu_after_action() { g_open = false; }
+
+// Level select and back to the last checkpoint (spongebob_level.hpp). They go
+// through cheat events so that online both computers do it at the same tick.
+void levels_section() {
+    ImGui::SeparatorText("Levels");
+    psprecomp::Runtime *rt = world_runtime();
+    const bool ready = rt != nullptr && level_can_change(rt->memory());
+    const std::string code = world_level_name();
+    const LevelInfo *here = level_info(code);
+    if (code.empty() || !ready) ImGui::TextDisabled("Available in a level, while SpongeBob is playing.");
+    else ImGui::Text("Now: %s", here != nullptr ? here->title : code.c_str());
+    ImGui::BeginDisabled(!ready);
+    if (ImGui::Button("Back to the last checkpoint (F3)")) cheats().reset_checkpoint_request = true;
+    ImGui::SetItemTooltip("For when SpongeBob gets stuck. No life is lost.%s",
+                          coop_status().phase == CoopPhase::Playing ? " Both players go back." : "");
+    if (ImGui::TreeNode("Level select")) {
+        ImGui::TextDisabled("Starts the level from its beginning. Progress is kept as the game saves it.");
+        if (ImGui::BeginTable("levels", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            const auto levels = level_list();
+            for (std::size_t i = 0u; i < levels.size(); ++i) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (levels[i].number > 0) ImGui::Text("%d", levels[i].number);
+                else ImGui::TextDisabled("hub");
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(levels[i].title);
+                ImGui::TableNextColumn();
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::SmallButton(here == &levels[i] ? "Restart" : "Go")) {
+                    cheats().load_level_request = static_cast<std::int64_t>(i);
+                    close_menu_after_action();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TreePop();
+    }
+    ImGui::EndDisabled();
+}
+
 void game_menu() {
     GameControl &g = game_control();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -259,6 +304,7 @@ void game_menu() {
         if (changed) flag.store(value);
         return changed;
     };
+    levels_section();
     ImGui::SeparatorText("Saved games");
     if (memory_stick_root().empty())
         ImGui::TextDisabled("No Memory Stick: this run does not save.");
@@ -725,6 +771,11 @@ PlayerCheats take_local_cheats() {
     else if (c.player2_to_player1_request.exchange(false)) mine.event = CheatEvent::Player2ToPlayer1;
     else if (c.player1_to_player2_request.exchange(false)) mine.event = CheatEvent::Player1ToPlayer2;
     else if (c.reset_camera_request.exchange(false)) mine.event = CheatEvent::ResetCamera;
+    else if (c.reset_checkpoint_request.exchange(false)) mine.event = CheatEvent::ResetCheckpoint;
+    else if (const std::int64_t level = c.load_level_request.exchange(-1); level >= 0) {
+        mine.event = CheatEvent::LoadLevel;
+        mine.value = static_cast<std::uint32_t>(level);
+    }
     else if (const std::int64_t lives = c.set_lives_request.exchange(-1); lives >= 0) {
         mine.event = CheatEvent::SetLives;
         mine.value = static_cast<std::uint32_t>(std::min<std::int64_t>(lives, 99));
@@ -756,6 +807,7 @@ void menu_handle_event(const SDL_Event &event) {
         case SDL_SCANCODE_F8: if (down && event.key.repeat == 0) cheats().player2_to_player1_request = true; break;
         case SDL_SCANCODE_F9: if (down && event.key.repeat == 0) cheats().player1_to_player2_request = true; break;
         case SDL_SCANCODE_F10: if (down && event.key.repeat == 0) cheats().reset_camera_request = true; break;
+        case SDL_SCANCODE_F3: if (down && event.key.repeat == 0) cheats().reset_checkpoint_request = true; break;
         case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
         case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;

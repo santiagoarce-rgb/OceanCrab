@@ -28,6 +28,9 @@ struct CheatState {
     std::atomic<bool> player2_to_player1_request{false};
     std::atomic<bool> player1_to_player2_request{false};
     std::atomic<bool> reset_camera_request{false};  // F10 (co-op)
+    // Levels (spongebob_level.hpp): back to the last checkpoint (F3), and the level select.
+    std::atomic<bool> reset_checkpoint_request{false};
+    std::atomic<std::int64_t> load_level_request{-1};  // index in level_list()
     // Live key state / one-shot requests (set by the window layer).
     std::atomic<bool> turbo_held{false};
     std::atomic<bool> save_position_request{false};  // F5
@@ -56,6 +59,8 @@ enum class CheatEvent : std::uint8_t {
     ResetCamera,
     SetLives,  // value
     SetScore,  // value
+    ResetCheckpoint,  // back to the last checkpoint (both players: one world)
+    LoadLevel,        // value = index in level_list()
 };
 struct PlayerCheats {
     std::uint8_t flags{};                // CheatFlag
