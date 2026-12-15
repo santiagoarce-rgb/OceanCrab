@@ -276,9 +276,18 @@ void levels_section() {
         if (ImGui::BeginTable("levels", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             const auto levels = level_list();
             for (std::size_t i = 0u; i < levels.size(); ++i) {
+                if (levels[i].number == kUnusedLevel && (i == 0u || levels[i - 1u].number != kUnusedLevel)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TableNextColumn();
+                    ImGui::SeparatorText("Unused levels (cut content)");
+                    ImGui::SetItemTooltip("Left on the disc but never loaded by the game: no script, enemies or\n"
+                                          "goals, and they may not load at all.");
+                }
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 if (levels[i].number > 0) ImGui::Text("%d", levels[i].number);
+                else if (levels[i].number == kUnusedLevel) ImGui::TextDisabled("cut");
                 else ImGui::TextDisabled("hub");
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(levels[i].title);

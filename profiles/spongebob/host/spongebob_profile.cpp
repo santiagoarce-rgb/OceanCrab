@@ -882,6 +882,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             static std::size_t traced = 0u;
             const std::string path = rt.memory().read_c_string(ctx.gpr[4]);
+            const std::filesystem::path stand_in = level_file_stand_in(rt, path);
             if (traced < 30u) {
                 ++traced;
                 std::cerr << "[io] getstat uid=" << psprecomp::runtime_thread_uid()
@@ -894,10 +895,14 @@ void register_other_stubs(psprecomp::Runtime &rt) {
             }
             try {
                 std::error_code error;
-                const std::filesystem::path native = rt.translate_path(path);
+                const std::filesystem::path native = stand_in.empty() ? rt.translate_path(path) : stand_in;
                 const bool directory = std::filesystem::is_directory(native, error);
                 const bool regular = std::filesystem::is_regular_file(native, error);
-                if (!directory && !regular) { ctx.set_gpr(2, 0x80010002u); return; }  // ENOENT
+                if (!directory && !regular) {
+                    std::cerr << "[io] getstat \"" << path << "\" -> not found\n";
+                    ctx.set_gpr(2, 0x80010002u);  // ENOENT
+                    return;
+                }
                 rt.memory().zero(stat_address, 0x58u);
                 rt.memory().store32(stat_address + 0x00u, (directory ? 0x1000u : 0x2000u) | 0x01FFu);
                 rt.memory().store32(stat_address + 0x04u, directory ? 0x0010u : 0x0020u);
@@ -916,6 +921,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             const std::string path = rt.memory().read_c_string(ctx.gpr[4]);
             const std::uint32_t flags = ctx.gpr[5];
+            const std::filesystem::path stand_in = level_file_stand_in(rt, path);
             std::ios::openmode mode = std::ios::binary;
             const bool read = (flags & 0x0001u) != 0u || (flags & 0x0004u) != 0u;
             const bool write = (flags & 0x0002u) != 0u || (flags & 0x0004u) != 0u ||
@@ -925,10 +931,10 @@ void register_other_stubs(psprecomp::Runtime &rt) {
 
             try {
                 static std::size_t traced = 0u;
-                const std::filesystem::path native = rt.translate_path(path);
+                const std::filesystem::path native = stand_in.empty() ? rt.translate_path(path) : stand_in;
                 std::fstream stream(native, mode);
                 const bool ok = static_cast<bool>(stream);
-                if (traced < 30u) {
+                if (traced < 30u || !ok) {
                     ++traced;
                     std::cerr << "[io] open \"" << path << "\" -> \"" << native.string()
                               << "\" " << (ok ? "OK" : "FAIL") << "\n";
