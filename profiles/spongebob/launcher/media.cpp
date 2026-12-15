@@ -434,7 +434,7 @@ std::string title_of(const fs::path &file) {
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
     if (const auto it = known.find(lower); it != known.end()) return it->second;
-    if (lower.starts_with("new_v9") && lower.size() == 8u) return "Commercial " + lower.substr(6);
+    if (lower.starts_with("new_v9") && lower.size() == 8u) return "Concept art " + lower.substr(6);
     if (lower.size() > 7u && lower.starts_with("sl") && lower.ends_with("_ending"))
         return "Level " + std::to_string(std::atoi(lower.c_str() + 2)) + " ending";
     std::replace(name.begin(), name.end(), '_', ' ');
@@ -447,7 +447,7 @@ std::string title_of(const fs::path &file) {
 std::vector<MovieFolder> find_movies(const fs::path &usrdir) {
     std::vector<MovieFolder> folders;
     for (const auto &[folder, title] : {std::pair{"movies", "Cutscenes"}, std::pair{"movies_de", "Cutscenes (German)"},
-                                        std::pair{"moviescom", "Commercials and logos"}}) {
+                                        std::pair{"moviescom", "Concept art and logos"}}) {
         std::error_code error;
         MovieFolder found{title, {}};
         for (const auto &entry : fs::directory_iterator(usrdir / folder, error)) {

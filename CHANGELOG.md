@@ -10,7 +10,7 @@ Online co-op needs this same version on both computers: 0.16.0 cannot play with 
 - **Level select** (F1 › Game): go to any level or the hub, or restart the one you are in.
 - **Back to the last checkpoint (F3, or F1 › Game)**, for when SpongeBob gets stuck. It costs no life. In online co-op, either player can use it.
 - **The launcher looks like the game on the PSP's home screen.** The game's background picture, the animated icon and the menu music, taken from your own disc. There is a *Music* switch in the bottom right corner.
-- **Movies in the launcher.** Watch the game's cutscenes, the German cutscenes and the commercials, with sound.
+- **Movies in the launcher.** Watch the game's cutscenes, the German cutscenes and the concept art videos, with sound.
 
 ### Packages
 - The launcher carries a small build of FFmpeg (LGPL) to play the animation, the music and the movies.
