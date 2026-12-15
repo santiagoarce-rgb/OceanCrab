@@ -177,6 +177,21 @@ The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid l
 
 ![Six scary looks in Jellyfish Fields and SpongeBob's house: Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned and Night Vision](docs/assets/screenshots/scary-looks.jpg)
 
+### Your own shaders
+
+Write a GLSL fragment shader, drop it in the shaders folder (`~/.local/share/oceancrab/shaders`, on Windows `%LOCALAPPDATA%\OceanCrab\shaders`) and pick it in **F1 → Settings → Graphics → Custom shader**. It runs after the effects above. **Save the file and the game recompiles it while you play**; if it does not compile, the menu shows the error with its line number and the last good version stays on screen. Four *Param* sliders reach the shader as `oc.params`, and `u_previous` holds what it drew the frame before (for trails and echoes).
+
+```glsl
+void main() {
+    vec3 c = texture(u_frame, v_uv).rgb;
+    o_color = vec4(c.bgr, 1.0);   // swap red and blue
+}
+```
+
+**Shadertoy code works as is** (`mainImage`, `iChannel0`, `iTime`, `iResolution`). The folder starts with four examples, `crt.frag`, `comic.frag`, `possessed.frag` and `underwater.frag`, and a README with everything a shader can use. Shaders are compiled with [glslang](https://github.com/KhronosGroup/glslang), built into the game: nothing else to install.
+
+![Four example shaders: crt, comic, possessed and underwater (here edited while the game ran)](docs/assets/screenshots/user-shaders.jpg)
+
 ### ReShade shaders
 
 The game draws with Vulkan, so the usual shader injectors work on top of it, with ReShade's whole library of effects (sharpening, bloom, film looks, CRT, glitches…). They apply to everything shown in the window, the F1 menu included, but not to photo mode's pictures.

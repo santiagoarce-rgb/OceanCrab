@@ -275,7 +275,11 @@ Llamadas host→guest en
 `PSPRECOMP_DUMP_WORDS` (ver `host/spongebob_world.cpp`).
 
 **Post-procesado** (`host/spongebob_post_process.*`, `[PostProcess]`, F1 › Settings › Graphics): motion blur, bloom, FXAA,
-color, viñeta, scanlines, tinte (`TintColor`), ondulación (`Warp`) y latido (`Pulse`)…, con presets normales y de miedo; solo en la ruta Vulkan. **Niveles y checkpoint** (`host/spongebob_level.*`, F1 › Game): F3 vuelve
+color, viñeta, scanlines, tinte (`TintColor`), ondulación (`Warp`) y latido (`Pulse`)…, con presets normales y de miedo; solo en la ruta Vulkan.
+**Shaders propios** (`host/spongebob_user_shader.*`, F1 › Settings › Graphics › Custom shader, `[PostProcess] Shader`,
+`ShaderParam1..4`): GLSL de `<datos>/shaders` (`PSPRECOMP_SHADERS`; se crea con 4 ejemplos y un README) compilado al vuelo con
+glslang (FetchContent, estático) y dibujado como pasada extra tras el posprocesado (`record_user`); se recompila al guardar
+(revisa el archivo cada 0.5 s), acepta `mainImage` de Shadertoy. Log `[shader]`. **Niveles y checkpoint** (`host/spongebob_level.*`, F1 › Game): F3 vuelve
 al último checkpoint, "Level select" carga cualquier nivel; online van como eventos de truco
 (`PSPRECOMP_CHEAT_EVENT=<cuadro>:checkpoint|level=<índice>`). **Modo foto** (`host/spongebob_photo.*`, F2): cámara libre en el
 renderer (no toca la memoria), sin HUD, mundo congelado (online viaja en `kCheatFreeze`), filtros propios y PNG en

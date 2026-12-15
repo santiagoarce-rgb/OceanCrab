@@ -1422,3 +1422,21 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   También afecta al menú F1; no a las fotos del modo foto. ReShade en Windows (Vulkan, `engine\SpongeBobNative.exe`): sin probar.
 - Ojo en pruebas: con 6 juegos en paralelo bajo gamescope, `PSPRECOMP_WINDOW_SHOT_AT` cae antes de cargar el nivel; de 2 en 2 va bien.
 - La alternativa propia (carpeta `shaders/` con GLSL compilado al vuelo con glslang) queda como idea si vkBasalt/ReShade no bastan.
+
+## 2026-12-15 (7) — shaders propios con recarga en vivo
+
+- `host/spongebob_user_shader.*`: `.frag`/`.glsl` de `<datos>/shaders` (`PSPRECOMP_SHADERS`; si la carpeta no existe se crea con
+  crt, comic, possessed, underwater y un README). Se compilan con **glslang 15.1.0** (FetchContent, estático, sin HLSL/optimizador
+  ni binarios; en Windows no añade DLLs). Preámbulo fijo: `u_frame`, `u_previous` (salida del cuadro anterior, para estelas),
+  `v_uv`, `o_color`, push constants `oc.resolution/time/frame/params` + macros de Shadertoy; `#line 1` para que los errores
+  apunten a las líneas del jugador ("line N: ..."). Si hay `mainImage` y no `main`, se añade un `main` que la llama.
+- Vulkan: `UserPass` reutiliza el render pass, sampler y layout de descriptores del posprocesado; dos salidas que se alternan
+  (la otra es `u_previous`). `create_fullscreen_pipeline` sale de `create_post_pipeline`. Corre aunque el posprocesado propio
+  esté apagado. Al recompilar (`generation` nueva) espera los presents y cambia el pipeline.
+- `user_shader_poll()` corre en el hilo que presenta: revisa fecha/tamaño del archivo cada 0.5 s. Compilar: 130–220 ms la primera
+  vez (inicializa glslang), 1–8 ms después. Un archivo roto deja el último bueno; una elección nueva que falla no muestra nada.
+- Los presets conservan el shader elegido. El shader se lee de la config guardada, no del override del modo foto.
+- Probado en headless con gamescope (4 ejemplos + recarga: roto → error con línea, arreglado → recompila y se ve).
+  Build de Windows con llvm-mingw: OK (1 min 51 s con FFmpeg).
+- Ojo pruebas: un error en mi script dejó al juego sin `PSPRECOMP_CONFIG`/`MEMORY_STICK` → usó el `.ini` y la tarjeta reales del
+  usuario; el juego reescribe el guardado al arrancar (quedó idéntico a su `.bak`). Revisar siempre que el entorno llegue al juego.
