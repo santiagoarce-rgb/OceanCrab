@@ -247,7 +247,15 @@ void import_executable(const Locations &where, const fs::path &file) {
         char start[4]{};
         std::ifstream(file, std::ios::binary).read(start, sizeof start);
         if (std::memcmp(start, "~PSP", 4) == 0) fail("This EBOOT is still encrypted (it is the one on the disc). Use the copy PPSSPP saves, ULUS10478.BIN: see the steps above.");
-        fail("This is not the decrypted EBOOT of SpongeBob's Truth or Square (ULUS-10478).");
+        // Say why, so a report can tell a wrong file from a different copy of the game.
+        std::error_code error;
+        const std::uintmax_t size = fs::file_size(file, error);
+        if (error) fail("Could not read " + file.string() + ": " + error.message());
+        if (size != kExecutableSize)
+            fail("This is not the decrypted EBOOT of SpongeBob's Truth or Square (ULUS-10478): it is " +
+                 std::to_string(size) + " bytes, the right one is " + std::to_string(kExecutableSize) + ".");
+        fail("This file has the right size but different contents (SHA-256 " + psprecomp::sha256_file(file).substr(0u, 16u) +
+             "...). It may come from a modified or patched copy of the game: only the original US disc (ULUS-10478) works.");
     }
     const fs::path partial = where.game() / "EBOOT.partial";
     fs::copy_file(file, partial, fs::copy_options::overwrite_existing);
