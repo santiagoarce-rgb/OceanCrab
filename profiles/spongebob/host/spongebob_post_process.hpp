@@ -1,7 +1,7 @@
 #pragma once
 // Post-processing settings ([PostProcess], F1 > Settings > Graphics): motion
 // blur, bloom, color grading, vignette, FXAA, sharpening, film grain,
-// scanlines and chromatic aberration. The Vulkan presenter applies them
+// scanlines, chromatic aberration, tint, warp and a heartbeat vignette. The Vulkan presenter applies them
 // (ge_gpu_backend_vulkan.cpp, host/vulkan/post.frag); with PSPRECOMP_PRESENT=sdl
 // nothing changes. Photo mode (spongebob_photo.hpp) uses them as its filters.
 
@@ -22,10 +22,12 @@ bool apply_post_process_key(PostProcessConfiguration &post, const std::string &k
 // Photo mode: use these instead of the saved settings until cleared.
 void post_process_override(const PostProcessConfiguration *post) noexcept;
 
-// Named looks: Off, Vivid, Cinematic, Dreamy, Retro TV, Noir.
+// Named looks: Off, Vivid, Cinematic, Dreamy, Retro TV, Noir, and the scary ones
+// (Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned, Night Vision).
 struct PostProcessPreset {
     const char *name;
     PostProcessConfiguration settings;
+    bool scary{false};
 };
 [[nodiscard]] const PostProcessPreset *post_process_presets(std::size_t &count) noexcept;
 

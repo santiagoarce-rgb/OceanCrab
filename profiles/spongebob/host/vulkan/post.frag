@@ -30,6 +30,10 @@ layout(push_constant) uniform Post {
     int fxaa;
     int history_valid;
     float warmth;      // -1 (cool) .. 1 (warm)
+    float tint_r, tint_g, tint_b;  // a color the picture is washed in
+    float tint;        // 0..1
+    float warp;        // 0..1: the picture wobbles, as if under water or in a fever
+    float pulse;       // 0..1: the corners darken with a heartbeat
 } pc;
 
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
@@ -81,17 +85,26 @@ void main() {
         return;
     }
 
+    vec2 uv = v_uv;
+    if (pc.warp > 0.0) {
+        // Slow waves that grow toward the edges, plus a breathing zoom.
+        vec2 d = uv - 0.5;
+        float edge = 0.35 + dot(d, d) * 2.6;
+        uv += pc.warp * edge * 0.006 * vec2(sin(uv.y * 23.0 + pc.time * 1.7) + 0.5 * sin(uv.y * 57.0 - pc.time * 2.9),
+                                            cos(uv.x * 19.0 + pc.time * 1.3));
+        uv = 0.5 + (uv - 0.5) * (1.0 - pc.warp * 0.012 * (1.0 + sin(pc.time * 0.9)));
+    }
     vec3 color;
     if (pc.chromatic > 0.0) {
-        vec2 offset = (v_uv - 0.5) * pc.chromatic * 0.012;
-        color = vec3(texture(u_frame, v_uv + offset).r, texture(u_frame, v_uv).g, texture(u_frame, v_uv - offset).b);
+        vec2 offset = (uv - 0.5) * pc.chromatic * 0.012;
+        color = vec3(texture(u_frame, uv + offset).r, texture(u_frame, uv).g, texture(u_frame, uv - offset).b);
     } else {
-        color = texture(u_frame, v_uv).rgb;
+        color = texture(u_frame, uv).rgb;
     }
     if (pc.bloom > 0.0) {
-        vec3 glow = textureLod(u_frame, v_uv, pc.bloom_lod).rgb * 0.5 +
-                    textureLod(u_frame, v_uv, pc.bloom_lod + 1.0).rgb * 0.3 +
-                    textureLod(u_frame, v_uv, pc.bloom_lod + 2.0).rgb * 0.2;
+        vec3 glow = textureLod(u_frame, uv, pc.bloom_lod).rgb * 0.5 +
+                    textureLod(u_frame, uv, pc.bloom_lod + 1.0).rgb * 0.3 +
+                    textureLod(u_frame, uv, pc.bloom_lod + 2.0).rgb * 0.2;
         float bright = luma(glow);
         glow *= smoothstep(pc.bloom_threshold, min(pc.bloom_threshold + 0.35, 1.0), bright);
         color += glow * pc.bloom;
@@ -101,9 +114,23 @@ void main() {
     color = mix(vec3(luma(color)), color, pc.saturation);
     color *= vec3(1.0 + 0.08 * pc.warmth, 1.0, 1.0 - 0.08 * pc.warmth);
     color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / pc.gamma));
-    if (pc.vignette > 0.0) {
+    if (pc.tint > 0.0) {
+        // Keep the light and dark of the picture, take the hue of the tint.
+        vec3 tint = vec3(pc.tint_r, pc.tint_g, pc.tint_b);
+        float l = luma(color);
+        vec3 washed = l < 0.5 ? 2.0 * l * tint : 1.0 - 2.0 * (1.0 - l) * (1.0 - tint);
+        color = mix(color, washed, pc.tint);
+    }
+    float vignette = pc.vignette;
+    if (pc.pulse > 0.0) {
+        // Lub-dub, about 70 beats a minute.
+        float beat = fract(pc.time * 1.15);
+        float thump = exp(-beat * 18.0) + 0.6 * exp(-max(beat - 0.18, 0.0) * 18.0) * step(0.18, beat);
+        vignette = clamp(vignette + pc.pulse * (0.25 + 0.45 * thump), 0.0, 1.0);
+    }
+    if (vignette > 0.0) {
         vec2 d = v_uv - 0.5;
-        color *= 1.0 - pc.vignette * smoothstep(0.25, 0.75, dot(d, d) * 2.0);
+        color *= 1.0 - vignette * smoothstep(0.25, 0.75, dot(d, d) * 2.0);
     }
     if (pc.scanlines > 0.0) {
         float line = 0.5 + 0.5 * cos(v_uv.y * 272.0 * 6.2831853);

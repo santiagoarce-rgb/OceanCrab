@@ -175,6 +175,10 @@ struct PostProcessConfiguration {
     std::int32_t scanlines{0};         // 0-100
     std::int32_t chromatic{0};         // 0-100
     std::int32_t warmth{0};            // -100-100
+    std::int32_t tint{0};              // 0-100: how much of tint_color
+    std::uint32_t tint_color{0x8A0000u};  // RRGGBB
+    std::int32_t warp{0};              // 0-100: the picture wobbles
+    std::int32_t pulse{0};             // 0-100: the corners darken with a heartbeat
 };
 
 struct DiscordConfiguration {

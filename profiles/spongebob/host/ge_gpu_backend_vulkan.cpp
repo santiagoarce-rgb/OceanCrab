@@ -193,6 +193,7 @@ struct PostConstants {
     float sharpen, grain, scanlines, chromatic, time, bloom_lod;
     std::int32_t stage, fxaa, history_valid;
     float warmth;
+    float tint[3], tint_amount, warp, pulse;
 };
 
 struct PostProcessor {
@@ -2080,6 +2081,11 @@ GpuImage *record_post(VulkanState &s, VkCommandBuffer command, std::uint32_t fra
     constants.scanlines = percent(settings.scanlines);
     constants.chromatic = percent(settings.chromatic);
     constants.warmth = percent(settings.warmth);
+    for (int i = 0; i < 3; ++i)
+        constants.tint[i] = static_cast<float>((settings.tint_color >> (16 - 8 * i)) & 0xFFu) / 255.0f;
+    constants.tint_amount = percent(settings.tint);
+    constants.warp = percent(settings.warp);
+    constants.pulse = percent(settings.pulse);
     constants.time = static_cast<float>(SDL_GetTicks() % 100000u) / 1000.0f;
     // The glow spans about the same share of the screen at any resolution.
     const float lod = std::log2(std::max(1.0f, static_cast<float>(height) / 68.0f));
