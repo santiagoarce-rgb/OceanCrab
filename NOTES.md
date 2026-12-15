@@ -1383,3 +1383,10 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   pedir el escenario de otro nivel lo apaga (la historia vuelve a cargar el final). Probado en headless desde el hub:
   carga, enemigos y combate; al pelear Bob Esponja pierde una vida (2 → 1). Ojo: `PSPRECOMP_CHEAT_EVENT=…:level=19` ahora es
   este nivel; los minijuegos son `level=20`.
+- Resto del video (búsqueda por nombre, 2026-12-15): no hay más paquetes huérfanos (los que nada nombra: bmpnts, companim,
+  dojo y phztst vacíos, level1-3, los `*_bms` que se arman con `%s_bms`, strdb de/it/nl). `box_tele` (cajas de teletransporte
+  estilo BFBB) **sí se usa** (hub, sl05, sl09). **Gary pirata (`gary_pir8`) no se usa**: solo lo nombran sus `.ent`
+  (`gary_pir8.ent`, `gary_pirate.ent`); Gary Santa y Gary matón están en `hub.mnf`, `gamesetup.lua` y `level_hub.lua`.
+  Botones de BFBB (`btn_basicbase/top`) y discos de hockey (`puck`) aparecen en los niveles cortados (st01/dkf1/dbb1/level1).
+  Sin rastro por nombre: el restaurante en el barco de la botella, la escena monocromática en negro, Patbot y los Happiness
+  Nuggets viejos (si están, son piezas del escenario de algún nivel, sin nombre propio).
