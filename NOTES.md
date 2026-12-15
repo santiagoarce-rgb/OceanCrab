@@ -1368,3 +1368,18 @@ bind. Formatos (también en la cabecera de `models.hpp`):
 Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_squid` (Calamardo con palo de hockey),
 `chkpls_fish_001`–`034` (peces del público de Check Please!), `bg_ext03`–`11`, la casa/corales del menú viejo de `mm.pkg`,
 `hub_iob_garybwl_upg1`. Probar: `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed]` con `OCEANCRAB_SHOT` (cuadro ≥ 150).
+
+## 2026-12-15 (4) — Rock Bottom beta (`sl07bms.pkg`)
+
+- `strmenus_en.str`: `LEVEL_SL07` = "Rock Bottom" (y `HUB_CONCEPT_SL07_*` = "Rock Bottom Concept Art Pack"). El nivel 9
+  ("24 hours of Fun at the Krusty Krab with Squidward") pasa por la zona Rock Bottom.
+- El juego pide el escenario como `"%s" + "_bms"` (EBOOT: `_bms`, `%s.bms`); **nada** nombra `sl07bms.pkg`. Es otra build de
+  `sl07_bms.pkg`: 739 archivos contra 769, 53 mallas solo en el beta (`sl07_004`… `sl07_553`), 83 solo en el final
+  (`sl07_615`…, `gam_fightring.msh`, lightmaps `lmap_sl07a/d.rtf`), 634 texturas con el mismo nombre pero distintas, y su propia
+  colisión (`sl07.ocd/.ocs`) y escena (`sl07.bms`). Es el "Rock Bottom beta" del video de Koopa Eliminator (lo jugó renombrando
+  el archivo). Ninguna textura le falta: el suelo blanco y los colores vivos, sin la luz nocturna azul, son su aspecto real.
+- F1 › Game › Level select › *Beta scenery* (`kBetaScenery`, índice 19; minijuegos pasa a 20; `kProtocol` 18):
+  `set_beta_scenery("sl07")` en cada `level_load` y `cut_level_file` sirve `sl07bms.pkg` cuando se pide `pkg/sl07_bms.pkg`;
+  pedir el escenario de otro nivel lo apaga (la historia vuelve a cargar el final). Probado en headless desde el hub:
+  carga, enemigos y combate; al pelear Bob Esponja pierde una vida (2 → 1). Ojo: `PSPRECOMP_CHEAT_EVENT=…:level=19` ahora es
+  este nivel; los minijuegos son `level=20`.
