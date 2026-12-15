@@ -39,8 +39,9 @@ cd "$build"
     --disable-everything --disable-avdevice --disable-avfilter --disable-postproc \
     --enable-avcodec --enable-avformat --enable-swscale --enable-swresample \
     --enable-protocol=file \
-    --enable-demuxer=mpegps,wav,bink --enable-parser=h264 \
+    --enable-demuxer=mpegps,wav,bink --enable-parser=h264,hevc \
     --enable-decoder=h264,atrac3p,bink,binkaudio_dct,binkaudio_rdft
+# hevc parser: 7.1.1's H.264 SEI code needs aom_film_grain.o, which only HEVC builds.
 make -j"$(nproc)"
 make install
 echo "FFmpeg $VERSION in $prefix"
