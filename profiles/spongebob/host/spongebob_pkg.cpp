@@ -278,17 +278,120 @@ std::optional<std::string> pkg_unpack(const PkgFile &file) {
     return out;
 }
 
+namespace {
+
+// RFC 1951 with the fixed Huffman codes and greedy LZ77 (3-byte hash chains in a
+// 32 KiB window): enough for the game's bitmaps and meshes, which repeat a lot.
+class BitWriter {
+public:
+    explicit BitWriter(std::string &out) : out_(out) {}
+    void bits(std::uint32_t value, int count) {  // LSB first
+        buffer_ |= static_cast<std::uint64_t>(value) << filled_;
+        filled_ += count;
+        while (filled_ >= 8) {
+            out_.push_back(static_cast<char>(buffer_ & 0xFFu));
+            buffer_ >>= 8;
+            filled_ -= 8;
+        }
+    }
+    void code(std::uint32_t value, int count) {  // Huffman codes go MSB first
+        std::uint32_t reversed = 0u;
+        for (int i = 0; i < count; ++i) reversed |= ((value >> i) & 1u) << (count - 1 - i);
+        bits(reversed, count);
+    }
+    void flush() {
+        if (filled_ > 0) out_.push_back(static_cast<char>(buffer_ & 0xFFu));
+        buffer_ = 0u;
+        filled_ = 0;
+    }
+
+private:
+    std::string &out_;
+    std::uint64_t buffer_ = 0u;
+    int filled_ = 0;
+};
+
+void fixed_literal(BitWriter &out, std::uint32_t symbol) {
+    if (symbol < 144u) out.code(0x30u + symbol, 8);
+    else if (symbol < 256u) out.code(0x190u + symbol - 144u, 9);
+    else if (symbol < 280u) out.code(symbol - 256u, 7);
+    else out.code(0xC0u + symbol - 280u, 8);
+}
+
+constexpr std::uint16_t kLengthBase[29] = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
+                                           31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+constexpr std::uint8_t kLengthExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+constexpr std::uint16_t kDistanceBase[30] = {1,   2,   3,   4,   5,   7,    9,    13,   17,   25,   33,   49,   65,    97,    129,
+                                             193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+constexpr std::uint8_t kDistanceExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+
+void fixed_match(BitWriter &out, std::uint32_t length, std::uint32_t distance) {
+    int l = 28;
+    while (kLengthBase[l] > length) --l;
+    fixed_literal(out, 257u + static_cast<std::uint32_t>(l));
+    out.bits(length - kLengthBase[l], kLengthExtra[l]);
+    int d = 29;
+    while (kDistanceBase[d] > distance) --d;
+    out.code(static_cast<std::uint32_t>(d), 5);
+    out.bits(distance - kDistanceBase[d], kDistanceExtra[d]);
+}
+
+std::string deflate_fixed(const std::string &in) {
+    constexpr std::size_t kWindow = 32768u, kHashSize = 1u << 15, kMaxChain = 64u;
+    std::string out;
+    BitWriter writer(out);
+    writer.bits(1u, 1);  // BFINAL
+    writer.bits(1u, 2);  // fixed Huffman
+    std::vector<std::int32_t> head(kHashSize, -1), previous(in.size(), -1);
+    const auto byte = [&](std::size_t at) { return static_cast<std::uint8_t>(in[at]); };
+    const auto hash = [&](std::size_t at) {
+        return ((byte(at) << 10) ^ (byte(at + 1u) << 5) ^ byte(at + 2u)) & (kHashSize - 1u);
+    };
+    const auto insert = [&](std::size_t at) {
+        if (at + 2u >= in.size()) return;
+        const std::size_t h = hash(at);
+        previous[at] = head[h];
+        head[h] = static_cast<std::int32_t>(at);
+    };
+    std::size_t at = 0u;
+    while (at < in.size()) {
+        std::size_t best_length = 0u, best_distance = 0u;
+        if (at + 2u < in.size()) {
+            std::int32_t candidate = head[hash(at)];
+            const std::size_t limit = std::min<std::size_t>(258u, in.size() - at);
+            for (std::size_t chain = 0u; candidate >= 0 && chain < kMaxChain; ++chain) {
+                const std::size_t from = static_cast<std::size_t>(candidate);
+                if (at - from > kWindow) break;
+                std::size_t length = 0u;
+                while (length < limit && in[from + length] == in[at + length]) ++length;
+                if (length > best_length) {
+                    best_length = length;
+                    best_distance = at - from;
+                    if (length == limit) break;
+                }
+                candidate = previous[from];
+            }
+        }
+        if (best_length >= 3u) {
+            fixed_match(writer, static_cast<std::uint32_t>(best_length), static_cast<std::uint32_t>(best_distance));
+            for (std::size_t i = 0u; i < best_length; ++i) insert(at + i);
+            at += best_length;
+        } else {
+            fixed_literal(writer, byte(at));
+            insert(at);
+            ++at;
+        }
+    }
+    fixed_literal(writer, 256u);  // end of block
+    writer.flush();
+    return out;
+}
+
+}  // namespace
+
 PkgFile pkg_pack(std::string name, const std::string &contents) {
     std::string out("\x1F\x8B\x08\0\0\0\0\0\0\x0B", 10u);
-    std::size_t at = 0u;
-    do {
-        const std::size_t length = std::min<std::size_t>(contents.size() - at, 0xFFFFu);
-        out.push_back(at + length == contents.size() ? '\x01' : '\0');
-        put_le16(out, static_cast<std::uint16_t>(length));
-        put_le16(out, static_cast<std::uint16_t>(~length & 0xFFFFu));
-        out.append(contents, at, length);
-        at += length;
-    } while (at < contents.size());
+    out += deflate_fixed(contents);
     put_le32(out, crc32(contents));
     put_le32(out, static_cast<std::uint32_t>(contents.size()));
     return PkgFile{std::move(name), std::move(out), static_cast<std::uint32_t>(contents.size())};

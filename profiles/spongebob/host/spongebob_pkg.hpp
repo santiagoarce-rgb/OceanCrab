@@ -31,7 +31,8 @@ struct PkgFile {
 // gzip is broken.
 [[nodiscard]] std::optional<std::string> pkg_unpack(const PkgFile &file);
 
-// A file to store: gzip without compression (stored deflate blocks).
+// A file to store, gzipped (fixed-Huffman deflate: the game reads the whole
+// package into memory, so stored blocks would not fit for big packages).
 [[nodiscard]] PkgFile pkg_pack(std::string name, const std::string &contents);
 
 void put_le32(std::string &out, std::uint32_t value);
