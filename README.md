@@ -6,7 +6,7 @@
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
 [![CI](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml/badge.svg)](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.17.0-blue)
+![Version](https://img.shields.io/badge/version-0.17.1-blue)
 ![Status](https://img.shields.io/badge/status-completable-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
@@ -58,6 +58,22 @@ They have no story, goals or cutscenes. Their old collision is converted to the 
 | st01 | dkf1, the kelp forest |
 | ![SpongeBob in the cut level dbb1, an early Bikini Bottom street with Coral Cola signs](docs/assets/screenshots/cut-dbb1.jpg) | ![SpongeBob running down the street of dbb1, past motorbikes](docs/assets/screenshots/cut-dbb1-street.jpg) |
 | dbb1, an early Bikini Bottom | dbb1 |
+
+### Mini games and Incoming!!'s prototype terrain
+
+The level select also opens the **Mini games** menu (Check Please!, Collide & Conch-er and Incoming!!), outside co-op. Tick **Incoming!!: prototype terrain** there to play Incoming!! on the grey rock terrain its scene was built on before the final art (`test.rtf`, still on the disc).
+
+| | |
+|:---:|:---:|
+| ![SpongeBob on the grey prototype terrain of Incoming!!](docs/assets/screenshots/incoming-prototype.jpg) | ![Squidward and Sandy on the prototype terrain of Incoming!!](docs/assets/screenshots/incoming-prototype-2.jpg) |
+
+### Model viewer
+
+The launcher's **Models** button shows every 3D model on your disc (13 714 of them), with their textures: drag to turn, right-drag to move, wheel to zoom. Models that no scene, object, script or the executable names are shown in orange: most are cut or left over from older builds. When a model is in several packages you can pick which one, since they can be different versions.
+
+![The model viewer in the launcher, showing a cut Squidward with a hockey stick](docs/assets/screenshots/model-viewer.png)
+
+![Cut models: a blue SpongeBob, a fish from the Check Please! crowd, and two builds of SpongeBob's head](docs/assets/screenshots/cut-models.jpg)
 
 ## Why
 

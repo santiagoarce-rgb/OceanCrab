@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.17.1 — model viewer and mini games
+
+Online co-op needs this same version on both computers: 0.17.1 cannot play with 0.17.0.
+
+### New
+- **Model viewer in the launcher.** The *Models* button lists every 3D model on your disc (13 714) and draws it with its textures: drag to turn, right-drag to move, wheel to zoom, with light and wireframe switches. The **orange** ones are models that nothing on the disc names (no scene, object, script or the executable): most are cut or left over from older builds, such as a blue SpongeBob, Squidward with a hockey stick, the Check Please! crowd's fish and the old main menu's scenery. A model found in several packages can be a different version in each; pick which one to see.
+- **Mini games in the level select** (F1 › Game › Level select › *Mini games*): opens the Mini games menu straight away. Not available in co-op.
+- **Incoming!! on its prototype terrain.** Tick *Incoming!!: prototype terrain* in the level select to play Incoming!! on the grey rock terrain left on the disc from before its final art.
+
+| | |
+|:---:|:---:|
+| ![The model viewer, showing a cut Squidward with a hockey stick](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.1/docs/assets/screenshots/model-viewer.png) | ![Incoming!! on its prototype terrain](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.1/docs/assets/screenshots/incoming-prototype.jpg) |
+| The model viewer | Incoming!! on its prototype terrain |
+
+![Cut models: a blue SpongeBob, a fish from the Check Please! crowd, and two builds of SpongeBob's head](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.1/docs/assets/screenshots/cut-models.jpg)
+
+### Fixes
+- Packages that Ocean Crab builds for the lost levels are now compressed, as the game's own are, so they take far less memory.
+
 ## 0.17.0 — lost levels
 
 Online co-op needs this same version on both computers: 0.17.0 cannot play with 0.16.x.
