@@ -4,6 +4,7 @@
 
 #if defined(SPONGEBOB_VULKAN_GE_BACKEND)
 
+#include "spongebob_post_process.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
 #include "vulkan/ge_spv.hpp"
@@ -21,6 +22,8 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -171,11 +174,51 @@ struct Presenter {
     VkDeviceSize cpu_capacity{};
 };
 
+// Post-processing (spongebob_post_process.hpp, host/vulkan/post.frag): two passes
+// over the shown frame at the internal resolution, before it is scaled to the
+// window. Stage 0 draws accum[current] (FXAA, sharpening, then a blend with
+// accum[previous]: the motion blur) and builds its mip chain (the bloom reads
+// it); stage 1 draws `final` from it, which is what the window then shows.
+struct PostImage {
+    GpuImage image{};
+    VkImageView attachment{};  // mip 0, to draw into
+    VkFramebuffer framebuffer{};
+};
+
+struct PostConstants {
+    float texel[2];
+    float motion_blur, bloom, bloom_threshold, vignette, saturation, contrast, brightness, gamma;
+    float sharpen, grain, scanlines, chromatic, time, bloom_lod;
+    std::int32_t stage, fxaa, history_valid;
+    float warmth;
+};
+
+struct PostProcessor {
+    bool failed{};  // could not be set up: present without it
+    VkRenderPass render_pass{};
+    VkDescriptorSetLayout set_layout{};
+    VkDescriptorPool pool{};
+    std::array<VkDescriptorSet, Presenter::kInFlight * 2u> sets{};  // per frame in flight: stage 0, stage 1
+    VkPipelineLayout layout{};
+    VkPipeline pipeline{};
+    VkShaderModule vertex{};
+    VkShaderModule fragment{};
+    VkSampler sampler{};
+    std::array<PostImage, 2> accum{};
+    PostImage final{};
+    std::uint32_t width{};
+    std::uint32_t height{};
+    std::uint32_t mips{1u};
+    std::uint32_t current{};
+    bool history_valid{};
+};
+
 struct VulkanState {
     std::recursive_mutex mutex;
     // Rendering.MSAA, clamped to what the device supports for color and depth.
     VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
     Presenter present{};
+    PostProcessor post{};
     // Split screen (ge_gpu_backend_set_split_view): each finished frame of a
     // player's view puts its middle half into that player's half of `split`,
     // and `split` is what is shown or read back.
@@ -1512,6 +1555,8 @@ void drop_swapchain_images(VulkanState &s) noexcept {
     p.images.clear();
 }
 
+void destroy_post(VulkanState &s) noexcept;
+
 void destroy_presenter(VulkanState &s) noexcept {
     Presenter &p = s.present;
     if (s.device != VK_NULL_HANDLE) {
@@ -1527,6 +1572,7 @@ void destroy_presenter(VulkanState &s) noexcept {
         if (p.cpu_image.image) destroy_image(s, p.cpu_image);
         if (p.cpu_staging) vkDestroyBuffer(s.device, p.cpu_staging, nullptr);
         if (p.cpu_staging_memory) vkFreeMemory(s.device, p.cpu_staging_memory, nullptr);
+        destroy_post(s);
     }
     if (p.surface && s.instance) vkDestroySurfaceKHR(s.instance, p.surface, nullptr);
     p = Presenter{};
@@ -1730,6 +1776,345 @@ void wait_presents(VulkanState &s) {
             vkResetFences(s.device, 1u, &p.fences[i]);
             p.submitted[i] = false;
         }
+}
+
+void destroy_post_images(VulkanState &s) noexcept {
+    PostProcessor &post = s.post;
+    for (PostImage *image : {&post.accum[0], &post.accum[1], &post.final}) {
+        if (image->framebuffer) vkDestroyFramebuffer(s.device, image->framebuffer, nullptr);
+        if (image->attachment) vkDestroyImageView(s.device, image->attachment, nullptr);
+        destroy_image(s, image->image);
+        *image = PostImage{};
+    }
+    post.width = post.height = 0u;
+    post.history_valid = false;
+}
+
+void destroy_post(VulkanState &s) noexcept {
+    PostProcessor &post = s.post;
+    destroy_post_images(s);
+    if (post.pipeline) vkDestroyPipeline(s.device, post.pipeline, nullptr);
+    if (post.layout) vkDestroyPipelineLayout(s.device, post.layout, nullptr);
+    if (post.pool) vkDestroyDescriptorPool(s.device, post.pool, nullptr);
+    if (post.set_layout) vkDestroyDescriptorSetLayout(s.device, post.set_layout, nullptr);
+    if (post.render_pass) vkDestroyRenderPass(s.device, post.render_pass, nullptr);
+    if (post.vertex) vkDestroyShaderModule(s.device, post.vertex, nullptr);
+    if (post.fragment) vkDestroyShaderModule(s.device, post.fragment, nullptr);
+    if (post.sampler) vkDestroySampler(s.device, post.sampler, nullptr);
+    post = PostProcessor{};
+}
+
+bool create_post_pipeline(VulkanState &s) {
+    PostProcessor &post = s.post;
+    VkAttachmentDescription color{};
+    color.format = VK_FORMAT_R8G8B8A8_UNORM;
+    color.samples = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;  // every pixel is drawn
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference reference{0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1u;
+    subpass.pColorAttachments = &reference;
+    VkRenderPassCreateInfo pass_info{};
+    pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    pass_info.attachmentCount = 1u;
+    pass_info.pAttachments = &color;
+    pass_info.subpassCount = 1u;
+    pass_info.pSubpasses = &subpass;
+    if (vkCreateRenderPass(s.device, &pass_info, nullptr, &post.render_pass) != VK_SUCCESS) return false;
+
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    for (std::uint32_t i = 0u; i < 2u; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[i].descriptorCount = 1u;
+        bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo set_info{};
+    set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    set_info.bindingCount = 2u;
+    set_info.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(s.device, &set_info, nullptr, &post.set_layout) != VK_SUCCESS) return false;
+    VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2u * static_cast<std::uint32_t>(post.sets.size())};
+    VkDescriptorPoolCreateInfo pool_info{};
+    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool_info.maxSets = static_cast<std::uint32_t>(post.sets.size());
+    pool_info.poolSizeCount = 1u;
+    pool_info.pPoolSizes = &pool_size;
+    if (vkCreateDescriptorPool(s.device, &pool_info, nullptr, &post.pool) != VK_SUCCESS) return false;
+    std::array<VkDescriptorSetLayout, std::tuple_size_v<decltype(post.sets)>> layouts{};
+    layouts.fill(post.set_layout);
+    VkDescriptorSetAllocateInfo alloc{};
+    alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    alloc.descriptorPool = post.pool;
+    alloc.descriptorSetCount = static_cast<std::uint32_t>(layouts.size());
+    alloc.pSetLayouts = layouts.data();
+    if (vkAllocateDescriptorSets(s.device, &alloc, post.sets.data()) != VK_SUCCESS) return false;
+
+    VkPushConstantRange constants{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(PostConstants)};
+    VkPipelineLayoutCreateInfo layout_info{};
+    layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout_info.setLayoutCount = 1u;
+    layout_info.pSetLayouts = &post.set_layout;
+    layout_info.pushConstantRangeCount = 1u;
+    layout_info.pPushConstantRanges = &constants;
+    if (vkCreatePipelineLayout(s.device, &layout_info, nullptr, &post.layout) != VK_SUCCESS) return false;
+
+    VkSamplerCreateInfo sampler{};
+    sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampler.magFilter = VK_FILTER_LINEAR;
+    sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.maxLod = 16.0f;
+    if (vkCreateSampler(s.device, &sampler, nullptr, &post.sampler) != VK_SUCCESS) return false;
+
+    const auto module = [&](const std::uint32_t *code, std::size_t words, VkShaderModule &out) {
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = words * sizeof(std::uint32_t);
+        info.pCode = code;
+        return vkCreateShaderModule(s.device, &info, nullptr, &out) == VK_SUCCESS;
+    };
+    if (!module(kVulkanPostVertexSpirv, std::size(kVulkanPostVertexSpirv), post.vertex) ||
+        !module(kVulkanPostFragmentSpirv, std::size(kVulkanPostFragmentSpirv), post.fragment))
+        return false;
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = post.vertex;
+    stages[0].pName = "main";
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = post.fragment;
+    stages[1].pName = "main";
+    VkPipelineVertexInputStateCreateInfo vertex_input{};
+    vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    VkPipelineInputAssemblyStateCreateInfo assembly{};
+    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport{};
+    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1u;
+    viewport.scissorCount = 1u;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample{};
+    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState blend{};
+    blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                           VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blending{};
+    blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blending.attachmentCount = 1u;
+    blending.pAttachments = &blend;
+    const VkDynamicState dynamic_states[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic.dynamicStateCount = 2u;
+    dynamic.pDynamicStates = dynamic_states;
+    VkGraphicsPipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    info.stageCount = 2u;
+    info.pStages = stages;
+    info.pVertexInputState = &vertex_input;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisample;
+    info.pColorBlendState = &blending;
+    info.pDynamicState = &dynamic;
+    info.layout = post.layout;
+    info.renderPass = post.render_pass;
+    return vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &info, nullptr, &post.pipeline) == VK_SUCCESS;
+}
+
+bool create_post_image(VulkanState &s, PostImage &out, std::uint32_t mips) {
+    PostProcessor &post = s.post;
+    std::string error;
+    if (!create_image(s, out.image, post.width, post.height, mips, VK_FORMAT_R8G8B8A8_UNORM,
+                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                      VK_IMAGE_ASPECT_COLOR_BIT, error)) {
+        std::cerr << "[vulkan] post-processing: " << error << "\n";
+        return false;
+    }
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = out.image.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = VK_FORMAT_R8G8B8A8_UNORM;
+    view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    view.subresourceRange.levelCount = 1u;
+    view.subresourceRange.layerCount = 1u;
+    if (vkCreateImageView(s.device, &view, nullptr, &out.attachment) != VK_SUCCESS) return false;
+    VkFramebufferCreateInfo framebuffer{};
+    framebuffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    framebuffer.renderPass = post.render_pass;
+    framebuffer.attachmentCount = 1u;
+    framebuffer.pAttachments = &out.attachment;
+    framebuffer.width = post.width;
+    framebuffer.height = post.height;
+    framebuffer.layers = 1u;
+    return vkCreateFramebuffer(s.device, &framebuffer, nullptr, &out.framebuffer) == VK_SUCCESS;
+}
+
+bool ensure_post(VulkanState &s, std::uint32_t width, std::uint32_t height) {
+    PostProcessor &post = s.post;
+    if (post.failed) return false;
+    if (post.pipeline == VK_NULL_HANDLE && !create_post_pipeline(s)) {
+        std::cerr << "[vulkan] post-processing could not be set up; presenting without it\n";
+        destroy_post(s);
+        s.post.failed = true;
+        return false;
+    }
+    if (post.width == width && post.height == height) return true;
+    wait_presents(s);  // the old images may still be read
+    destroy_post_images(s);
+    post.width = width;
+    post.height = height;
+    post.mips = 1u;
+    while ((std::min(width, height) >> post.mips) >= 4u && post.mips < 8u) ++post.mips;
+    if (!create_post_image(s, post.accum[0], post.mips) || !create_post_image(s, post.accum[1], post.mips) ||
+        !create_post_image(s, post.final, 1u)) {
+        destroy_post_images(s);
+        return false;
+    }
+    return true;
+}
+
+void mip_barrier(VkCommandBuffer command, VkImage image, std::uint32_t first, std::uint32_t count, VkImageLayout from,
+                 VkImageLayout to) {
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout = from;
+    barrier.newLayout = to;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.baseMipLevel = first;
+    barrier.subresourceRange.levelCount = count;
+    barrier.subresourceRange.layerCount = 1u;
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
+                         nullptr, 0, nullptr, 1, &barrier);
+}
+
+void post_draw(VulkanState &s, VkCommandBuffer command, PostImage &target, VkDescriptorSet set,
+               const PostConstants &constants) {
+    PostProcessor &post = s.post;
+    transition_image(command, target.image.image, target.image.layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                     VK_IMAGE_ASPECT_COLOR_BIT, target.image.mips);
+    VkRenderPassBeginInfo pass{};
+    pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    pass.renderPass = post.render_pass;
+    pass.framebuffer = target.framebuffer;
+    pass.renderArea.extent = {post.width, post.height};
+    vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, post.pipeline);
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(post.width), static_cast<float>(post.height), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, {post.width, post.height}};
+    vkCmdSetViewport(command, 0u, 1u, &viewport);
+    vkCmdSetScissor(command, 0u, 1u, &scissor);
+    vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, post.layout, 0u, 1u, &set, 0u, nullptr);
+    vkCmdPushConstants(command, post.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(PostConstants), &constants);
+    vkCmdDraw(command, 3u, 1u, 0u, 0u);
+    vkCmdEndRenderPass(command);
+}
+
+// Run both stages on `source` (in SHADER_READ_ONLY_OPTIMAL). Returns the result,
+// left in TRANSFER_SRC_OPTIMAL, or null if post-processing is unavailable.
+GpuImage *record_post(VulkanState &s, VkCommandBuffer command, std::uint32_t frame, GpuImage &source,
+                      std::uint32_t width, std::uint32_t height, const PostProcessConfiguration &settings) {
+    if (!ensure_post(s, width, height)) return nullptr;
+    PostProcessor &post = s.post;
+    PostImage &history = post.accum[post.current];
+    post.current ^= 1u;
+    PostImage &accum = post.accum[post.current];
+    const auto bind = [&](VkDescriptorSet set, VkImageView frame_view, VkImageView history_view) {
+        VkDescriptorImageInfo images[2]{};
+        images[0] = {post.sampler, frame_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        images[1] = {post.sampler, history_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet writes[2]{};
+        for (std::uint32_t i = 0u; i < 2u; ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1u;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[i].pImageInfo = &images[i];
+        }
+        vkUpdateDescriptorSets(s.device, 2u, writes, 0u, nullptr);
+    };
+    const bool history_valid = post.history_valid && history.image.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const VkDescriptorSet stage0 = post.sets[frame * 2u];
+    const VkDescriptorSet stage1 = post.sets[frame * 2u + 1u];
+    bind(stage0, source.view, history_valid ? history.image.view : source.view);
+    bind(stage1, accum.image.view, accum.image.view);
+
+    PostConstants constants{};
+    constants.texel[0] = 1.0f / static_cast<float>(width);
+    constants.texel[1] = 1.0f / static_cast<float>(height);
+    const auto percent = [](std::int32_t value) { return static_cast<float>(value) / 100.0f; };
+    constants.motion_blur = std::clamp(percent(settings.motion_blur), 0.0f, 0.95f);
+    constants.bloom = percent(settings.bloom);
+    constants.bloom_threshold = percent(settings.bloom_threshold);
+    constants.vignette = percent(settings.vignette);
+    constants.saturation = percent(settings.saturation);
+    constants.contrast = percent(settings.contrast);
+    constants.brightness = percent(settings.brightness);
+    constants.gamma = std::max(0.1f, percent(settings.gamma));
+    constants.sharpen = percent(settings.sharpen);
+    constants.grain = percent(settings.grain);
+    constants.scanlines = percent(settings.scanlines);
+    constants.chromatic = percent(settings.chromatic);
+    constants.warmth = percent(settings.warmth);
+    constants.time = static_cast<float>(SDL_GetTicks() % 100000u) / 1000.0f;
+    // The glow spans about the same share of the screen at any resolution.
+    const float lod = std::log2(std::max(1.0f, static_cast<float>(height) / 68.0f));
+    constants.bloom_lod = std::clamp(lod, 0.0f, std::max(0.0f, static_cast<float>(post.mips) - 3.0f));
+    constants.fxaa = settings.fxaa ? 1 : 0;
+    constants.history_valid = history_valid ? 1 : 0;
+
+    constants.stage = 0;
+    post_draw(s, command, accum, stage0, constants);
+    // The mip chain of the result, for the bloom (and stage 1 reads all of it).
+    VkImage image = accum.image.image;
+    mip_barrier(command, image, 0u, 1u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (post.mips > 1u)
+        mip_barrier(command, image, 1u, post.mips - 1u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    for (std::uint32_t level = 1u; level < post.mips; ++level) {
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1u, 0u, 1u};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0u, 1u};
+        blit.srcOffsets[1] = {static_cast<std::int32_t>(std::max(1u, width >> (level - 1u))),
+                              static_cast<std::int32_t>(std::max(1u, height >> (level - 1u))), 1};
+        blit.dstOffsets[1] = {static_cast<std::int32_t>(std::max(1u, width >> level)),
+                              static_cast<std::int32_t>(std::max(1u, height >> level)), 1};
+        vkCmdBlitImage(command, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       1u, &blit, VK_FILTER_LINEAR);
+        mip_barrier(command, image, level, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+    mip_barrier(command, image, 0u, post.mips, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    accum.image.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    post.history_valid = true;
+
+    constants.stage = 1;
+    post_draw(s, command, post.final, stage1, constants);
+    transition_image(command, post.final.image.image, post.final.image.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    return &post.final.image;
 }
 
 void save_window_shot(const Presenter &p, const void *pixels, const char *path) {
@@ -2583,7 +2968,8 @@ bool compose_split(VulkanState &s, Target &display) {
     if (s.split.image == VK_NULL_HANDLE) {
         std::string error;
         if (!create_image(s, s.split, width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
-                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                          VK_IMAGE_ASPECT_COLOR_BIT,
                           error)) {
             std::cerr << "[vulkan] split screen: " << error << "\n";
             destroy_image(s, s.split), s.split = GpuImage{};
@@ -3076,6 +3462,17 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
         const VkImageLayout restore = source == &s.split ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
                                       : source == &p.cpu_image || source->layout == VK_IMAGE_LAYOUT_UNDEFINED
                                           ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : source->layout;
+        // Post-processing reads the frame in a shader; the window shows its result.
+        GpuImage *shown = source;
+        const PostProcessConfiguration &effects = post_process_effective();
+        if (post_process_active(effects)) {
+            transition_image(command, source->image, source->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                             VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+            if (GpuImage *processed = record_post(s, command, f, *source, source_width, source_height, effects))
+                shown = processed;
+        } else {
+            s.post.history_valid = false;  // no stale motion blur when they come back on
+        }
         transition_image(command, source->image, source->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                          VK_IMAGE_ASPECT_COLOR_BIT, 1u);
         const DisplayConfiguration &display = spongebob_render_configuration().display;
@@ -3099,7 +3496,7 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
         const VkFilter filter =
             display.upscale_filter == DisplayUpscaleFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         if (x1 > x0 && y1 > y0)
-            vkCmdBlitImage(command, source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+            vkCmdBlitImage(command, shown->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &blit, filter);
         transition_image(command, source->image, source->layout, restore, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     }
@@ -3180,7 +3577,8 @@ void ge_gpu_backend_window_cpu_frame(const std::uint8_t *rgba, std::uint32_t wid
         destroy_image(s, p.cpu_image), p.cpu_image = GpuImage{};
     if (p.cpu_image.image == VK_NULL_HANDLE &&
         !create_image(s, p.cpu_image, width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
-                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                      VK_IMAGE_ASPECT_COLOR_BIT,
                       error))
         return;
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u;

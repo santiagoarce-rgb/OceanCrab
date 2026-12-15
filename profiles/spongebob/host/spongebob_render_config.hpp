@@ -157,6 +157,26 @@ struct CoopConfiguration {
     std::string room_server;  // "" = the one built in, "off" = none (spongebob_rooms.hpp)
 };
 
+// [PostProcess]: effects on the finished frame (Vulkan window only;
+// ge_gpu_backend_vulkan.cpp, host/vulkan/post.frag). Percent values.
+struct PostProcessConfiguration {
+    bool enabled{false};
+    bool fxaa{false};
+    std::int32_t motion_blur{0};       // 0-90
+    std::int32_t bloom{0};             // 0-200
+    std::int32_t bloom_threshold{60};  // 0-100
+    std::int32_t vignette{0};          // 0-100
+    std::int32_t saturation{100};      // 0-200
+    std::int32_t contrast{100};        // 50-150
+    std::int32_t brightness{0};        // -50-50
+    std::int32_t gamma{100};           // 50-200
+    std::int32_t sharpen{0};           // 0-100
+    std::int32_t grain{0};             // 0-100
+    std::int32_t scanlines{0};         // 0-100
+    std::int32_t chromatic{0};         // 0-100
+    std::int32_t warmth{0};            // -100-100
+};
+
 struct DiscordConfiguration {
     bool rich_presence{true};  // spongebob_discord.hpp
 };
@@ -172,6 +192,7 @@ struct SpongebobConfiguration {
     WidescreenConfiguration widescreen{};
     CoopConfiguration coop{};
     DiscordConfiguration discord{};
+    PostProcessConfiguration post{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};

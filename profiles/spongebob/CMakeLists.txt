@@ -17,6 +17,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/ge_renderer.cpp
     host/display_window_sdl.cpp
     host/spongebob_render_config.cpp
+    host/spongebob_post_process.cpp
     host/spongebob_runtime_log.cpp
     host/spongebob_controls.cpp        # GTA camera/vehicle input — clean up in Fase 5
     host/spongebob_appearance.cpp
@@ -111,7 +112,7 @@ add_library(spongebob_imgui_vulkan STATIC ${imgui_SOURCE_DIR}/backends/imgui_imp
 target_link_libraries(spongebob_imgui_vulkan PUBLIC spongebob_imgui ${SPONGEBOB_VULKAN})
 target_link_libraries(SpongeBobNative PRIVATE spongebob_imgui spongebob_imgui_vulkan)
 
-# Compile ge.vert/ge.frag to SPIR-V with glslangValidator and embed them as
+# Compile ge.vert/ge.frag (and post.vert/post.frag) to SPIR-V with glslangValidator and embed them as
 # a generated header (ge_spv.hpp) that ge_gpu_backend_vulkan.cpp includes.
 find_program(SPONGEBOB_GLSLANG NAMES glslangValidator glslang REQUIRED)
 set(SPONGEBOB_GE_SPV_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/vulkan/ge_spv.hpp)
@@ -121,11 +122,15 @@ add_custom_command(
         -DGLSLANG=${SPONGEBOB_GLSLANG}
         -DVERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
         -DFRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
+        -DPOST_VERT=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.vert
+        -DPOST_FRAG=${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.frag
         -DOUT=${SPONGEBOB_GE_SPV_HEADER}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
     DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.vert
         ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/ge.frag
+        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.vert
+        ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/post.frag
         ${CMAKE_CURRENT_SOURCE_DIR}/host/vulkan/embed_spirv.cmake
     COMMENT "Compiling Vulkan GE shaders"
     VERBATIM)
