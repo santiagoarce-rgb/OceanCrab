@@ -1306,7 +1306,10 @@ cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para repr
 - **Cargar los niveles cortados** (F1 › Game › Level select › "Unused levels"; `host/spongebob_level.cpp`,
   `level_file_stand_in`, enganchado en `sceIoOpen`/`getstat`). `st01` carga y se ve (colinas, coral morado, camino de
   arena) y **se camina**: la colisión vieja se convierte a octree (`host/spongebob_cut_levels.cpp`; formato `.pkg` + inflate
-  propio en `host/spongebob_pkg.cpp`). st01: 4506 triángulos → 2911 nodos. Lo que faltaba y cómo se suple:
+  propio en `host/spongebob_pkg.cpp`). st01: 4506 triángulos → 2911 nodos. Probado en headless (caminar, bajar pendientes,
+  saltar): st01, **dkf1** (bosque de kelp con agua y rocas; 7694 triángulos, 56694 refs: cerca del tope u16 del formato)
+  y **dbb1** (un Fondo de Bikini viejo: calle con "Coral Cola", taxi, motos; 634 triángulos). Sin probar: level1/2/3,
+  ventana real, co-op, y si los enemigos/checkpoint de st01 funcionan. Lo que faltaba y cómo se suple:
   - `pkg/<nivel>_bms.pkg` (no existe; los niveles cortados son anteriores a ese formato): se arma en
     `$TMPDIR/oceancrab-cut-levels/` con todo `<nivel>.pkg` + `<nivel>_scene.bms` renombrado a `<nivel>.bms` + un octree vacío.
   - Formato `.pkg`: `"pkg\0", 0, n, 1, total, total guardado, mayor, mayor guardado, 3, 0,0,0`; entradas de 0x34
