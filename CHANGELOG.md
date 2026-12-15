@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.17.2 — Rock Bottom beta and a level viewer
+
+Online co-op needs this same version on both computers: 0.17.2 cannot play with 0.17.1.
+
+### New
+- **Rock Bottom's beta scenery, playable** (F1 › Game › Level select › *Beta scenery*). The disc holds an older build of level 9's scenery, `sl07bms.pkg`, that the game never loads. Play the level in it: the final level's enemies and goals in the old world, brighter and without the night lighting. Loading any other level goes back to the final scenery.
+- **Level viewer in the launcher** (*Models* › *Levels*). Every scene on the disc (28: the story levels, the hub, the cut levels, Rock Bottom's beta scenery, Collide & Conch-er's test tracks, Incoming!!'s maps and the old main menu) built with all the objects and enemies the game places, as a scale model on a stand. Hide scenery, objects, enemies, sky or the stand, and *Cut* the roof off to look inside.
+- **Help to get the decrypted EBOOT.** A *How do I get it?* window in the launcher walks through PPSSPP's dump option and says where the file lands; an EBOOT.ELF decrypted with other tools works too. The README has the same guide.
+
+| | |
+|:---:|:---:|
+| ![Rock Bottom's beta scenery](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/rock-bottom-beta.jpg) | ![The final Rock Bottom at the same spot](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/rock-bottom-final.jpg) |
+| Rock Bottom, beta scenery | Final |
+
+![Four levels as scale models: st01, SpongeBob's house with the roof cut away, Bikini Bottom and Rock Bottom's beta scenery](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/level-models.jpg)
+
+![The level viewer in the launcher](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.17.2/docs/assets/screenshots/level-viewer.png)
+
+### Fixes
+- The model viewer draws level meshes as bright as the game does (the PSP doubles their vertex colours).
+
 ## 0.17.1 — model viewer and mini games
 
 Online co-op needs this same version on both computers: 0.17.1 cannot play with 0.17.0.

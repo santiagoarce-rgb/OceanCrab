@@ -6,7 +6,7 @@
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
 [![CI](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml/badge.svg)](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.17.1-blue)
+![Version](https://img.shields.io/badge/version-0.17.2-blue)
 ![Status](https://img.shields.io/badge/status-completable-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
@@ -84,6 +84,15 @@ They have no story, goals or cutscenes. Their old collision is converted to the 
 | ![SpongeBob in the cut level dbb1, an early Bikini Bottom street with Coral Cola signs](docs/assets/screenshots/cut-dbb1.jpg) | ![SpongeBob running down the street of dbb1, past motorbikes](docs/assets/screenshots/cut-dbb1-street.jpg) |
 | dbb1, an early Bikini Bottom | dbb1 |
 
+### Rock Bottom's beta scenery
+
+`sl07bms.pkg` is an older build of Rock Bottom's scenery (level 9) that the game never loads: it asks for `sl07_bms.pkg`. **F1 → Game → Level select → Beta scenery** plays the level in it: the final level's enemies and goals in the old world, brighter and without the night lighting it got later. Loading any other level goes back to the final scenery.
+
+| | |
+|:---:|:---:|
+| ![SpongeBob in Rock Bottom's beta scenery, bright and without night lighting](docs/assets/screenshots/rock-bottom-beta.jpg) | ![The same spot in the final Rock Bottom, dark blue at night](docs/assets/screenshots/rock-bottom-final.jpg) |
+| Beta scenery | Final |
+
 ### Mini games and Incoming!!'s prototype terrain
 
 The level select also opens the **Mini games** menu (Check Please!, Collide & Conch-er and Incoming!!), outside co-op. Tick **Incoming!!: prototype terrain** there to play Incoming!! on the grey rock terrain its scene was built on before the final art (`test.rtf`, still on the disc).
@@ -99,6 +108,10 @@ The launcher's **Models** button shows every 3D model on your disc (13 714 of th
 ![The model viewer in the launcher, showing a cut Squidward with a hockey stick](docs/assets/screenshots/model-viewer.png)
 
 ![Cut models: a blue SpongeBob, a fish from the Check Please! crowd, and two builds of SpongeBob's head](docs/assets/screenshots/cut-models.jpg)
+
+Its **Levels** tab builds every scene on the disc (28: the story levels, the hub, the cut levels, Rock Bottom's beta scenery, Collide & Conch-er's test tracks, Incoming!!'s maps and the old main menu) with all the objects and enemies the game places, as a scale model on a stand. Scenery, objects, enemies, sky and stand can be hidden, and *Cut* lifts the roof off to look inside.
+
+![Four levels as scale models: the cut level st01, SpongeBob's house with the roof cut away, Bikini Bottom and Rock Bottom's beta scenery](docs/assets/screenshots/level-models.jpg)
 
 ## Why
 
