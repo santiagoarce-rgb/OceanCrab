@@ -36,15 +36,21 @@ sdl="$tools/SDL2-$SDL"
 [ -d "$guest" ] || python3 -I -m zipfile -e "$guest.zip" "$tools"
 [ -d "$sdl" ] || tar -C "$tools" -xf "$tools/SDL2-devel-$SDL-mingw.tar.gz"
 
+# The launcher's media (the disc's XMB animation and music, the movie player).
+ffmpeg="$tools/ffmpeg"
+[ -f "$ffmpeg/lib/pkgconfig/libavcodec.pc" ] || "$source_dir/packaging/ffmpeg/build.sh" "$ffmpeg" mingw "$host"
+export PKG_CONFIG_LIBDIR="$ffmpeg/lib/pkgconfig" PKG_CONFIG_PATH=
+
 cmake -S "$source_dir" -B "$out/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$source_dir/packaging/windows/llvm-mingw.cmake" -DLLVM_MINGW="$host" -DSDL2_MINGW="$sdl" \
-    -DSDL2_DIR="$sdl/x86_64-w64-mingw32/lib/cmake/SDL2" \
+    -DFFMPEG_MINGW="$ffmpeg" -DSDL2_DIR="$sdl/x86_64-w64-mingw32/lib/cmake/SDL2" -DOCEANCRAB_FFMPEG=ON \
     -DPSPRECOMP_PROFILE=spongebob -DSPONGEBOB_LAUNCHER=ON -DPSPRECOMP_BUILD_TESTS=OFF
 cmake --build "$out/build"
 rm -rf "$app"
 cmake --install "$out/build" --prefix "$app"
 "$host"/bin/x86_64-w64-mingw32-strip "$app/OceanCrab.exe" "$app/engine/"*.exe
 cp "$host"/x86_64-w64-mingw32/bin/{libc++,libunwind}.dll "$app/engine/"
+cp "$ffmpeg"/bin/{avcodec,avformat,avutil,swscale,swresample}-*.dll "$app/"
 
 # --- the compiler ---
 kit="$app/toolchain"
@@ -70,6 +76,7 @@ cp -r "$guest/x86_64-w64-mingw32/lib" "$kit/x86_64-w64-mingw32/"
 mkdir -p "$app/licenses"
 cp "$source_dir/LICENSE" "$source_dir/packaging/windows/THIRD_PARTY.md" "$app/licenses/"
 [ ! -f "$guest/LICENSE.TXT" ] || cp "$guest/LICENSE.TXT" "$app/licenses/llvm-mingw.txt"
+cp "$ffmpeg.src"/ffmpeg-*/COPYING.LGPLv2.1 "$app/licenses/ffmpeg.txt"
 
 (cd "$out" && rm -f OceanCrab-windows.zip && cmake -E tar cf OceanCrab-windows.zip --format=zip OceanCrab)
 if command -v makensis >/dev/null; then

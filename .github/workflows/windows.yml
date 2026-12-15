@@ -25,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build glslang-tools spirv-tools nsis
+          sudo apt-get install -y --no-install-recommends ninja-build nasm pkg-config glslang-tools spirv-tools nsis
 
       - name: Build
         run: |
