@@ -2,6 +2,7 @@
 //   OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
 
 #include "media.hpp"
+#include "models.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
 #include "update.hpp"
@@ -191,6 +192,9 @@ private:
     void movie_player();
     void play_movie(const MovieFile &movie);
     void stop_movie();
+    // The model viewer (models.hpp): every mesh on the disc.
+    void model_viewer();
+    void show_model(const ModelEntry &entry, std::size_t package = 0u);
     [[nodiscard]] fs::path psp_game() const { return where_.game() / "PSP_GAME"; }
     SDL_Texture *texture_of(const Image &image);
 
@@ -240,6 +244,20 @@ private:
     SDL_Texture *movie_texture_{};
     std::vector<std::uint8_t> movie_pixels_;
     std::uint64_t movie_mouse_at_{};
+    // The model viewer.
+    std::unique_ptr<ModelLibrary> models_;
+    bool models_open_{};
+    char model_filter_[64]{};
+    bool model_unnamed_only_{};
+    std::string model_name_;  // the one shown
+    std::size_t model_package_{};
+    std::optional<Model> model_;
+    std::string model_error_;
+    ModelView model_view_;
+    SDL_Texture *model_texture_{};
+    int model_texture_size_[2]{};
+    std::vector<std::uint8_t> model_pixels_;
+    bool model_dirty_{true};
 };
 
 bool Window::open() {
@@ -277,7 +295,7 @@ bool Window::open() {
 void Window::close() {
     stop_movie();
     mixer_.reset();
-    for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_, &movie_texture_}) {
+    for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_, &movie_texture_, &model_texture_}) {
         if (*texture != nullptr) SDL_DestroyTexture(*texture);
         *texture = nullptr;
     }
@@ -684,6 +702,177 @@ void Window::movie_player() {
     if (stop) stop_movie();
 }
 
+void Window::show_model(const ModelEntry &entry, std::size_t package) {
+    model_name_ = entry.name;
+    model_package_ = package;
+    model_error_.clear();
+    model_ = models_->load(entry, package, model_error_);
+    model_view_ = ModelView{model_view_.yaw, model_view_.pitch, 1.f, {0.f, 0.f}, model_view_.textured,
+                            model_view_.lighting, model_view_.wireframe};
+    model_dirty_ = true;
+}
+
+// Every model on the disc: a list on the left, the model on the right (drag to
+// turn it, right-drag to move it, wheel to zoom).
+void Window::model_viewer() {
+    if (models_ == nullptr) models_ = std::make_unique<ModelLibrary>(psp_game() / "USRDIR" / "pkg", where_.eboot());
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Models", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) models_open_ = false;
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Models");
+    const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    if (!models_->ready()) {
+        ImGui::TextDisabled("Reading the disc...");
+        ImGui::ProgressBar(models_->progress());
+    } else {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##filter", "Search", model_filter_, sizeof(model_filter_));
+        ImGui::Checkbox("Only what nothing names", &model_unnamed_only_);
+        ImGui::SetItemTooltip("Models that no scene, object, script or the program mentions: likely\n"
+                              "unused, cut or left over from older builds. A hint, not proof: some\n"
+                              "are named in ways this check cannot see.");
+        const std::string filter = [&] {
+            std::string text(model_filter_);
+            for (char &c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return text;
+        }();
+        std::vector<const ModelEntry *> shown;
+        for (const ModelEntry &entry : models_->entries()) {
+            if (model_unnamed_only_ && entry.named) continue;
+            if (!filter.empty() && entry.name.find(filter) == std::string::npos &&
+                std::none_of(entry.packages.begin(), entry.packages.end(),
+                             [&](const std::string &p) { return p.find(filter) != std::string::npos; }))
+                continue;
+            shown.push_back(&entry);
+        }
+        ImGui::TextDisabled("%zu of %zu", shown.size(), models_->entries().size());
+        ImGui::BeginChild("names");
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(shown.size()));
+        const ModelEntry *chosen = nullptr;
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const ModelEntry &entry = *shown[i];
+                if (!entry.named) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
+                if (ImGui::Selectable(entry.name.c_str(), entry.name == model_name_)) chosen = &entry;
+                if (!entry.named) ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) {
+                    std::string where;
+                    for (const std::string &p : entry.packages) where += (where.empty() ? "" : ", ") + p;
+                    ImGui::SetTooltip("%s%s", where.c_str(), entry.named ? "" : "\nNothing on the disc names it.");
+                }
+            }
+        // Up and down walk the list.
+        if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+            const auto at = std::find_if(shown.begin(), shown.end(), [&](const ModelEntry *e) { return e->name == model_name_; });
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
+        }
+        ImGui::EndChild();
+        if (chosen != nullptr) show_model(*chosen);
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("view", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (model_) {
+        bool changed = ImGui::Checkbox("Textures", &model_view_.textured);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Light", &model_view_.lighting);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Wireframe", &model_view_.wireframe);
+        ImGui::SameLine();
+        if (ImGui::Button("Reset view")) {
+            model_view_ = ModelView{0.6f, 0.3f, 1.f, {0.f, 0.f}, model_view_.textured, model_view_.lighting, model_view_.wireframe};
+            changed = true;
+        }
+        if (changed) model_dirty_ = true;
+        std::size_t triangles = 0u;
+        for (const Model::Strip &strip : model_->strips) triangles += strip.count > 2u ? strip.count - 2u : 0u;
+        ImGui::TextDisabled("%s   %zu vertices, %zu triangles%s", model_name_.c_str(), model_->vertices.size(), triangles,
+                            model_->skinned ? ", skinned (bind pose)" : "");
+        // The same name in several packages: each may be a different build of the model.
+        const auto entry = std::find_if(models_->entries().begin(), models_->entries().end(),
+                                        [&](const ModelEntry &e) { return e.name == model_name_; });
+        if (entry != models_->entries().end() && entry->packages.size() > 1u) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Package");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(160 * scale_);
+            if (ImGui::BeginCombo("##package", model_->package.c_str())) {
+                for (std::size_t i = 0u; i < entry->packages.size(); ++i)
+                    if (ImGui::Selectable(entry->packages[i].c_str(), i == model_package_)) {
+                        show_model(*entry, i);
+                        break;
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("It is in %zu packages; each may hold another version of it.", entry->packages.size());
+            if (!model_) {
+                ImGui::EndChild();
+                ImGui::End();
+                return;
+            }
+        } else {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%s)", model_->package.c_str());
+        }
+        std::string textures;
+        for (const std::string &name : model_->texture_names)
+            if (!name.empty() && textures.find(name) == std::string::npos) textures += (textures.empty() ? "" : ", ") + name;
+        ImGui::TextDisabled("Textures: %s", textures.empty() ? "none" : textures.c_str());
+        if (!model_->missing.empty()) {
+            std::string missing;
+            for (const std::string &name : model_->missing) missing += (missing.empty() ? "" : ", ") + name;
+            ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "Not on the disc: %s", missing.c_str());
+        }
+        const ImVec2 area = ImGui::GetContentRegionAvail();
+        const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
+        // Drag to turn, right-drag to move, wheel to zoom.
+        ImGui::InvisibleButton("canvas", {static_cast<float>(width), static_cast<float>(height)},
+                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+        const ImVec2 corner = ImGui::GetItemRectMin();
+        ImGuiIO &io = ImGui::GetIO();
+        if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                model_view_.pan[0] -= io.MouseDelta.x / static_cast<float>(height) * 2.f / model_view_.zoom;
+                model_view_.pan[1] += io.MouseDelta.y / static_cast<float>(height) * 2.f / model_view_.zoom;
+            } else {
+                model_view_.yaw += io.MouseDelta.x * 0.01f;
+                model_view_.pitch = std::clamp(model_view_.pitch + io.MouseDelta.y * 0.01f, -1.55f, 1.55f);
+            }
+            model_dirty_ = true;
+        }
+        if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
+            model_view_.zoom = std::clamp(model_view_.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 40.f);
+            model_dirty_ = true;
+        }
+        if (model_texture_ == nullptr || model_texture_size_[0] != width || model_texture_size_[1] != height) {
+            if (model_texture_ != nullptr) SDL_DestroyTexture(model_texture_);
+            model_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+            model_texture_size_[0] = width, model_texture_size_[1] = height;
+            model_dirty_ = true;
+        }
+        if (model_dirty_ && model_texture_ != nullptr) {
+            render_model(*model_, model_view_, width, height, model_pixels_);
+            SDL_UpdateTexture(model_texture_, nullptr, model_pixels_.data(), width * 4);
+            model_dirty_ = false;
+        }
+        if (model_texture_ != nullptr)
+            ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
+                                                 {corner.x + width, corner.y + height});
+    } else if (!model_error_.empty()) {
+        ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", model_name_.c_str(), model_error_.c_str());
+    } else {
+        ImGui::TextDisabled("Choose a model. Orange ones: nothing on the disc names them.");
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
 void Window::frame() {
     if (!updater_.busy() && (update_step_ == UpdateStep::Checking || update_step_ == UpdateStep::Downloading)) {
         const bool downloading = update_step_ == UpdateStep::Downloading;
@@ -735,6 +924,10 @@ void Window::frame() {
     media_frame();
     if (movie_ != nullptr) {
         movie_player();
+        return;
+    }
+    if (models_open_) {
+        model_viewer();
         return;
     }
     background();
@@ -809,6 +1002,11 @@ void Window::frame() {
             ImGui::SameLine();
             if (ImGui::Button("Movies", button)) open_movies_ = true;
         }
+        if (fs::exists(psp_game() / "USRDIR" / "pkg")) {
+            ImGui::SameLine();
+            if (ImGui::Button("Models", button)) models_open_ = true;
+            ImGui::SetItemTooltip("Every 3D model on your disc, cut ones included.");
+        }
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
     movies_list();
@@ -846,6 +1044,12 @@ int Window::run() {
     // Tests: OCEANCRAB_MOVIE=<file> plays it at once; OCEANCRAB_SHOT_MOVIES opens the movie list.
     if (const char *movie = std::getenv("OCEANCRAB_MOVIE")) play_movie({movie, fs::path(movie).stem().string()});
     if (std::getenv("OCEANCRAB_SHOT_MOVIES") != nullptr) open_movies_ = true;
+    // OCEANCRAB_SHOT_MODEL=<name.msh>[,unnamed]: the model viewer, showing it once the disc is read.
+    const char *shot_model = std::getenv("OCEANCRAB_SHOT_MODEL");
+    if (shot_model != nullptr) {
+        models_open_ = true;
+        model_unnamed_only_ = std::strstr(shot_model, ",unnamed") != nullptr;
+    }
     // OCEANCRAB_SHOT=<bmp>: draw a few frames (OCEANCRAB_SHOT_AT, default 30), save the window and leave (tests).
     const char *shot = std::getenv("OCEANCRAB_SHOT");
     const int shot_at = std::getenv("OCEANCRAB_SHOT_AT") != nullptr ? std::atoi(std::getenv("OCEANCRAB_SHOT_AT")) : 30;
@@ -861,6 +1065,12 @@ int Window::run() {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+        if (shot_model != nullptr && models_ != nullptr && models_->ready() && model_name_.empty()) {
+            const std::string wanted(shot_model, std::strcspn(shot_model, ","));
+            for (const ModelEntry &entry : models_->entries())
+                if (entry.name == wanted) show_model(entry);
+            if (model_name_.empty()) model_name_ = wanted;
+        }
         frame();
         ImGui::Render();
         SDL_RenderClear(renderer_);
