@@ -24,6 +24,7 @@
 #include "spongebob_fly.hpp"
 #include "spongebob_savedata.hpp"
 #include "spongebob_puppet.hpp"
+#include "spongebob_cut_levels.hpp"
 #include "spongebob_level.hpp"
 #include "spongebob_photo.hpp"
 #include "game/spongebob_enemy.hpp"
@@ -882,7 +883,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             static std::size_t traced = 0u;
             const std::string path = rt.memory().read_c_string(ctx.gpr[4]);
-            const std::filesystem::path stand_in = level_file_stand_in(rt, path);
+            const std::filesystem::path stand_in = cut_level_file(rt, path);
             if (traced < 30u) {
                 ++traced;
                 std::cerr << "[io] getstat uid=" << psprecomp::runtime_thread_uid()
@@ -921,7 +922,7 @@ void register_other_stubs(psprecomp::Runtime &rt) {
         [](psprecomp::Runtime &rt, psprecomp::AllegrexContext &ctx) {
             const std::string path = rt.memory().read_c_string(ctx.gpr[4]);
             const std::uint32_t flags = ctx.gpr[5];
-            const std::filesystem::path stand_in = level_file_stand_in(rt, path);
+            const std::filesystem::path stand_in = cut_level_file(rt, path);
             std::ios::openmode mode = std::ios::binary;
             const bool read = (flags & 0x0001u) != 0u || (flags & 0x0004u) != 0u;
             const bool write = (flags & 0x0002u) != 0u || (flags & 0x0004u) != 0u ||

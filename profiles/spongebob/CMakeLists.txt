@@ -32,6 +32,8 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_keymap.cpp
     host/spongebob_world.cpp
     host/spongebob_level.cpp
+    host/spongebob_cut_levels.cpp
+    host/spongebob_pkg.cpp
     host/spongebob_menu_tools.cpp
     host/spongebob_texture_inspector.cpp
     host/spongebob_coop.cpp

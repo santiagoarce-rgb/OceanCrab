@@ -19,7 +19,6 @@
 #include "psprecomp/runtime.hpp"
 
 #include <cstdint>
-#include <filesystem>
 #include <span>
 #include <string>
 
@@ -44,16 +43,6 @@ inline constexpr int kStoryLevelCount = 12;
 
 // Back to the last checkpoint, as after a death but without losing a life.
 bool level_reset_checkpoint(psprecomp::GuestMemory &mem);
-
-// The cut levels predate the "<level>_bms.pkg" packages: the loader opens one,
-// takes "<level>.bms" and "<level>.ocs" out of it and stops at "problem reading
-// the disc" when it is missing. Their scenery is in "<scene>_scene.bms" of the
-// level's own package (same format, version 1), and there is no .ocs at all, so
-// this builds the package once per run in a temporary folder: the level's files,
-// the .bms under its new name and an empty octree. Objects that name collision
-// meshes no package has get a stand-in in a copy of "<level>.pkg". Returns the
-// host file to open instead of `guest_path`, or an empty path.
-[[nodiscard]] std::filesystem::path level_file_stand_in(const psprecomp::Runtime &rt, const std::string &guest_path);
 
 // Load level_list()[index] from its start, as the game's doors do.
 bool level_load(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller, std::size_t index);

@@ -1305,17 +1305,20 @@ cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para repr
   si se pueden activar.
 - **Cargar los niveles cortados** (F1 › Game › Level select › "Unused levels"; `host/spongebob_level.cpp`,
   `level_file_stand_in`, enganchado en `sceIoOpen`/`getstat`). `st01` carga y se ve (colinas, coral morado, camino de
-  arena); **sin colisión del mundo** (Bob cae; con `PSPRECOMP_FLY` se recorre). Lo que faltaba y cómo se suple:
+  arena) y **se camina**: la colisión vieja se convierte a octree (`host/spongebob_cut_levels.cpp`; formato `.pkg` + inflate
+  propio en `host/spongebob_pkg.cpp`). st01: 4506 triángulos → 2911 nodos. Lo que faltaba y cómo se suple:
   - `pkg/<nivel>_bms.pkg` (no existe; los niveles cortados son anteriores a ese formato): se arma en
     `$TMPDIR/oceancrab-cut-levels/` con todo `<nivel>.pkg` + `<nivel>_scene.bms` renombrado a `<nivel>.bms` + un octree vacío.
   - Formato `.pkg`: `"pkg\0", 0, n, 1, total, total guardado, mayor, mayor guardado, 3, 0,0,0`; entradas de 0x34
     (`name[0x20]`, `índice | 0x10000 si gzip`, tamaño, guardado, offset, 0) **ordenadas por nombre en mayúsculas** (el
     juego busca por bisección: con orden ASCII no encuentra todo). Datos gzip o crudos.
   - `.ocs`/`.ocd` = colisión del mundo en octree (`CSPPhysicsMgr::LoadCollisionScene`). `.ocd`: vértices float3.
-    `.ocs`: cabecera 0x44 (0, 0x9A2B5F66, nodos, 0, 0, vértices, 0, referencias, triángulos), nodos de 0x30 (u16 primera
-    ref, u8 profundidad, u8 hueco, u32 refs, u16 hijos[8], bbox min/max), triángulos de 8 (`0xFACE`, v0, v1, v2) y la lista
-    de refs u16. Los niveles cortados traen la colisión vieja (`<nivel>_scene.cms` + `col_<nivel>_NNN.cmh`) que el juego
-    final ya no lee ("LoadScene ERROR Unknown file type"). **Pendiente: convertir esos .cmh a octree.**
+    `.ocs`: cabecera 0x44 (0, 0x9A2B5F66, nodos, 0, 0, vértices, 0, referencias, triángulos), nodos de 0x30 en orden DFS
+    (u16 primera ref, u8 hoja, u8 octante en el padre (bit0 +x, bit1 +y, bit2 +z), u16 refs, u16 padre, u16 hijos[8],
+    bbox min/max; raíz cúbica, refs solo en hojas, máx. 25), triángulos de 8 (`0xFACE`, v0, v1, v2; suelos +y) y la
+    lista de refs u16. Verificado contra hub.ocs y sl01.ocs. Los niveles cortados traen la colisión vieja
+    (`<nivel>_scene.cms`: registros de 0xD8 con posición, nombre y `.cmh`; `.cmh`: 8, nº índices, nº vértices en 0x1C,
+    vértices locales desde 0x68 y luego índices u32) que el juego final ya no lee ("LoadScene ERROR Unknown file type").
   - `.ent`: 2 words, posición, rotación (rad), escala, clase[0x20], nombre[0x20]… Los niveles cortados no tienen
     `sb_spawn01` sino un Bob viejo `sb01_001.ent` (clase `SBGameType`) que confunde a la creación del jugador
     (`[sesión+0x124]` queda nulo → crash en `sub_0880CEBC`); en la copia del nivel se reemplaza por un `SpawnPoint`.
