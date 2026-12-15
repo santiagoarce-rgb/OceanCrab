@@ -246,7 +246,7 @@ void import_executable(const Locations &where, const fs::path &file) {
     if (!is_the_executable(file)) {
         char start[4]{};
         std::ifstream(file, std::ios::binary).read(start, sizeof start);
-        if (std::memcmp(start, "~PSP", 4) == 0) fail("This EBOOT is still encrypted.");
+        if (std::memcmp(start, "~PSP", 4) == 0) fail("This EBOOT is still encrypted (it is the one on the disc). Use the copy PPSSPP saves, ULUS10478.BIN: see the steps above.");
         fail("This is not the decrypted EBOOT of SpongeBob's Truth or Square (ULUS-10478).");
     }
     const fs::path partial = where.game() / "EBOOT.partial";

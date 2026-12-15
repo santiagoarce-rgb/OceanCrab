@@ -177,6 +177,8 @@ private:
     void frame();
     void step(const char *title);
     void terminal_help(const char *arguments);
+    // Step by step: the decrypted EBOOT with PPSSPP.
+    void eboot_help();
     void browse(const char *title, const char *pattern);
     void accept(const fs::path &file);
     void refresh();
@@ -244,6 +246,7 @@ private:
     SDL_Texture *movie_texture_{};
     std::vector<std::uint8_t> movie_pixels_;
     std::uint64_t movie_mouse_at_{};
+    bool open_eboot_help_{};
     // The model viewer.
     std::unique_ptr<ModelLibrary> models_;
     bool models_open_{};
@@ -350,13 +353,58 @@ void Window::step(const char *title) {
     ImGui::PopFont();
 }
 
+void Window::eboot_help() {
+    if (open_eboot_help_) {
+        ImGui::OpenPopup("Getting the decrypted EBOOT");
+        open_eboot_help_ = false;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({std::min(720 * scale_, view->Size.x - 40 * scale_), std::min(560 * scale_, view->Size.y - 40 * scale_)});
+    if (!ImGui::BeginPopupModal("Getting the decrypted EBOOT", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    const auto item = [&](const char *number, const char *text) {
+        ImGui::TextUnformatted(number);
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", text);
+    };
+    ImGui::TextWrapped("The EBOOT is the game's program. On the disc it is encrypted; the PPSSPP emulator can save a "
+                       "decrypted copy, which is what OceanCrab translates. You only do this once.");
+    ImGui::Dummy({0, 4 * scale_});
+    item("1.", "Install PPSSPP from ppsspp.org (any recent version) and open it.");
+    item("2.", "Open Settings > Tools > Developer tools, and tick \"Dump decrypted EBOOT.BIN on game boot\".");
+    item("3.", "Go back to the games list, open the same .iso you gave OceanCrab, and wait until the game's first "
+               "screen shows (the THQ logo is enough). Close PPSSPP.");
+    item("4.", "Back here, press Look again. OceanCrab copies the file and moves on.");
+    ImGui::Dummy({0, 4 * scale_});
+    ImGui::TextWrapped("PPSSPP saves it as ULUS10478.BIN in its memory stick folder, under PSP/SYSTEM/DUMP. "
+                       "OceanCrab looks in:");
+    for (const fs::path &folder : dump_folders()) {
+        ImGui::Bullet();
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", folder.string().c_str());
+    }
+    ImGui::TextWrapped("If Look again does not find it, your PPSSPP keeps its memory stick somewhere else (a portable "
+                       "copy keeps it in the \"memstick\" folder next to PPSSPP; PPSSPP shows the folder in Settings > "
+                       "System). Press Choose file and pick ULUS10478.BIN there.");
+    ImGui::Dummy({0, 4 * scale_});
+    ImGui::TextDisabled("It must be the USA version (ULUS-10478). The EBOOT.BIN inside the .iso does not work: it is "
+                        "the encrypted one.");
+    ImGui::Dummy({0, 6 * scale_});
+    if (ImGui::Button("Get PPSSPP")) open_url("https://www.ppsspp.org/download/");
+    ImGui::SameLine();
+    if (ImGui::Button("Guide on GitHub")) open_url("https://github.com/santiagoarce-rgb/OceanCrab#getting-the-decrypted-eboot");
+    ImGui::SameLine();
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 // Some desktops (niri, for one) do not pass dropped files on.
 void Window::terminal_help([[maybe_unused]] const char *arguments) {
 #ifdef __linux__
     const fs::path program = program_path();
-    ImGui::TextDisabled("If dropping or choosing the file does not work (as on niri), run this in a terminal "
-                        "with the path of your file:");
-    ImGui::TextWrapped("./%s %s", program.filename().c_str(), arguments);
+    ImGui::TextDisabled("If dropping or choosing the file does not work (as on niri), run this in a terminal:");
+    ImGui::Text("./%s %s", program.filename().c_str(), arguments);
+    ImGui::SameLine();
     if (ImGui::SmallButton("Copy command"))
         SDL_SetClipboardText((shell_quoted(program.string()) + " " + arguments).c_str());
 #endif
@@ -973,14 +1021,17 @@ void Window::frame() {
         terminal_help("--disc /path/to/game.iso");
     } else if (need_ == Need::Executable) {
         step("2. Choose the decrypted EBOOT");
-        ImGui::TextWrapped("The program on your disc is encrypted. The PPSSPP emulator can save it decrypted: in its "
-                           "developer tools turn on \"Dump decrypted EBOOT.BIN on game boot\", start the game there once, "
-                           "then press Look again.");
+        ImGui::TextWrapped("The program on your disc is encrypted; the free PPSSPP emulator saves a decrypted copy "
+                           "that OceanCrab finds by itself.");
+        if (ImGui::SmallButton("How do I get it?")) open_eboot_help_ = true;
+        eboot_help();
         ImGui::BeginDisabled(picking);
         if (ImGui::Button("Look again", button)) {
             message_.clear();
             refresh();
-            if (need_ == Need::Executable) message_ = "PPSSPP has not saved it yet.";
+            if (need_ == Need::Executable)
+                message_ = "Not found yet. Did the game start in PPSSPP with the option ticked? If PPSSPP keeps its "
+                           "memory stick elsewhere, use Choose file.";
         }
         ImGui::SameLine();
         if (ImGui::Button("Choose file", button)) browse("Choose the decrypted EBOOT", "*.BIN *.ELF *.bin *.elf");
@@ -1044,6 +1095,7 @@ int Window::run() {
     // Tests: OCEANCRAB_MOVIE=<file> plays it at once; OCEANCRAB_SHOT_MOVIES opens the movie list.
     if (const char *movie = std::getenv("OCEANCRAB_MOVIE")) play_movie({movie, fs::path(movie).stem().string()});
     if (std::getenv("OCEANCRAB_SHOT_MOVIES") != nullptr) open_movies_ = true;
+    if (std::getenv("OCEANCRAB_SHOT_EBOOT_HELP") != nullptr) open_eboot_help_ = true;
     // OCEANCRAB_SHOT_MODEL=<name.msh>[,unnamed]: the model viewer, showing it once the disc is read.
     const char *shot_model = std::getenv("OCEANCRAB_SHOT_MODEL");
     if (shot_model != nullptr) {
