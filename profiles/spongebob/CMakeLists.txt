@@ -18,6 +18,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/display_window_sdl.cpp
     host/spongebob_render_config.cpp
     host/spongebob_post_process.cpp
+    host/spongebob_user_shader.cpp
     host/spongebob_photo.cpp
     host/spongebob_runtime_log.cpp
     host/spongebob_controls.cpp        # GTA camera/vehicle input — clean up in Fase 5
@@ -97,6 +98,26 @@ target_link_libraries(SpongeBobNative PRIVATE
 # Dear ImGui (MIT) for the F1 enhancements menu, drawn with the SDL_Renderer or
 # (when the GE backend presents to the window) Vulkan backend. Pinned tag.
 include(FetchContent)
+# glslang (BSD-3) compiles the player's own shaders at run time (spongebob_user_shader.cpp). Pinned tag,
+# static, only the GLSL front end and the SPIR-V back end.
+FetchContent_Declare(glslang
+    GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+    GIT_TAG 15.1.0
+    GIT_SHALLOW TRUE)
+set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+set(ENABLE_CTEST OFF CACHE BOOL "" FORCE)
+set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+set(_spongebob_shared_libs ${BUILD_SHARED_LIBS})
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_MakeAvailable(glslang)
+set(BUILD_SHARED_LIBS ${_spongebob_shared_libs})
+target_link_libraries(SpongeBobNative PRIVATE glslang SPIRV glslang-default-resource-limits)
+
 FetchContent_Declare(imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
     GIT_TAG v1.91.9b

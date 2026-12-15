@@ -2,6 +2,7 @@
 
 #include "spongebob_appearance.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -179,6 +180,8 @@ struct PostProcessConfiguration {
     std::uint32_t tint_color{0x8A0000u};  // RRGGBB
     std::int32_t warp{0};              // 0-100: the picture wobbles
     std::int32_t pulse{0};             // 0-100: the corners darken with a heartbeat
+    std::string shader;                // a file in the shader folder (spongebob_user_shader.hpp), "" = none
+    std::array<std::int32_t, 4> shader_params{50, 50, 50, 50};  // 0-100, oc.params in the shader
 };
 
 struct DiscordConfiguration {

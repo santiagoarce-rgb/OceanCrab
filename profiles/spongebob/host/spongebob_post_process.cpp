@@ -118,7 +118,12 @@ bool preset_row(const char *label, bool scary, PostProcessConfiguration &post, b
         if (ImGui::GetCursorScreenPos().x + width > right) ImGui::NewLine();
         if (scary) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 18, 18, 255));
         if (ImGui::SmallButton(preset.name)) {
+            // A look leaves the custom shader alone.
+            const std::string shader = post.shader;
+            const auto params = post.shader_params;
             post = preset.settings;
+            post.shader = shader;
+            post.shader_params = params;
             if (save) post_process_save(post);
             changed = true;
         }
@@ -132,6 +137,17 @@ bool preset_row(const char *label, bool scary, PostProcessConfiguration &post, b
 bool apply_post_process_key(PostProcessConfiguration &post, const std::string &key, const std::string &value) {
     if (key == "enabled") return parse_bool(value, post.enabled);
     if (key == "fxaa") return parse_bool(value, post.fxaa);
+    if (key == "shader") {
+        post.shader = value;
+        return value.find_first_of("/\\") == std::string::npos;  // a file name, not a path
+    }
+    if (key.rfind("shaderparam", 0u) == 0u && key.size() == 12u && key[11] >= '1' && key[11] <= '4') {
+        char *end = nullptr;
+        const long number = std::strtol(value.c_str(), &end, 10);
+        if (end == value.c_str() || *end != '\0' || number < 0 || number > 100) return false;
+        post.shader_params[static_cast<std::size_t>(key[11] - '1')] = static_cast<std::int32_t>(number);
+        return true;
+    }
     if (key == "tintcolor") {
         char *end = nullptr;
         const unsigned long color = std::strtoul(value.c_str(), &end, 16);

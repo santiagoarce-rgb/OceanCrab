@@ -5,6 +5,7 @@
 #include "spongebob_photo.hpp"
 #include "spongebob_world.hpp"
 #include "spongebob_post_process.hpp"
+#include "spongebob_user_shader.hpp"
 
 #include "spongebob_render_config.hpp"
 #include "ge_gpu_backend.hpp"
@@ -168,6 +169,8 @@ void graphics_menu() {
     if (!ge_gpu_backend_presents_directly())
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Needs the Vulkan window (not PSPRECOMP_PRESENT=sdl).");
     post_process_editor(config.post, true);
+    ImGui::Spacing();
+    user_shader_editor();
 
     refresh_restart_flag();
     if (g_restart_needed) {
