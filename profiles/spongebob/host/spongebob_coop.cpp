@@ -59,7 +59,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 15u;  // 15: photo mode freezes the world (14: checkpoint and level select events (13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads))))
+constexpr std::uint16_t kProtocol = 16u;  // 16: the cut levels join the level select (15: photo mode freezes the world (14: checkpoint and level select events (13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads)))))
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
