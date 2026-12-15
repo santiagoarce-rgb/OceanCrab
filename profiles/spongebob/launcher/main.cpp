@@ -1,6 +1,7 @@
 // OceanCrab: the launcher's window, and the same steps from a terminal:
 //   OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
 
+#include "media.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
 #include "update.hpp"
@@ -20,6 +21,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -153,6 +155,7 @@ void style(float scale, const fs::path &font) {
     s.ScaleAllSizes(scale);
     const ImVec4 red{0.80f, 0.24f, 0.17f, 1.f};
     s.Colors[ImGuiCol_WindowBg] = {0.04f, 0.10f, 0.16f, 1.f};
+    s.Colors[ImGuiCol_PopupBg] = {0.04f, 0.10f, 0.16f, 0.96f};
     s.Colors[ImGuiCol_FrameBg] = {0.09f, 0.19f, 0.27f, 1.f};
     s.Colors[ImGuiCol_PlotHistogram] = red;
     s.Colors[ImGuiCol_Button] = red;
@@ -179,6 +182,17 @@ private:
     void check_for_updates();
     void updates();
     void whats_new();
+    // The disc's XMB look (media.hpp) and the movie player.
+    void load_media();
+    void media_frame();
+    void background();
+    void header();
+    void movies_list();
+    void movie_player();
+    void play_movie(const MovieFile &movie);
+    void stop_movie();
+    [[nodiscard]] fs::path psp_game() const { return where_.game() / "PSP_GAME"; }
+    SDL_Texture *texture_of(const Image &image);
 
     Locations where_;
     Need need_;
@@ -204,6 +218,28 @@ private:
     std::string update_message_;
     bool check_at_start_{};
     bool open_notes_{};
+
+    // The XMB look: decoded once, on a thread; textures made when the window opens.
+    std::unique_ptr<Mixer> mixer_;
+    std::future<void> media_job_;
+    bool media_loaded_{};
+    std::optional<Image> background_image_, icon_image_;
+    std::optional<Clip> clip_;
+    std::vector<float> music_;
+    SDL_Texture *background_{};
+    SDL_Texture *icon_{};
+    SDL_Texture *clip_texture_{};
+    std::size_t clip_shown_{~std::size_t{0}};
+    std::uint64_t opened_at_{};
+    bool music_on_{true};
+    // Movies.
+    std::vector<MovieFolder> movies_;
+    bool open_movies_{};
+    std::unique_ptr<Movie> movie_;
+    std::string movie_title_;
+    SDL_Texture *movie_texture_{};
+    std::vector<std::uint8_t> movie_pixels_;
+    std::uint64_t movie_mouse_at_{};
 };
 
 bool Window::open() {
@@ -233,10 +269,19 @@ bool Window::open() {
     style(scale_, where_.share / "Roboto-Medium.ttf");
     ImGui_ImplSDL2_InitForSDLRenderer(window_, renderer_);
     ImGui_ImplSDLRenderer2_Init(renderer_);
+    opened_at_ = SDL_GetTicks64();
+    load_media();
     return true;
 }
 
 void Window::close() {
+    stop_movie();
+    mixer_.reset();
+    for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_, &movie_texture_}) {
+        if (*texture != nullptr) SDL_DestroyTexture(*texture);
+        *texture = nullptr;
+    }
+    clip_shown_ = ~std::size_t{0};
     ImGui_ImplSDLRenderer2_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
@@ -436,6 +481,209 @@ void Window::updates() {
     whats_new();
 }
 
+// --- the XMB look and the movies (media.hpp) ---
+
+SDL_Texture *Window::texture_of(const Image &image) {
+    SDL_Texture *texture = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, image.width,
+                                             image.height);
+    if (texture == nullptr) return nullptr;
+    SDL_UpdateTexture(texture, nullptr, image.rgba.data(), image.width * 4);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    return texture;
+}
+
+// Starts decoding (once: it is kept while the game runs), and makes the mixer.
+void Window::load_media() {
+    if (!mixer_) mixer_ = std::make_unique<Mixer>();
+    music_on_ = launcher_setting(where_, "Music", "true") != "false";
+    if (media_loaded_ || media_job_.valid() || !fs::exists(psp_game())) return;
+    media_job_ = std::async(std::launch::async, [this, folder = psp_game()] {
+        background_image_ = load_png(folder / "PIC1.PNG");
+        icon_image_ = load_png(folder / "ICON0.PNG");
+        clip_ = decode_clip(folder / "ICON1.PMF");
+        music_ = decode_music(folder / "SND0.AT3");
+    });
+}
+
+// Once a frame: picks up what finished decoding.
+void Window::media_frame() {
+    if (!media_loaded_ && !media_job_.valid() && fs::exists(psp_game())) load_media();  // the disc just arrived
+    if (media_job_.valid() && media_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        media_job_.get();
+        media_loaded_ = true;
+        movies_ = find_movies(psp_game() / "USRDIR");
+    }
+    if (!media_loaded_) return;
+    if (background_ == nullptr && background_image_) background_ = texture_of(*background_image_);
+    if (icon_ == nullptr && icon_image_) icon_ = texture_of(*icon_image_);
+    if (clip_ && clip_texture_ == nullptr) {
+        clip_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                          clip_->width, clip_->height);
+        if (clip_texture_ != nullptr) SDL_SetTextureBlendMode(clip_texture_, SDL_BLENDMODE_BLEND);
+    }
+    if (clip_texture_ != nullptr) {
+        const double seconds = static_cast<double>(SDL_GetTicks64() - opened_at_) / 1000.0;
+        const std::size_t frame = static_cast<std::size_t>(seconds * clip_->fps) % clip_->frames.size();
+        if (frame != clip_shown_) {
+            SDL_UpdateTexture(clip_texture_, nullptr, clip_->frames[frame].data(), clip_->width * 4);
+            clip_shown_ = frame;
+        }
+    }
+    if (mixer_ && mixer_->open()) {
+        if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_);
+        mixer_->set_music_volume(music_on_ && movie_ == nullptr ? 0.8f : 0.f);
+    }
+}
+
+// PIC1 fills the window (as on the PSP), and fades in; a shade keeps the text readable.
+void Window::background() {
+    if (background_ == nullptr || !background_image_) return;
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImDrawList *draw = ImGui::GetBackgroundDrawList();
+    const float image_aspect = static_cast<float>(background_image_->width) / static_cast<float>(background_image_->height);
+    float width = view->Size.x, height = width / image_aspect;
+    if (height < view->Size.y) {
+        height = view->Size.y;
+        width = height * image_aspect;
+    }
+    const ImVec2 corner{view->Pos.x + (view->Size.x - width) * 0.5f, view->Pos.y + (view->Size.y - height) * 0.5f};
+    const float fade = std::min(1.f, static_cast<float>(SDL_GetTicks64() - opened_at_) / 1200.f);
+    draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(4, 26, 41, 255));
+    draw->AddImage(reinterpret_cast<ImTextureID>(background_), corner, {corner.x + width, corner.y + height}, {0, 0},
+                   {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * fade)));
+    const ImU32 dark = IM_COL32(4, 18, 30, 225), clear = IM_COL32(4, 18, 30, 60);
+    draw->AddRectFilledMultiColor(view->Pos, {view->Pos.x + view->Size.x * 0.68f, view->Pos.y + view->Size.y}, dark,
+                                  clear, clear, dark);
+}
+
+// The game's icon (its XMB animation when there is one), then the title.
+void Window::header() {
+    SDL_Texture *icon = clip_texture_ != nullptr ? clip_texture_ : icon_;
+    if (icon != nullptr) {
+        const float height = 80 * scale_;
+        ImGui::Image(reinterpret_cast<ImTextureID>(icon), {height * 144.f / 80.f, height});
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+    }
+    ImGui::PushFont(title_font);
+    ImGui::TextUnformatted("Ocean Crab");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::TextDisabled(OCEANCRAB_VERSION);
+    ImGui::TextDisabled("SpongeBob's Truth or Square, native on your computer");
+    if (icon != nullptr) ImGui::EndGroup();
+}
+
+void Window::play_movie(const MovieFile &movie) {
+    stop_movie();
+    if (!mixer_) mixer_ = std::make_unique<Mixer>();
+    movie_ = std::make_unique<Movie>(movie.path, *mixer_);
+    if (!movie_->ok()) {
+        message_ = movie_->error();
+        movie_.reset();
+        return;
+    }
+    movie_title_ = movie.title;
+    movie_mouse_at_ = SDL_GetTicks64();
+    movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                       std::max(movie_->width(), 1), std::max(movie_->height(), 1));
+}
+
+void Window::stop_movie() {
+    movie_.reset();
+    if (movie_texture_ != nullptr) SDL_DestroyTexture(movie_texture_);
+    movie_texture_ = nullptr;
+    movie_pixels_.clear();
+}
+
+// The movies on the disc, by folder: a popup.
+void Window::movies_list() {
+    if (open_movies_) {
+        ImGui::OpenPopup("Movies");
+        open_movies_ = false;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize({view->Size.x * 0.7f, view->Size.y * 0.8f});
+    ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y * 0.5f}, ImGuiCond_Always,
+                            {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Movies", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) return;
+    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    ImGui::BeginChild("list", {0, -footer}, ImGuiChildFlags_Borders);
+    const MovieFile *chosen = nullptr;
+    for (const MovieFolder &folder : movies_) {
+        ImGui::PushID(folder.title.c_str());
+        if (ImGui::CollapsingHeader(folder.title.c_str(), &folder == &movies_.front() ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            for (const MovieFile &movie : folder.movies) {
+                if (ImGui::Selectable(movie.title.c_str())) chosen = &movie;
+                ImGui::SetItemTooltip("%s", movie.path.filename().string().c_str());
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
+        ImGui::CloseCurrentPopup();
+    if (!media_available()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("This build cannot play movies (no FFmpeg).");
+    }
+    if (chosen != nullptr) {
+        ImGui::CloseCurrentPopup();
+        play_movie(*chosen);
+    }
+    ImGui::EndPopup();
+}
+
+// A movie fills the window; its controls show while the mouse moves.
+void Window::movie_player() {
+    if (movie_->take_frame(movie_pixels_) && movie_texture_ != nullptr &&
+        movie_pixels_.size() >= static_cast<std::size_t>(movie_->width()) * movie_->height() * 4u)
+        SDL_UpdateTexture(movie_texture_, nullptr, movie_pixels_.data(), movie_->width() * 4);
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImDrawList *draw = ImGui::GetBackgroundDrawList();
+    draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(0, 0, 0, 255));
+    if (movie_texture_ != nullptr && !movie_pixels_.empty() && movie_->height() > 0) {
+        const float aspect = static_cast<float>(movie_->width()) / static_cast<float>(movie_->height());
+        float width = view->Size.x, height = width / aspect;
+        if (height > view->Size.y) {
+            height = view->Size.y;
+            width = height * aspect;
+        }
+        const ImVec2 corner{view->Pos.x + (view->Size.x - width) * 0.5f, view->Pos.y + (view->Size.y - height) * 0.5f};
+        draw->AddImage(reinterpret_cast<ImTextureID>(movie_texture_), corner, {corner.x + width, corner.y + height});
+    }
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f) movie_mouse_at_ = SDL_GetTicks64();
+    if (ImGui::IsKeyPressed(ImGuiKey_Space) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown))
+        movie_->set_paused(!movie_->paused());
+    bool stop = ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight) || movie_->finished();
+    if (movie_->paused() || SDL_GetTicks64() - movie_mouse_at_ < 2500u) {
+        ImGui::SetNextWindowPos({view->Pos.x + view->Size.x * 0.5f, view->Pos.y + view->Size.y - 20 * scale_},
+                                ImGuiCond_Always, {0.5f, 1.f});
+        ImGui::SetNextWindowBgAlpha(0.75f);
+        ImGui::Begin("movie", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
+        ImGui::TextUnformatted(movie_title_.c_str());
+        const double at = movie_->position(), total = movie_->duration();
+        const auto clock = [](double seconds) {
+            const int whole = static_cast<int>(std::max(0.0, seconds));
+            char text[16];
+            std::snprintf(text, sizeof text, "%d:%02d", whole / 60, whole % 60);
+            return std::string(text);
+        };
+        const std::string label = clock(at) + " / " + clock(total);
+        ImGui::ProgressBar(total > 0.0 ? static_cast<float>(std::min(1.0, at / total)) : 0.f, {360 * scale_, 0},
+                           label.c_str());
+        if (ImGui::Button(movie_->paused() ? "Play" : "Pause")) movie_->set_paused(!movie_->paused());
+        ImGui::SameLine();
+        if (ImGui::Button("Stop")) stop = true;
+        ImGui::SameLine();
+        ImGui::TextDisabled("Space: pause   Esc: back");
+        ImGui::End();
+    }
+    if (stop) stop_movie();
+}
+
 void Window::frame() {
     if (!updater_.busy() && (update_step_ == UpdateStep::Checking || update_step_ == UpdateStep::Downloading)) {
         const bool downloading = update_step_ == UpdateStep::Downloading;
@@ -484,16 +732,18 @@ void Window::frame() {
         else if (!file.empty()) accept(file);
     }
 
+    media_frame();
+    if (movie_ != nullptr) {
+        movie_player();
+        return;
+    }
+    background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
+    if (background_ != nullptr) ImGui::SetNextWindowBgAlpha(0.f);
     ImGui::Begin("OceanCrab", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::PushFont(title_font);
-    ImGui::TextUnformatted("Ocean Crab");
-    ImGui::PopFont();
-    ImGui::SameLine();
-    ImGui::TextDisabled(OCEANCRAB_VERSION);
-    ImGui::TextDisabled("SpongeBob's Truth or Square, native on your computer");
+    header();
     ImGui::Dummy({0, 14 * scale_});
 
     // The logo on the right; the text wraps beside it.
@@ -555,8 +805,13 @@ void Window::frame() {
     } else {
         if (ImGui::Button("Play", button)) play_ = true;
         ImGui::SetItemDefaultFocus();
+        if (!movies_.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Movies", button)) open_movies_ = true;
+        }
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
+    movies_list();
     if (!message_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
         ImGui::TextWrapped("%s", message_.c_str());
@@ -568,6 +823,15 @@ void Window::frame() {
     updates();
     ImGui::SetCursorPosY(bottom);
     ImGui::TextDisabled("%s", where_.data.string().c_str());
+    if (!music_.empty()) {
+        // Bottom right, as small as the update buttons.
+        const char *label = "Music";
+        const float width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - width);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, 0.f});
+        if (ImGui::Checkbox(label, &music_on_)) set_launcher_setting(where_, "Music", music_on_ ? "true" : "false");
+        ImGui::PopStyleVar();
+    }
     ImGui::End();
 }
 
@@ -579,6 +843,9 @@ int Window::run() {
     refresh();
     check_at_start_ = check_updates_at_start(where_);
     if (check_at_start_) check_for_updates();
+    // Tests: OCEANCRAB_MOVIE=<file> plays it at once; OCEANCRAB_SHOT_MOVIES opens the movie list.
+    if (const char *movie = std::getenv("OCEANCRAB_MOVIE")) play_movie({movie, fs::path(movie).stem().string()});
+    if (std::getenv("OCEANCRAB_SHOT_MOVIES") != nullptr) open_movies_ = true;
     // OCEANCRAB_SHOT=<bmp>: draw a few frames (OCEANCRAB_SHOT_AT, default 30), save the window and leave (tests).
     const char *shot = std::getenv("OCEANCRAB_SHOT");
     const int shot_at = std::getenv("OCEANCRAB_SHOT_AT") != nullptr ? std::atoi(std::getenv("OCEANCRAB_SHOT_AT")) : 30;

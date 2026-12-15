@@ -18,11 +18,37 @@ else()
 endif()
 # Where "Check for updates" looks: a GitHub repository (owner/name), or "off".
 set(OCEANCRAB_UPDATE_REPO "santiagoarce-rgb/OceanCrab" CACHE STRING "GitHub repository the launcher updates from (off: no updates)")
-add_executable(OceanCrab main.cpp setup.cpp iso_image.cpp update.cpp ${LAUNCHER_PLATFORM})
+add_executable(OceanCrab main.cpp setup.cpp iso_image.cpp update.cpp media.cpp ${LAUNCHER_PLATFORM})
 target_compile_definitions(OceanCrab PRIVATE OCEANCRAB_VERSION="${OCEANCRAB_VERSION}"
                            OCEANCRAB_UPDATE_REPO="${OCEANCRAB_UPDATE_REPO}")
 target_compile_options(OceanCrab PRIVATE -Wall -Wextra)
 target_link_libraries(OceanCrab PRIVATE psprecomp_core spongebob_imgui ${SPONGEBOB_SDL2} Threads::Threads)
+
+# The disc's pictures (PIC1.PNG, ICON0.PNG): stb_image, public domain.
+FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7)
+FetchContent_MakeAvailable(stb)
+target_include_directories(OceanCrab SYSTEM PRIVATE ${stb_SOURCE_DIR})
+
+# The XMB animation and music, and the movie player (media.hpp): FFmpeg, found
+# with pkg-config (packaging/ffmpeg/build.sh makes a small one). AUTO: when found.
+set(OCEANCRAB_FFMPEG AUTO CACHE STRING "Play the disc's animation, music and movies with FFmpeg (ON, OFF or AUTO)")
+if(NOT OCEANCRAB_FFMPEG STREQUAL "OFF")
+    find_package(PkgConfig)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(OCEANCRAB_AV IMPORTED_TARGET libavformat libavcodec libswscale libswresample libavutil)
+    endif()
+    if(OCEANCRAB_AV_FOUND)
+        target_compile_definitions(OceanCrab PRIVATE OCEANCRAB_MEDIA=1)
+        target_link_libraries(OceanCrab PRIVATE PkgConfig::OCEANCRAB_AV)
+        message(STATUS "Launcher media: FFmpeg ${OCEANCRAB_AV_libavcodec_VERSION}")
+    elseif(OCEANCRAB_FFMPEG STREQUAL "ON")
+        message(FATAL_ERROR "OCEANCRAB_FFMPEG=ON, but FFmpeg was not found (pkg-config)")
+    else()
+        message(STATUS "Launcher media: no FFmpeg (pictures only)")
+    endif()
+endif()
 
 if(WIN32)
     # Install layout: OceanCrab.exe  engine/  share/
