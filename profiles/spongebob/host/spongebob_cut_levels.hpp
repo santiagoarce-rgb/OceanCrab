@@ -32,4 +32,9 @@ namespace spongebob {
 [[nodiscard]] bool incoming_prototype_terrain() noexcept;
 void set_incoming_prototype_terrain(bool on) noexcept;
 
+// The next load of `level` (e.g. "sl07") reads <level>bms.pkg, the older scenery
+// left on the disc, instead of <level>_bms.pkg; "" turns it off. Any other
+// level's scenery turns it off too, so the story loads the final one later.
+void set_beta_scenery(const std::string &level);
+
 }  // namespace spongebob

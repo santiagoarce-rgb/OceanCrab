@@ -1,6 +1,7 @@
 #include "spongebob_level.hpp"
 
 #include "game/spongebob_player.hpp"
+#include "spongebob_cut_levels.hpp"
 #include "spongebob_guest_call.hpp"
 
 #include <array>
@@ -33,6 +34,9 @@ constexpr std::array kLevels{
     LevelInfo{"level1", "level1: other build of st01", kUnusedLevel},
     LevelInfo{"level2", "level2: other build of dkf1", kUnusedLevel},
     LevelInfo{"level3", "level3: other build of dbb1", kUnusedLevel},
+    // Rock Bottom (level 9) with sl07bms.pkg, an older build of its scenery that
+    // nothing loads: the game asks for "<level>_bms.pkg" (NOTES.md, 2026-12-15 (4)).
+    LevelInfo{"sl07", "Rock Bottom, beta scenery (sl07bms)", kBetaScenery},
     // The main menu's Mini Games (Check Please!, Collide & Conch-er, Incoming!!).
     LevelInfo{"minigames", "Mini games menu", kMiniGames},
 };
@@ -116,6 +120,8 @@ bool level_load(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &caller
         mem.store8(session + game::kSessionLevelName + i, static_cast<std::uint8_t>(name[i]));
         mem.store8(session + kSessionSpawn + i, static_cast<std::uint8_t>(spawn[i]));
     }
+    // Every load decides it: both computers do the same at the same tick online.
+    set_beta_scenery(kLevels[index].number == kBetaScenery ? kLevels[index].code : "");
     const GuestCallResult leave = host_call_guest(rt, caller, mem.load32(mem.load32(mode) + kLeaveSlot * 4u), {mode});
     if (!leave.ok) std::cerr << "[level] load: the fade out did not run\n";
     mem.store32(mode + kMainGameNextMode, mini_games ? kMiniGamesId : kMainGameId);

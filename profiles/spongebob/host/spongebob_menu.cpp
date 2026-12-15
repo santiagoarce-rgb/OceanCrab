@@ -286,6 +286,14 @@ void levels_section() {
                                           "goals, and they may not load at all.");
                 }
                 const bool mini_games = levels[i].number == kMiniGames;
+                if (levels[i].number == kBetaScenery && (i == 0u || levels[i - 1u].number != kBetaScenery)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TableNextColumn();
+                    ImGui::SeparatorText("Beta scenery");
+                    ImGui::SetItemTooltip("A story level with an older build of its scenery, left on the disc:\n"
+                                          "the final level's enemies and goals in the old world.");
+                }
                 if (mini_games) {
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
@@ -297,6 +305,7 @@ void levels_section() {
                 if (levels[i].number > 0) ImGui::Text("%d", levels[i].number);
                 else if (levels[i].number == kUnusedLevel) ImGui::TextDisabled("cut");
                 else if (mini_games) ImGui::TextDisabled("mini");
+                else if (levels[i].number == kBetaScenery) ImGui::TextDisabled("beta");
                 else ImGui::TextDisabled("hub");
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(levels[i].title);

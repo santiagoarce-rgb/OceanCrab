@@ -31,6 +31,7 @@ struct LevelInfo {
 };
 inline constexpr int kUnusedLevel = -1;
 inline constexpr int kMiniGames = -2;  // not a level: the mini games menu (mode 5)
+inline constexpr int kBetaScenery = -3;  // a story level with an older scenery package left on the disc
 [[nodiscard]] std::span<const LevelInfo> level_list() noexcept;
 inline constexpr int kStoryLevelCount = 12;
 // Null if `code` is not in the list.

@@ -440,6 +440,9 @@ std::atomic<bool> g_incoming_prototype{[] {
     return value != nullptr && *value == '1';
 }()};
 
+std::mutex g_beta_mutex;
+std::string g_beta_level;  // set_beta_scenery
+
 }  // namespace
 
 std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::string &guest_path) {
@@ -459,6 +462,23 @@ std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::st
     static std::mutex mutex;
     static std::vector<std::pair<std::string, std::filesystem::path>> made;  // this run's files
     const std::lock_guard lock(mutex);
+    if (lower.ends_with("_bms.pkg")) {
+        const std::lock_guard beta_lock(g_beta_mutex);
+        if (!g_beta_level.empty()) {
+            const std::string final_name = "pkg/" + g_beta_level + "_bms.pkg";
+            if (path_names(lower, final_name)) {
+                const std::filesystem::path beta =
+                    rt.translate_path(guest_path.substr(0u, guest_path.size() - final_name.size()) + "pkg/" + g_beta_level + "bms.pkg");
+                std::error_code error;
+                if (std::filesystem::is_regular_file(beta, error)) {
+                    std::cerr << "[level] " << g_beta_level << " with its beta scenery: " << beta.string() << "\n";
+                    return beta;
+                }
+            } else {
+                g_beta_level.clear();  // another level: back to the final sceneries
+            }
+        }
+    }
     if (g_incoming_prototype && path_names(lower, "pkg/warnp.pkg")) {
         static std::filesystem::path prototype;
         if (prototype.empty()) {
@@ -503,5 +523,10 @@ std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::st
 
 bool incoming_prototype_terrain() noexcept { return g_incoming_prototype; }
 void set_incoming_prototype_terrain(bool on) noexcept { g_incoming_prototype = on; }
+
+void set_beta_scenery(const std::string &level) {
+    const std::lock_guard lock(g_beta_mutex);
+    g_beta_level = level;
+}
 
 }  // namespace spongebob
