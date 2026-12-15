@@ -242,6 +242,52 @@ struct UserPass {
     std::int32_t frame{};
 };
 
+// Ambient occlusion and light rays (PostProcess.AmbientOcclusion / LightRays):
+// drawn inside the frame, when the 3D world is done and before the HUD. A pass
+// at half resolution reads the frame's depth (ao into red, rays into green);
+// another blends that over the target: color = color * ao + rays * light.
+struct DepthConstants {
+    float size[2];
+    float focal[2];
+    float p10, p14;
+    float zscale, zcenter;
+    float radius, occlusion, rays, sky;
+    float sun[2];
+    float sun_facing, pad;
+};
+
+struct ApplyConstants {
+    float texel[2];
+    float pad[2];
+    float light[4];
+};
+
+struct DepthEffects {
+    bool failed{};
+    VkRenderPass render_pass{};
+    VkRenderPass distance_pass{};
+    VkDescriptorSetLayout set_layout{};
+    VkDescriptorPool pool{};
+    std::array<VkDescriptorSet, 6> sets{};  // per frame slot: distance, effects and apply passes
+    VkPipelineLayout depth_layout{};
+    VkPipelineLayout apply_layout{};
+    VkPipeline distance_pipeline{};
+    VkPipeline depth_pipeline{};
+    VkPipeline apply_pipeline{};
+    VkShaderModule vertex{};
+    VkShaderModule distance_fragment{};
+    VkShaderModule depth_fragment{};
+    VkShaderModule apply_fragment{};
+    VkSampler nearest{};
+    VkSampler linear{};
+    GpuImage image{};
+    VkFramebuffer framebuffer{};
+    GpuImage distance{};  // half size: how far each pixel is (read from the depth once)
+    VkFramebuffer distance_framebuffer{};
+    std::uint32_t width{};
+    std::uint32_t height{};
+};
+
 struct VulkanState {
     std::recursive_mutex mutex;
     // Rendering.MSAA, clamped to what the device supports for color and depth.
@@ -249,6 +295,12 @@ struct VulkanState {
     Presenter present{};
     PostProcessor post{};
     UserPass user{};
+    DepthEffects depth_fx{};
+    bool depth_sampleable{};  // the depth images can be read by shaders (at this MSAA)
+    // The first 3D camera of the frame (ge_gpu_backend_observe_camera): where the light comes from.
+    std::array<float, 12> camera_view{};
+    std::array<float, 16> camera_projection{};
+    std::uint64_t camera_epoch{~std::uint64_t{0}};
     // Split screen (ge_gpu_backend_set_split_view): each finished frame of a
     // player's view puts its middle half into that player's half of `split`,
     // and `split` is what is shown or read back.
@@ -703,7 +755,8 @@ bool ensure_target(VulkanState &s, std::uint32_t address, std::string &error) {
     depth_info.arrayLayers = 1u;
     depth_info.samples = s.samples;
     depth_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    depth_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    depth_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                       (s.depth_sampleable ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
     if (vkCreateImage(s.device, &depth_info, nullptr, &target.depth) != VK_SUCCESS) {
         error = "vkCreateImage(depth) failed";
         return false;
@@ -1314,9 +1367,12 @@ void destroy_target(VulkanState &s, Target &target) noexcept {
 
 void destroy_presenter(VulkanState &s) noexcept;
 
+void destroy_depth_effects(VulkanState &s) noexcept;
+
 void destroy_backend(VulkanState &s) noexcept {
     if (s.device != VK_NULL_HANDLE) vkDeviceWaitIdle(s.device);
     destroy_presenter(s);
+    destroy_depth_effects(s);
     for (Staging &staging : s.staging) {
         if (staging.buffer) vkDestroyBuffer(s.device, staging.buffer, nullptr);
         if (staging.memory) vkFreeMemory(s.device, staging.memory, nullptr);
@@ -1838,11 +1894,30 @@ void destroy_post(VulkanState &s) noexcept {
 
 // A pipeline that draws one full-screen triangle with post.vert and `fragment`
 // into an image of the post-processing render pass.
+struct FullscreenOptions {
+    VkShaderModule vertex{};
+    VkRenderPass render_pass{};
+    VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
+    bool depth_attachment{};  // the pass has one: leave it untested and unwritten
+    bool blend_over{};        // color = src + dst * src.alpha, alpha kept (the depth effects)
+};
+
+bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipelineLayout layout, VkPipeline &out,
+                                const FullscreenOptions &options);
+
 bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipelineLayout layout, VkPipeline &out) {
+    FullscreenOptions options{};
+    options.vertex = s.post.vertex;
+    options.render_pass = s.post.render_pass;
+    return create_fullscreen_pipeline(s, fragment, layout, out, options);
+}
+
+bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipelineLayout layout, VkPipeline &out,
+                                const FullscreenOptions &options) {
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = s.post.vertex;
+    stages[0].module = options.vertex;
     stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = fragment;
@@ -1863,10 +1938,22 @@ bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipel
     raster.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisample.rasterizationSamples = options.samples;
     VkPipelineColorBlendAttachmentState blend{};
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                            VK_COLOR_COMPONENT_A_BIT;
+    if (options.blend_over) {
+        blend.blendEnable = VK_TRUE;
+        blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blend.colorBlendOp = VK_BLEND_OP_ADD;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    }
+    VkPipelineDepthStencilStateCreateInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     VkPipelineColorBlendStateCreateInfo blending{};
     blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blending.attachmentCount = 1u;
@@ -1886,9 +1973,10 @@ bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipel
     info.pRasterizationState = &raster;
     info.pMultisampleState = &multisample;
     info.pColorBlendState = &blending;
+    info.pDepthStencilState = options.depth_attachment ? &depth : nullptr;
     info.pDynamicState = &dynamic;
     info.layout = layout;
-    info.renderPass = s.post.render_pass;
+    info.renderPass = options.render_pass;
     return vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1u, &info, nullptr, &out) == VK_SUCCESS;
 }
 
@@ -2309,6 +2397,480 @@ GpuImage *record_user(VulkanState &s, VkCommandBuffer command, std::uint32_t fra
     return &target.image;
 }
 
+// ---- Ambient occlusion and light rays (DepthEffects) ----
+
+constexpr const char *kDistanceShader = R"(#version 450
+layout(set = 0, binding = 0) uniform DEPTH_SAMPLER u_depth;
+layout(location = 0) out float o_distance;
+layout(push_constant) uniform Depth {
+    vec2 size;
+    vec2 focal;
+    float p10, p14;
+    float zscale, zcenter;
+} pc;
+void main() {
+    ivec2 full = textureSize(u_depth DEPTH_LOD);
+    ivec2 p = min(ivec2(gl_FragCoord.xy) * 2, full - 1);
+    float d = texelFetch(u_depth, p, 0).r;
+    float dist = d > 0.0 ? pc.p14 / ((d - pc.zcenter) / pc.zscale + pc.p10) : 1.0e6;
+    o_distance = dist > 0.0 ? dist : 1.0e6;
+}
+)";
+
+constexpr const char *kDepthEffectsShader = R"(#version 450
+layout(set = 0, binding = 0) uniform sampler2D u_distance;
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+layout(push_constant) uniform Depth {
+    vec2 size;              // the distance image, in pixels
+    vec2 focal;             // projection: x and y scale
+    float p10, p14;         // projection: distance = p14 / (z_ndc + p10)
+    float zscale, zcenter;  // GE viewport: depth = z_ndc * zscale + zcenter
+    float radius;           // of the occlusion, in world units
+    float occlusion;        // 0..1
+    float rays;             // 0..1
+    float sky;              // farther than this is open water: the light comes through
+    vec2 sun;               // where the light comes from, in uv
+    float sun_facing;       // 0..1: how much the light is ahead of the camera
+    float pad;
+} pc;
+
+float distance_at(vec2 uv) {
+    ivec2 p = clamp(ivec2(uv * pc.size), ivec2(0), ivec2(pc.size) - 1);
+    return texelFetch(u_distance, p, 0).r;
+}
+
+vec3 position_at(vec2 uv, float dist) {
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return vec3(ndc * dist / pc.focal, -dist);
+}
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+void main() {
+    float dist = distance_at(v_uv);
+    float ao = 1.0;
+    if (pc.occlusion > 0.0 && dist < pc.sky) {
+        vec3 p = position_at(v_uv, dist);
+        vec2 px = 1.5 / pc.size;
+        vec2 ux = vec2(px.x, 0.0), uy = vec2(0.0, px.y);
+        float dr = distance_at(v_uv + ux), dl = distance_at(v_uv - ux);
+        float dd = distance_at(v_uv + uy), du = distance_at(v_uv - uy);
+        vec3 dx = abs(dr - dist) < abs(dl - dist) ? position_at(v_uv + ux, dr) - p : p - position_at(v_uv - ux, dl);
+        vec3 dy = abs(dd - dist) < abs(du - dist) ? position_at(v_uv + uy, dd) - p : p - position_at(v_uv - uy, du);
+        vec3 n = normalize(cross(dx, dy));
+        if (dot(n, p) > 0.0) n = -n;  // toward the camera
+        vec2 r = pc.radius * pc.focal / dist * 0.5;
+        r = min(r, vec2(0.12));  // close up, keep the samples near
+        float spin = hash(gl_FragCoord.xy) * 6.2831853;
+        float sum = 0.0;
+        const int N = 12;
+        for (int i = 0; i < N; ++i) {
+            float t = (float(i) + 0.5) / float(N);
+            float a = spin + float(i) * 2.3999632;
+            vec2 uv = v_uv + vec2(cos(a), sin(a)) * r * sqrt(t);
+            float sd = distance_at(uv);
+            if (sd >= pc.sky) continue;
+            vec3 v = position_at(uv, sd) - p;
+            float vv = dot(v, v);
+            float range = 1.0 - smoothstep(pc.radius * pc.radius, 4.0 * pc.radius * pc.radius, vv);
+            sum += max(dot(v, n) - 0.002 * dist, 0.0) / (vv + 0.0005 * pc.radius) * range;
+        }
+        float shade = sum * pc.radius * 2.0 / float(N);
+        ao = clamp(1.0 - pc.occlusion * 1.4 * shade, 0.15, 1.0);
+        ao = mix(ao, 1.0, smoothstep(30.0, 70.0, dist));  // the fog hides it anyway
+    }
+    float rays = 0.0;
+    if (pc.rays > 0.0 && pc.sun_facing > 0.0) {
+        const int M = 32;
+        vec2 delta = (pc.sun - v_uv) / float(M) * 0.8;
+        vec2 uv = v_uv + delta * hash(gl_FragCoord.yx);
+        float decay = 1.0, sum = 0.0, weight = 0.0;
+        for (int i = 0; i < M; ++i) {
+            uv += delta;
+            float open = distance_at(uv) >= pc.sky ? 1.0 : 0.0;
+            sum += open * decay;
+            weight += decay;
+            decay *= 0.95;
+        }
+        vec2 to_sun = (v_uv - pc.sun) * vec2(pc.size.x / pc.size.y, 1.0);
+        float shaft = sum / weight;
+        rays = shaft * shaft * pc.rays * pc.sun_facing * (1.0 - smoothstep(0.3, 1.5, length(to_sun)));
+    }
+    o_color = vec4(ao, rays, 0.0, 1.0);
+}
+)";
+
+constexpr const char *kApplyEffectsShader = R"(#version 450
+layout(set = 0, binding = 0) uniform sampler2D u_effects;
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+layout(push_constant) uniform Apply {
+    vec2 texel;
+    vec2 pad;
+    vec4 light;
+} pc;
+
+void main() {
+    // A small blur: the effects were worked out at half size, with noise.
+    vec2 t = pc.texel;
+    vec2 e = texture(u_effects, v_uv).rg * 0.36 +
+             (texture(u_effects, v_uv + vec2(t.x, t.y)).rg + texture(u_effects, v_uv + vec2(-t.x, t.y)).rg +
+              texture(u_effects, v_uv + vec2(t.x, -t.y)).rg + texture(u_effects, v_uv + vec2(-t.x, -t.y)).rg) * 0.16;
+    o_color = vec4(pc.light.rgb * e.g, e.r);  // blended as src + dst * src.alpha
+}
+)";
+
+void destroy_depth_effects_image(VulkanState &s) noexcept {
+    DepthEffects &fx = s.depth_fx;
+    if (fx.framebuffer) vkDestroyFramebuffer(s.device, fx.framebuffer, nullptr);
+    if (fx.distance_framebuffer) vkDestroyFramebuffer(s.device, fx.distance_framebuffer, nullptr);
+    destroy_image(s, fx.image);
+    destroy_image(s, fx.distance);
+    fx.framebuffer = fx.distance_framebuffer = VK_NULL_HANDLE;
+    fx.image = fx.distance = GpuImage{};
+    fx.width = fx.height = 0u;
+}
+
+void destroy_depth_effects(VulkanState &s) noexcept {
+    DepthEffects &fx = s.depth_fx;
+    destroy_depth_effects_image(s);
+    for (VkPipeline pipeline : {fx.distance_pipeline, fx.depth_pipeline, fx.apply_pipeline})
+        if (pipeline) vkDestroyPipeline(s.device, pipeline, nullptr);
+    for (VkPipelineLayout layout : {fx.depth_layout, fx.apply_layout})
+        if (layout) vkDestroyPipelineLayout(s.device, layout, nullptr);
+    for (VkShaderModule module : {fx.vertex, fx.distance_fragment, fx.depth_fragment, fx.apply_fragment})
+        if (module) vkDestroyShaderModule(s.device, module, nullptr);
+    for (VkSampler sampler : {fx.nearest, fx.linear})
+        if (sampler) vkDestroySampler(s.device, sampler, nullptr);
+    if (fx.pool) vkDestroyDescriptorPool(s.device, fx.pool, nullptr);
+    if (fx.set_layout) vkDestroyDescriptorSetLayout(s.device, fx.set_layout, nullptr);
+    for (VkRenderPass pass : {fx.render_pass, fx.distance_pass})
+        if (pass) vkDestroyRenderPass(s.device, pass, nullptr);
+    fx = DepthEffects{};
+}
+
+bool create_effects_pass(VulkanState &s, VkFormat format, VkRenderPass &out) {
+    VkAttachmentDescription color{};
+    color.format = format;
+    color.samples = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference reference{0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1u;
+    subpass.pColorAttachments = &reference;
+    VkRenderPassCreateInfo pass_info{};
+    pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    pass_info.attachmentCount = 1u;
+    pass_info.pAttachments = &color;
+    pass_info.subpassCount = 1u;
+    pass_info.pSubpasses = &subpass;
+    return vkCreateRenderPass(s.device, &pass_info, nullptr, &out) == VK_SUCCESS;
+}
+
+bool create_depth_effects(VulkanState &s) {
+    DepthEffects &fx = s.depth_fx;
+    if (!create_effects_pass(s, VK_FORMAT_R8G8B8A8_UNORM, fx.render_pass) ||
+        !create_effects_pass(s, VK_FORMAT_R32_SFLOAT, fx.distance_pass))
+        return false;
+
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0u;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    binding.descriptorCount = 1u;
+    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo set_info{};
+    set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    set_info.bindingCount = 1u;
+    set_info.pBindings = &binding;
+    if (vkCreateDescriptorSetLayout(s.device, &set_info, nullptr, &fx.set_layout) != VK_SUCCESS) return false;
+    VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(fx.sets.size())};
+    VkDescriptorPoolCreateInfo pool_info{};
+    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool_info.maxSets = static_cast<std::uint32_t>(fx.sets.size());
+    pool_info.poolSizeCount = 1u;
+    pool_info.pPoolSizes = &pool_size;
+    if (vkCreateDescriptorPool(s.device, &pool_info, nullptr, &fx.pool) != VK_SUCCESS) return false;
+    std::array<VkDescriptorSetLayout, std::tuple_size_v<decltype(fx.sets)>> layouts{};
+    layouts.fill(fx.set_layout);
+    VkDescriptorSetAllocateInfo alloc{};
+    alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    alloc.descriptorPool = fx.pool;
+    alloc.descriptorSetCount = static_cast<std::uint32_t>(layouts.size());
+    alloc.pSetLayouts = layouts.data();
+    if (vkAllocateDescriptorSets(s.device, &alloc, fx.sets.data()) != VK_SUCCESS) return false;
+
+    const auto make_layout = [&](std::uint32_t bytes, VkPipelineLayout &out) {
+        VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, bytes};
+        VkPipelineLayoutCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        info.setLayoutCount = 1u;
+        info.pSetLayouts = &fx.set_layout;
+        info.pushConstantRangeCount = 1u;
+        info.pPushConstantRanges = &range;
+        return vkCreatePipelineLayout(s.device, &info, nullptr, &out) == VK_SUCCESS;
+    };
+    if (!make_layout(sizeof(DepthConstants), fx.depth_layout) || !make_layout(sizeof(ApplyConstants), fx.apply_layout))
+        return false;
+
+    for (const bool linear : {false, true}) {
+        VkSamplerCreateInfo sampler{};
+        sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sampler.magFilter = sampler.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if (vkCreateSampler(s.device, &sampler, nullptr, linear ? &fx.linear : &fx.nearest) != VK_SUCCESS) return false;
+    }
+
+    const auto module = [&](const std::uint32_t *code, std::size_t words, VkShaderModule &out) {
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = words * sizeof(std::uint32_t);
+        info.pCode = code;
+        return vkCreateShaderModule(s.device, &info, nullptr, &out) == VK_SUCCESS;
+    };
+    const auto compile = [&](std::string source, VkShaderModule &out) {
+        std::vector<std::uint32_t> spirv;
+        std::string log;
+        if (!compile_glsl_fragment(source, spirv, log)) {
+            std::cerr << "[vulkan] depth effects shader: " << log << "\n";
+            return false;
+        }
+        return module(spirv.data(), spirv.size(), out);
+    };
+    const bool msaa = s.samples != VK_SAMPLE_COUNT_1_BIT;
+    std::string distance_source = kDistanceShader;
+    for (const auto &[token, value] : {std::pair<std::string, std::string>{"DEPTH_SAMPLER", msaa ? "sampler2DMS" : "sampler2D"},
+                                       std::pair<std::string, std::string>{"DEPTH_LOD", msaa ? "" : ", 0"}})
+        distance_source.replace(distance_source.find(token), token.size(), value);
+    if (!module(kVulkanPostVertexSpirv, std::size(kVulkanPostVertexSpirv), fx.vertex) ||
+        !compile(distance_source, fx.distance_fragment) || !compile(kDepthEffectsShader, fx.depth_fragment) ||
+        !compile(kApplyEffectsShader, fx.apply_fragment))
+        return false;
+
+    FullscreenOptions distance_options{};
+    distance_options.vertex = fx.vertex;
+    distance_options.render_pass = fx.distance_pass;
+    if (!create_fullscreen_pipeline(s, fx.distance_fragment, fx.depth_layout, fx.distance_pipeline, distance_options))
+        return false;
+    FullscreenOptions depth_options{};
+    depth_options.vertex = fx.vertex;
+    depth_options.render_pass = fx.render_pass;
+    FullscreenOptions apply_options{};
+    apply_options.vertex = fx.vertex;
+    apply_options.render_pass = s.render_pass;
+    apply_options.samples = s.samples;
+    apply_options.depth_attachment = true;
+    apply_options.blend_over = true;
+    return create_fullscreen_pipeline(s, fx.depth_fragment, fx.depth_layout, fx.depth_pipeline, depth_options) &&
+           create_fullscreen_pipeline(s, fx.apply_fragment, fx.apply_layout, fx.apply_pipeline, apply_options);
+}
+
+bool ensure_depth_effects(VulkanState &s) {
+    DepthEffects &fx = s.depth_fx;
+    if (fx.failed || !s.depth_sampleable) return false;
+    if (fx.depth_pipeline == VK_NULL_HANDLE && !create_depth_effects(s)) {
+        std::cerr << "[vulkan] ambient occlusion and light rays could not be set up\n";
+        destroy_depth_effects(s);
+        s.depth_fx.failed = true;
+        return false;
+    }
+    const std::uint32_t width = std::max(1u, s.target_width / 2u), height = std::max(1u, s.target_height / 2u);
+    if (fx.width == width && fx.height == height) return true;
+    destroy_depth_effects_image(s);
+    std::string error;
+    const auto make = [&](GpuImage &image, VkFormat format, VkRenderPass pass, VkFramebuffer &out) {
+        if (!create_image(s, image, width, height, 1u, format,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                          error)) {
+            std::cerr << "[vulkan] depth effects: " << error << "\n";
+            return false;
+        }
+        VkFramebufferCreateInfo framebuffer{};
+        framebuffer.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebuffer.renderPass = pass;
+        framebuffer.attachmentCount = 1u;
+        framebuffer.pAttachments = &image.view;
+        framebuffer.width = width;
+        framebuffer.height = height;
+        framebuffer.layers = 1u;
+        return vkCreateFramebuffer(s.device, &framebuffer, nullptr, &out) == VK_SUCCESS;
+    };
+    if (!make(fx.image, VK_FORMAT_R8G8B8A8_UNORM, fx.render_pass, fx.framebuffer) ||
+        !make(fx.distance, VK_FORMAT_R32_SFLOAT, fx.distance_pass, fx.distance_framebuffer)) {
+        destroy_depth_effects_image(s);
+        return false;
+    }
+    fx.width = width;
+    fx.height = height;
+    return true;
+}
+
+// What the depth pass needs from the last 3D draw: its projection's z terms
+// (taken from the draw's own matrices, so a longer draw distance or photo
+// mode's camera are followed) and the GE viewport's depth mapping.
+struct DepthCamera {
+    bool valid{};
+    float p10{}, p14{}, zscale{}, zcenter{};
+};
+
+bool perspective_draw(const Batch &batch) {
+    if (!batch.hardware_transform) return false;
+    const auto &m = batch.transform.model_to_clip;
+    return std::abs(m[3]) + std::abs(m[7]) + std::abs(m[11]) > 1.0e-6f;
+}
+
+DepthCamera depth_camera_of(const Batch &batch) {
+    DepthCamera camera{};
+    const auto &m = batch.transform.model_to_clip;
+    const auto &z = batch.transform.model_to_view_z;
+    std::size_t k = 0u;
+    for (std::size_t i = 1u; i < 3u; ++i)
+        if (std::abs(z[i]) > std::abs(z[k])) k = i;
+    if (std::abs(z[k]) < 1.0e-6f || batch.transform.viewport_scale_z == 0.0f) return camera;
+    const float row2[4] = {m[2], m[6], m[10], m[14]};
+    camera.p10 = row2[k] / z[k];
+    camera.p14 = row2[3] - camera.p10 * z[3];
+    camera.zscale = batch.transform.viewport_scale_z / 65535.0f;
+    camera.zcenter = batch.transform.viewport_center_z / 65535.0f;
+    camera.valid = std::isfinite(camera.p10) && std::isfinite(camera.p14) && camera.p14 != 0.0f;
+    return camera;
+}
+
+// Between the 3D world and the HUD: work the effects out from the target's
+// depth and blend them over its color. The target's pass is open on entry and
+// again on return.
+void apply_depth_effects(VulkanState &s, Target &target, std::uint32_t slot, const DepthCamera &camera,
+                         const PostProcessConfiguration &settings) {
+    if (!camera.valid || s.camera_projection[11] == 0.0f || !ensure_depth_effects(s)) return;
+    DepthEffects &fx = s.depth_fx;
+    const auto &P = s.camera_projection;
+    const auto &V = s.camera_view;
+
+    DepthConstants depth{};
+    depth.size[0] = static_cast<float>(fx.width);
+    depth.size[1] = static_cast<float>(fx.height);
+    depth.focal[0] = P[0];
+    depth.focal[1] = P[5];
+    depth.p10 = camera.p10;
+    depth.p14 = camera.p14;
+    depth.zscale = camera.zscale;
+    depth.zcenter = camera.zcenter;
+    depth.radius = 0.9f;
+    depth.occlusion = static_cast<float>(settings.ambient_occlusion) / 100.0f;
+    depth.rays = static_cast<float>(settings.light_rays) / 100.0f;
+    // Open water: beyond the PSP's own fog (full at ~72), whatever the draw distance.
+    const float far_plane = camera.p14 / (1.0f + camera.p10);
+    depth.sky = std::isfinite(far_plane) && far_plane > 0.0f ? std::min(far_plane * 0.97f, 160.0f) : 160.0f;
+    // The light comes from above (the surface), a little to one side.
+    const float light[3] = {0.25f, 1.0f, 0.15f};
+    float v[3];
+    for (int r = 0; r < 3; ++r) v[r] = V[static_cast<std::size_t>(r)] * light[0] + V[3u + r] * light[1] + V[6u + r] * light[2];
+    const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (length > 0.0f)
+        for (float &c : v) c /= length;
+    const float forward = -v[2];  // toward where the camera looks
+    const float sx = P[0] * v[0] + P[4] * v[1] + P[8] * v[2];
+    const float sy = P[1] * v[0] + P[5] * v[1] + P[9] * v[2];
+    const float sw = P[3] * v[0] + P[7] * v[1] + P[11] * v[2];
+    float ndc_x, ndc_y;
+    if (sw > 0.2f) {
+        ndc_x = sx / sw;
+        ndc_y = sy / sw;
+    } else {  // to the side or behind: far off screen, in its direction
+        const float d = std::max(1.0e-4f, std::sqrt(sx * sx + sy * sy));
+        ndc_x = sx / d * 4.0f;
+        ndc_y = sy / d * 4.0f;
+    }
+    // The surface is overhead and the game's camera looks down at the player,
+    // so the light's own point is usually far above the picture: bring it in
+    // (along its direction from the middle) to just past the edge, and let the
+    // shafts come down from there.
+    float ux = ndc_x * 0.5f, uy = -ndc_y * 0.5f;  // from the middle, in uv
+    const float reach = std::max(std::abs(ux) / 0.75f, std::abs(uy) / 0.85f);
+    if (reach > 1.0f) {
+        ux /= reach;
+        uy /= reach;
+    }
+    depth.sun[0] = 0.5f + ux;
+    depth.sun[1] = 0.5f + uy;
+    // Looking straight down there is nothing to see the light against.
+    depth.sun_facing = std::clamp((forward + 0.95f) / 0.5f, 0.0f, 1.0f);
+    static const bool log = std::getenv("PSPRECOMP_DEPTH_FX_LOG") != nullptr;
+    static std::uint32_t logged = 0u;
+    if (log && (logged++ % 120u) == 0u)
+        std::cerr << "[depth fx] sun uv " << depth.sun[0] << "," << depth.sun[1] << " facing " << depth.sun_facing
+                  << " forward " << forward << " sky " << depth.sky << " far " << far_plane << " p10 " << camera.p10
+                  << " p14 " << camera.p14 << " zscale " << camera.zscale << " zcenter " << camera.zcenter << "\n";
+
+    end_pass(s);
+    transition_image(s.command, target.depth, target.depth_layout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                     VK_IMAGE_ASPECT_DEPTH_BIT, 1u);
+    const VkDescriptorSet distance_set = fx.sets[slot * 3u];
+    const VkDescriptorSet depth_set = fx.sets[slot * 3u + 1u];
+    const VkDescriptorSet apply_set = fx.sets[slot * 3u + 2u];
+    const VkDescriptorImageInfo images[3] = {
+        {fx.nearest, target.depth_view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+        {fx.nearest, fx.distance.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {fx.linear, fx.image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    const VkDescriptorSet sets[3] = {distance_set, depth_set, apply_set};
+    VkWriteDescriptorSet writes[3]{};
+    for (int i = 0; i < 3; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = sets[i];
+        writes[i].dstBinding = 0u;
+        writes[i].descriptorCount = 1u;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        writes[i].pImageInfo = &images[i];
+    }
+    vkUpdateDescriptorSets(s.device, 3u, writes, 0u, nullptr);
+
+    const VkViewport half{0.0f, 0.0f, static_cast<float>(fx.width), static_cast<float>(fx.height), 0.0f, 1.0f};
+    const VkRect2D half_scissor{{0, 0}, {fx.width, fx.height}};
+    const auto half_pass = [&](GpuImage &image, VkRenderPass render_pass, VkFramebuffer framebuffer,
+                               VkPipeline pipeline, VkDescriptorSet set) {
+        transition_image(s.command, image.image, image.layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                         VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+        VkRenderPassBeginInfo pass{};
+        pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        pass.renderPass = render_pass;
+        pass.framebuffer = framebuffer;
+        pass.renderArea.extent = {fx.width, fx.height};
+        vkCmdBeginRenderPass(s.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdSetViewport(s.command, 0u, 1u, &half);
+        vkCmdSetScissor(s.command, 0u, 1u, &half_scissor);
+        vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, fx.depth_layout, 0u, 1u, &set, 0u, nullptr);
+        vkCmdPushConstants(s.command, fx.depth_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof depth, &depth);
+        vkCmdDraw(s.command, 3u, 1u, 0u, 0u);
+        vkCmdEndRenderPass(s.command);
+        transition_image(s.command, image.image, image.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                         VK_IMAGE_ASPECT_COLOR_BIT, 1u);
+    };
+    half_pass(fx.distance, fx.distance_pass, fx.distance_framebuffer, fx.distance_pipeline, distance_set);
+    half_pass(fx.image, fx.render_pass, fx.framebuffer, fx.depth_pipeline, depth_set);
+
+    if (!begin_target(s, target)) return;
+    ApplyConstants apply{};
+    apply.texel[0] = 1.0f / static_cast<float>(fx.width);
+    apply.texel[1] = 1.0f / static_cast<float>(fx.height);
+    apply.light[0] = 0.30f;  // pale, a little green: sunlight through sea water
+    apply.light[1] = 0.34f;
+    apply.light[2] = 0.27f;
+    vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, fx.apply_pipeline);
+    const VkRect2D full{{0, 0}, {s.target_width, s.target_height}};
+    vkCmdSetScissor(s.command, 0u, 1u, &full);
+    vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, fx.apply_layout, 0u, 1u, &apply_set, 0u, nullptr);
+    vkCmdPushConstants(s.command, fx.apply_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof apply, &apply);
+    vkCmdDraw(s.command, 3u, 1u, 0u, 0u);
+}
+
 void save_window_shot(const Presenter &p, const void *pixels, const char *path) {
     const bool bgra = p.format == VK_FORMAT_B8G8R8A8_UNORM || p.format == VK_FORMAT_B8G8R8A8_SRGB;
     if (const std::string_view name = path; name.size() > 4u && name.substr(name.size() - 4u) == ".png") {
@@ -2497,6 +3059,10 @@ bool create_backend(VulkanState &s, std::string &error) {
         if (requested > 1u)
             std::cerr << "[vulkan] MSAA " << static_cast<std::uint32_t>(s.samples) << "x (asked for " << requested
                       << "x)\n";
+        VkFormatProperties depth_format{};
+        vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_D32_SFLOAT, &depth_format);
+        s.depth_sampleable = (device_properties.limits.sampledImageDepthSampleCounts & s.samples) != 0u &&
+                             (depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0u;
     }
     VkDeviceCreateInfo device_info{};
     device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -2863,9 +3429,16 @@ void ge_gpu_backend_record_draw(const GeGpuDrawDescriptor &draw) noexcept {
     }
 }
 
-void ge_gpu_backend_observe_camera(const std::array<float, 12> &, const std::array<float, 16> &,
+void ge_gpu_backend_observe_camera(const std::array<float, 12> &view, const std::array<float, 16> &projection,
                                    const std::array<float, 6> &, const std::array<float, 3> &,
-                                   const GeGpuDrawDescriptor &, std::uint32_t) noexcept {}
+                                   const GeGpuDrawDescriptor &, std::uint32_t) noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (s.camera_epoch == s.frame_epoch || projection[11] == 0.0f) return;
+    s.camera_view = view;
+    s.camera_projection = projection;
+    s.camera_epoch = s.frame_epoch;
+}
 
 bool ge_gpu_backend_stage_vertices(const GeGpuDrawDescriptor &, std::span<const GeGpuVertex> vertices) noexcept {
     VulkanState &s = state();
@@ -3309,6 +3882,14 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
     bool touched_display = false;
     std::uint32_t executed = 0u;
     std::uint32_t uniform_slot = 0u;
+    // Ambient occlusion and light rays: once, on the shown target, when its 3D
+    // world is drawn and its HUD (flat, or orthographic) begins.
+    const PostProcessConfiguration &depth_settings = post_process_effective();
+    // Not in split screen yet: one pass per view would be needed (each with its own camera).
+    const bool depth_effects = depth_settings.enabled && s.depth_sampleable && s.split_view == 0u &&
+                               (depth_settings.ambient_occlusion > 0 || depth_settings.light_rays > 0);
+    bool depth_effects_done = false;
+    DepthCamera depth_camera{};
     for (const Batch &batch : s.batches) {
         if (uniform_slot >= kMaxDraws) break;
         Target *target = find_target(s, batch.draw.framebuffer_address);
@@ -3318,6 +3899,14 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
         }
         if (target == nullptr || !begin_target(s, *target)) continue;
         if (target->address == s.display_framebuffer) touched_display = true;
+        if (depth_effects && !depth_effects_done && target->address == s.display_framebuffer) {
+            if (perspective_draw(batch) && batch.draw.depth_write_enabled) {
+                if (const DepthCamera camera = depth_camera_of(batch); camera.valid) depth_camera = camera;
+            } else if (depth_camera.valid && (batch.draw.through || (batch.hardware_transform && !perspective_draw(batch)))) {
+                apply_depth_effects(s, *target, slot, depth_camera, depth_settings);
+                depth_effects_done = true;
+            }
+        }
         const bool strip = batch.hardware_transform && batch.transform.primitive == 4u;
         const bool cull = batch.hardware_transform && batch.transform.cull_enabled;
         const bool ccw = cull && batch.transform.accept_counter_clockwise;
@@ -3488,6 +4077,11 @@ bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {
                 break;
             }
         }
+    }
+    // A frame with no HUD: the effects go over the finished 3D picture.
+    if (depth_effects && !depth_effects_done && depth_camera.valid) {
+        if (Target *shown = find_target(s, s.display_framebuffer); shown != nullptr && begin_target(s, *shown))
+            apply_depth_effects(s, *shown, slot, depth_camera, depth_settings);
     }
     end_pass(s);
     Target *display = find_target(s, s.display_framebuffer);

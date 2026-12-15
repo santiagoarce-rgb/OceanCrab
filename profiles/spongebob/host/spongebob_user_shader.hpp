@@ -46,6 +46,10 @@ void user_shader_report(const std::string &error);
 [[nodiscard]] std::string user_shader_status(bool &failed);
 void user_shader_reload();
 
+// A whole GLSL fragment shader (with its own #version) to SPIR-V, for the
+// presenter's run-time shaders too (the depth effects).
+[[nodiscard]] bool compile_glsl_fragment(const std::string &source, std::vector<std::uint32_t> &spirv, std::string &log);
+
 // The F1 menu part (inside Settings > Graphics).
 void user_shader_editor();
 

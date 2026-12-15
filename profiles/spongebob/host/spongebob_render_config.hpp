@@ -180,6 +180,8 @@ struct PostProcessConfiguration {
     std::uint32_t tint_color{0x8A0000u};  // RRGGBB
     std::int32_t warp{0};              // 0-100: the picture wobbles
     std::int32_t pulse{0};             // 0-100: the corners darken with a heartbeat
+    std::int32_t ambient_occlusion{0}; // 0-100: corners and contacts darken (from the depth buffer)
+    std::int32_t light_rays{0};        // 0-100: shafts of light from the surface, blocked by the scenery
     std::string shader;                // a file in the shader folder (spongebob_user_shader.hpp), "" = none
     std::array<std::int32_t, 4> shader_params{50, 50, 50, 50};  // 0-100, oc.params in the shader
 };

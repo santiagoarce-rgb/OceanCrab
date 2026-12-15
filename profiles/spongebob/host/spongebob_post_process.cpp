@@ -39,7 +39,17 @@ constexpr std::array kFields{
     Field{"Tint", "Tint", &PostProcessConfiguration::tint, 0, 100, "Washes the picture in the tint color."},
     Field{"Warp", "Warp", &PostProcessConfiguration::warp, 0, 100, "The picture wobbles, as if under water or in a fever."},
     Field{"Pulse", "Heartbeat", &PostProcessConfiguration::pulse, 0, 100, "The corners darken with a heartbeat."},
+    Field{"AmbientOcclusion", "Ambient occlusion", &PostProcessConfiguration::ambient_occlusion, 0, 100,
+          "Shade in corners, under ledges and where things touch, worked out from the depth of each pixel.\n"
+          "Drawn under the HUD."},
+    Field{"LightRays", "Light rays", &PostProcessConfiguration::light_rays, 0, 100,
+          "Shafts of sunlight from the surface; rocks and buildings cast them aside."},
 };
+
+// Drawn inside the frame (before the HUD), not by the post-processing passes.
+bool in_frame_effect(std::int32_t PostProcessConfiguration::*field) {
+    return field == &PostProcessConfiguration::ambient_occlusion || field == &PostProcessConfiguration::light_rays;
+}
 
 std::string lowercase(std::string text) {
     for (char &c : text) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
@@ -121,9 +131,12 @@ bool preset_row(const char *label, bool scary, PostProcessConfiguration &post, b
             // A look leaves the custom shader alone.
             const std::string shader = post.shader;
             const auto params = post.shader_params;
+            const std::int32_t occlusion = post.ambient_occlusion, rays = post.light_rays;
             post = preset.settings;
             post.shader = shader;
             post.shader_params = params;
+            post.ambient_occlusion = occlusion;
+            post.light_rays = rays;
             if (save) post_process_save(post);
             changed = true;
         }
@@ -171,7 +184,8 @@ bool post_process_active(const PostProcessConfiguration &post) noexcept {
     if (post.fxaa) return true;
     const PostProcessConfiguration neutral{};
     for (const Field &field : kFields)
-        if (field.value != &PostProcessConfiguration::bloom_threshold && post.*field.value != neutral.*field.value)
+        if (field.value != &PostProcessConfiguration::bloom_threshold && !in_frame_effect(field.value) &&
+            post.*field.value != neutral.*field.value)
             return true;
     return false;
 }

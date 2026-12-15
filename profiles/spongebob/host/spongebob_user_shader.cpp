@@ -231,15 +231,21 @@ State &state() {
 }
 
 bool compile(const std::string &file_text, std::vector<std::uint32_t> &spirv, std::string &log) {
-    static const bool initialized = glslang::InitializeProcess();
-    (void)initialized;
     std::string code = file_text;
     // The preamble already says #version: keep the line, as a comment, so line numbers hold.
     if (code.rfind("#version", 0u) == 0u) code.insert(0u, "// ");
     static const std::regex has_main(R"(void\s+main\s*\()");
     if (code.find("mainImage") != std::string::npos && !std::regex_search(code, has_main)) code += kShadertoyMain;
-    const std::string source = std::string(kPreamble) + code;
+    return compile_glsl_fragment(std::string(kPreamble) + code, spirv, log);
+}
 
+}  // namespace
+
+bool compile_glsl_fragment(const std::string &source, std::vector<std::uint32_t> &spirv, std::string &log) {
+    static std::mutex mutex;  // glslang's process state is shared
+    std::lock_guard lock(mutex);
+    static const bool initialized = glslang::InitializeProcess();
+    (void)initialized;
     glslang::TShader shader(EShLangFragment);
     const char *text = source.c_str();
     shader.setStrings(&text, 1);
@@ -261,6 +267,8 @@ bool compile(const std::string &file_text, std::vector<std::uint32_t> &spirv, st
     glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), spirv);
     return !spirv.empty();
 }
+
+namespace {
 
 // glslang's "ERROR: 0:12: ..." as "line 12: ...", without its closing summary.
 std::string tidy_log(const std::string &log) {
