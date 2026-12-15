@@ -1330,3 +1330,25 @@ cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para repr
   - `[io]` ahora imprime siempre las aperturas y `getstat` fallidos (así se encontró todo lo anterior).
   - `CLayerDebug` (sin crear en ningún lado que se haya encontrado) usa `Arial_8.fnt` (está en `fonts.pkg`) y `"sl01"`
     por defecto: probablemente un selector de niveles de desarrollo.
+
+## 2026-12-15 (2) — minijuegos en el selector y más contenido sin usar
+- **Modos del juego** (fábrica `0x08888260`, tabla de saltos `0x08A50ED4` indexada por el id): 1 `CModeCredits`,
+  2 `CModeMainMenu`, 5 `Mini::CModeOptions` (el menú *Mini Games*: Single vs CPU / Host / Join), 7 `CModeMainGame`,
+  19 `CModeSummary`, 30 `CLayerMovie`; el resto cae en el caso por defecto. Cada minijuego lo arranca `0x088A48D0`
+  (`a0+0x2C`: 0 `CModeCheckPlease`, 1 `CModeCollideConcher`, 2 `CModeWarPieces`; `a0+0x30 == 1` es la rama de red).
+- **F1 › Game › Level select › Mini games**: `level_load` con `mode+0x358 = 5` en vez de 7 (no toca la sesión). Probado
+  en headless desde el hub: menú, lista de los tres, selección de personaje y un partido de Check Please! con goles.
+  Deshabilitado en co-op (el J2 es del juego principal).
+- **Incoming!! (`warnp.pkg`) guarda su prototipo**: `test_terrain.mnf` (ningún código lo nombra) = una malla con
+  `test.rtf` (terreno gris de 1024×512, CLUT8 swizzled con paleta 565 y magenta `0xF81F` de transparencia, guardado de
+  cabeza) y dos jugadores **de hockey** (`hockey_red_001`/`hockey_blue_001`, clase `Animated`, en (∓2, −8)) en lugar de
+  los personajes: Incoming!! empezó reciclando los modelos de Check Please!. También `sticker_test.bmp`, `test_l/r.rtf`
+  y `warnp_csel.mnf`. Los terrenos de verdad son BMP (`ter_ext_h01.bmp`…, máscaras destructibles, magenta = vacío).
+  Formato `.rtf`: u32 tamaño de datos, u16 ancho, alto, u16 ?, u16 0, u8 0, u8 bytes por color de paleta (2/4),
+  u16 número de paletas/colores, paleta, índices swizzled (bloques de 16 B × 8 filas).
+- **`bmpnts.pkg`**: solo diseños de menú (`bp_chsel/bp_gsum/bp_hud/bp_psum.csa`) de un minijuego "bp" con selección
+  de personaje (incluye Gary y Larry), HUD y resumen; sus texturas (`bp_hud.rtf`…) no están en ningún paquete. Nadie lo
+  carga: un cuarto minijuego cortado o un nombre viejo de otro. `companim.pkg` es una versión vieja de la UI de
+  Check Please! y `plankboss.pkg` una del jefe de Patrick (el juego usa `plankbos.pkg`).
+- `strmenus` trae textos de una versión vieja de Collide & Conch-er con medusas (`MG_PINK/BLUE_INFO`, baches, conos,
+  concha, invulnerabilidad) que el EBOOT no nombra (sin confirmar: pueden armarse por nombre).
