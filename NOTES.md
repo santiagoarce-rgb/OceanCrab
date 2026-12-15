@@ -1244,3 +1244,14 @@ recibe daño". Pidió además un **reiniciar cámara** para cuando un evento del
   `PSPRECOMP_CHEAT_EVENT` para probar. Probado con host + invitado en 127.0.0.1: los mismos `[cheats]`/`[camera] reset` en
   los dos logs y 48 checksums idénticos. Ojo: teletransportar al J1 junto al J2 en el hub puede abrir un diálogo (el mundo se
   congela hasta cerrarlo, en las dos PCs igual). Turbo, vuelo y teletransporte de Developer siguen solo locales.
+
+## 2026-12-14 — crash de la cámara en sbb1 (co-op online, pantalla dividida)
+
+`game.log` del usuario: `Guest memory access ... at 0x00000054`, `guest_pc=0x08807DE8`, desde `CCameraStory::vfunc_02`, en
+sbb1 con el J2 puppet. El objeto es el nodo de objetivo de la cámara (`CCameraStory+0x80`, `CCameraNodeMajor`): en modo 3
+(`+0x28` del nodo = cámara `+0xA8`, lo elige `CCameraNodeMajor::vfunc_03` 0x08807F3C) sigue al nodo del ojo a través del
+puntero `+0x6C` (= cámara `+0xEC`; 0x08807C4C guarda ahí `cámara+0x04`); 0x08807CE4 lo lee y, al terminar el movimiento
+(`+0x2C` ≥ `+0x30`), copia meta → actual y pone a 0 el modo **y** el puntero. La pantalla dividida intercambiaba el modo por
+vista pero no el puntero (`kCameraNotState` lo tenía como "puntero a sí misma"): la vista que terminaba primero lo borraba y la
+otra seguía en modo 3 con puntero nulo. Arreglo: `+0xEC` pasa a ser estado de la vista (siempre apunta dentro de la misma
+cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para reproducirlo en headless.

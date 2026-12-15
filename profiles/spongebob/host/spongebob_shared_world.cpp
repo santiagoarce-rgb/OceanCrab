@@ -118,15 +118,21 @@ constexpr std::uint32_t kReturnTrampoline = 0x08B6F310u;
 // Split screen: CCameraStory (0x210 bytes, ctor 0x0880B848) takes turns. One
 // update draws player 1's view, the next player 2's, each from its own saved
 // state. These words are not view state and are never swapped: the vtables of
-// its embedded nodes (+0x04 +0x3C +0x80 +0xB8 +0xFC +0x118), a pointer to
-// itself (+0xEC), the scene camera it commits to (+0x17C), +0x180, the entity
-// it follows (+0x184) and a reference-counted pointer (+0x1DC).
+// its embedded nodes (+0x04 +0x3C +0x80 +0xB8 +0xFC +0x118), the scene camera
+// it commits to (+0x17C), +0x180, the entity it follows (+0x184) and a
+// reference-counted pointer (+0x1DC).
+// +0xEC IS view state: the target node (+0x80) in mode 3 (its +0x28, i.e.
+// +0xA8) follows the eye node through it (0x08807C4C stores camera+0x04 there,
+// 0x08807CE4 reads it and clears both when the move ends). Kept out of the swap,
+// one view ending the move left the other in mode 3 with a null pointer: crash
+// at 0x08807DE8 reading 0x54 (sbb1, online co-op, 2026-12-14). It only ever
+// points into this same camera, so swapping it is safe.
 constexpr std::uint32_t kCameraSize = 0x210u;
 // 0 while it follows the player; 4 during a conversation (its own scripted
 // shots). Anything else: one whole view, the game's.
 constexpr std::uint32_t kCameraMode = 0x188u;
-constexpr std::array<std::uint32_t, 12> kCameraNotState = {0x000u, 0x004u, 0x03Cu, 0x080u, 0x0B8u, 0x0ECu,
-                                                           0x0FCu, 0x118u, 0x17Cu, 0x180u, 0x184u, 0x1DCu};
+constexpr std::array<std::uint32_t, 11> kCameraNotState = {0x000u, 0x004u, 0x03Cu, 0x080u, 0x0B8u, 0x0FCu,
+                                                           0x118u, 0x17Cu, 0x180u, 0x184u, 0x1DCu};
 struct Split {
     bool enabled{};
     std::uint32_t own_view{};  // online: the view this computer shows (coop_own_view)
