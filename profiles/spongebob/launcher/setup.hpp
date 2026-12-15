@@ -62,4 +62,8 @@ bool find_executable(const Locations &where);
 // Runs the game and waits for it. False if it failed.
 bool play(const Locations &where);
 
+// The launcher's own settings, <data>/launcher.ini ("Key = value" lines).
+std::string launcher_setting(const Locations &where, const std::string &key, const std::string &fallback = "");
+void set_launcher_setting(const Locations &where, const std::string &key, const std::string &value);
+
 }  // namespace oceancrab

@@ -408,4 +408,44 @@ bool play(const Locations &where) {
     return code == 0 || code == 4;  // 4: the window was closed
 }
 
+std::string launcher_setting(const Locations &where, const std::string &key, const std::string &fallback) {
+    std::ifstream in(where.data / "launcher.ini");
+    for (std::string line; std::getline(in, line);) {
+        const std::size_t equals = line.find('=');
+        if (equals == std::string::npos || line.starts_with(";")) continue;
+        std::string name = line.substr(0, equals);
+        name.erase(name.find_last_not_of(" \t") + 1u);
+        if (name != key) continue;
+        std::string value = line.substr(equals + 1u);
+        value.erase(0, value.find_first_not_of(" \t"));
+        value.erase(value.find_last_not_of(" \t\r") + 1u);
+        return value;
+    }
+    return fallback;
+}
+
+void set_launcher_setting(const Locations &where, const std::string &key, const std::string &value) {
+    std::vector<std::string> lines;
+    bool replaced = false;
+    {
+        std::ifstream in(where.data / "launcher.ini");
+        for (std::string line; std::getline(in, line);) {
+            const std::size_t equals = line.find('=');
+            std::string name = equals == std::string::npos ? std::string{} : line.substr(0, equals);
+            name.erase(name.find_last_not_of(" \t") + 1u);
+            if (!line.starts_with(";") && name == key) {
+                line = key + " = " + value;
+                replaced = true;
+            }
+            lines.push_back(line);
+        }
+    }
+    if (lines.empty()) lines.emplace_back("; Ocean Crab's launcher");
+    if (!replaced) lines.push_back(key + " = " + value);
+    std::error_code ignored;
+    fs::create_directories(where.data, ignored);
+    std::ofstream out(where.data / "launcher.ini", std::ios::trunc);
+    for (const std::string &line : lines) out << line << "\n";
+}
+
 }  // namespace oceancrab

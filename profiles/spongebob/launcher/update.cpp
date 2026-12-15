@@ -358,18 +358,10 @@ void start_updated(const fs::path &package) {
         fail("Could not start " + program.string() + ". Start it yourself.");
 }
 
-bool check_updates_at_start(const Locations &where) {
-    std::ifstream in(where.data / "launcher.ini");
-    for (std::string line; std::getline(in, line);)
-        if (line.starts_with("CheckForUpdates")) return line.find("true") != std::string::npos;
-    return false;
-}
+bool check_updates_at_start(const Locations &where) { return launcher_setting(where, "CheckForUpdates") == "true"; }
 
 void set_check_updates_at_start(const Locations &where, bool check) {
-    std::error_code ignored;
-    fs::create_directories(where.data, ignored);
-    std::ofstream(where.data / "launcher.ini", std::ios::trunc)
-        << "; Ocean Crab's launcher\nCheckForUpdates = " << (check ? "true" : "false") << "\n";
+    set_launcher_setting(where, "CheckForUpdates", check ? "true" : "false");
 }
 
 }  // namespace oceancrab
