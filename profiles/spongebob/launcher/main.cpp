@@ -197,6 +197,10 @@ private:
     // The model viewer (models.hpp): every mesh on the disc.
     void model_viewer();
     void show_model(const ModelEntry &entry, std::size_t package = 0u);
+    void models_tab();
+    void levels_tab();
+    void show_level(const LevelEntry &level);
+    void view_canvas(const Model &model, ModelView &view);
     [[nodiscard]] fs::path psp_game() const { return where_.game() / "PSP_GAME"; }
     SDL_Texture *texture_of(const Image &image);
 
@@ -261,6 +265,17 @@ private:
     int model_texture_size_[2]{};
     std::vector<std::uint8_t> model_pixels_;
     bool model_dirty_{true};
+    // The levels tab.
+    struct LevelLoad {
+        std::optional<Model> model;
+        std::string error;
+    };
+    bool levels_tab_{}, open_levels_tab_{};
+    std::string level_name_, level_error_;
+    std::optional<Model> level_;
+    std::future<LevelLoad> level_loading_;
+    ModelView level_view_;
+    bool level_textured_{true}, level_lighting_{true};
 };
 
 bool Window::open() {
@@ -762,8 +777,8 @@ void Window::show_model(const ModelEntry &entry, std::size_t package) {
     model_dirty_ = true;
 }
 
-// Every model on the disc: a list on the left, the model on the right (drag to
-// turn it, right-drag to move it, wheel to zoom).
+// The models and levels on the disc: a list on the left, the picked one on the
+// right (drag to turn it, right-drag to move it, wheel to zoom).
 void Window::model_viewer() {
     if (models_ == nullptr) models_ = std::make_unique<ModelLibrary>(psp_game() / "USRDIR" / "pkg", where_.eboot());
     const ImGuiViewport *view = ImGui::GetMainViewport();
@@ -772,7 +787,27 @@ void Window::model_viewer() {
     ImGui::Begin("Models", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) models_open_ = false;
     ImGui::SameLine();
-    ImGui::TextUnformatted("Models");
+    if (ImGui::BeginTabBar("viewer")) {
+        if (ImGui::BeginTabItem("Models", nullptr, open_levels_tab_ ? 0 : ImGuiTabItemFlags_None)) {
+            if (levels_tab_) model_dirty_ = true;
+            levels_tab_ = false;
+            models_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Levels", nullptr, open_levels_tab_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
+            if (!levels_tab_) model_dirty_ = true;
+            levels_tab_ = true;
+            levels_tab();
+            ImGui::EndTabItem();
+        }
+        open_levels_tab_ = false;
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+void Window::models_tab() {
+    const ImGuiViewport *view = ImGui::GetMainViewport();
     const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
     ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
     if (!models_->ready()) {
@@ -863,7 +898,6 @@ void Window::model_viewer() {
             ImGui::SetItemTooltip("It is in %zu packages; each may hold another version of it.", entry->packages.size());
             if (!model_) {
                 ImGui::EndChild();
-                ImGui::End();
                 return;
             }
         } else {
@@ -879,48 +913,187 @@ void Window::model_viewer() {
             for (const std::string &name : model_->missing) missing += (missing.empty() ? "" : ", ") + name;
             ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "Not on the disc: %s", missing.c_str());
         }
-        const ImVec2 area = ImGui::GetContentRegionAvail();
-        const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
-        // Drag to turn, right-drag to move, wheel to zoom.
-        ImGui::InvisibleButton("canvas", {static_cast<float>(width), static_cast<float>(height)},
-                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-        const ImVec2 corner = ImGui::GetItemRectMin();
-        ImGuiIO &io = ImGui::GetIO();
-        if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-                model_view_.pan[0] -= io.MouseDelta.x / static_cast<float>(height) * 2.f / model_view_.zoom;
-                model_view_.pan[1] += io.MouseDelta.y / static_cast<float>(height) * 2.f / model_view_.zoom;
-            } else {
-                model_view_.yaw += io.MouseDelta.x * 0.01f;
-                model_view_.pitch = std::clamp(model_view_.pitch + io.MouseDelta.y * 0.01f, -1.55f, 1.55f);
-            }
-            model_dirty_ = true;
-        }
-        if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
-            model_view_.zoom = std::clamp(model_view_.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 40.f);
-            model_dirty_ = true;
-        }
-        if (model_texture_ == nullptr || model_texture_size_[0] != width || model_texture_size_[1] != height) {
-            if (model_texture_ != nullptr) SDL_DestroyTexture(model_texture_);
-            model_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, height);
-            model_texture_size_[0] = width, model_texture_size_[1] = height;
-            model_dirty_ = true;
-        }
-        if (model_dirty_ && model_texture_ != nullptr) {
-            render_model(*model_, model_view_, width, height, model_pixels_);
-            SDL_UpdateTexture(model_texture_, nullptr, model_pixels_.data(), width * 4);
-            model_dirty_ = false;
-        }
-        if (model_texture_ != nullptr)
-            ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
-                                                 {corner.x + width, corner.y + height});
+        view_canvas(*model_, model_view_);
     } else if (!model_error_.empty()) {
         ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", model_name_.c_str(), model_error_.c_str());
     } else {
         ImGui::TextDisabled("Choose a model. Orange ones: nothing on the disc names them.");
     }
     ImGui::EndChild();
-    ImGui::End();
+}
+
+// The picture of `model`, filling what is left of the window: drag to turn,
+// right-drag to move, wheel to zoom.
+void Window::view_canvas(const Model &model, ModelView &view) {
+    const ImVec2 area = ImGui::GetContentRegionAvail();
+    const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
+    // Drag to turn, right-drag to move, wheel to zoom.
+    ImGui::InvisibleButton("canvas", {static_cast<float>(width), static_cast<float>(height)},
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const ImVec2 corner = ImGui::GetItemRectMin();
+    ImGuiIO &io = ImGui::GetIO();
+    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            view.pan[0] -= io.MouseDelta.x / static_cast<float>(height) * 2.f / view.zoom;
+            view.pan[1] += io.MouseDelta.y / static_cast<float>(height) * 2.f / view.zoom;
+        } else {
+            view.yaw += io.MouseDelta.x * 0.01f;
+            view.pitch = std::clamp(view.pitch + io.MouseDelta.y * 0.01f, -1.55f, 1.55f);
+        }
+        model_dirty_ = true;
+    }
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
+        view.zoom = std::clamp(view.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 40.f);
+        model_dirty_ = true;
+    }
+    if (model_texture_ == nullptr || model_texture_size_[0] != width || model_texture_size_[1] != height) {
+        if (model_texture_ != nullptr) SDL_DestroyTexture(model_texture_);
+        model_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+        model_texture_size_[0] = width, model_texture_size_[1] = height;
+        model_dirty_ = true;
+    }
+    if (model_dirty_ && model_texture_ != nullptr) {
+        render_model(model, view, width, height, model_pixels_);
+        SDL_UpdateTexture(model_texture_, nullptr, model_pixels_.data(), width * 4);
+        model_dirty_ = false;
+    }
+    if (model_texture_ != nullptr)
+        ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
+                                             {corner.x + width, corner.y + height});
+}
+
+void Window::show_level(const LevelEntry &level) {
+    level_name_ = level.name;
+    level_error_.clear();
+    level_.reset();
+    const ModelLibrary *library = models_.get();
+    level_loading_ = std::async(std::launch::async, [library, level] {
+        LevelLoad result;
+        result.model = library->load_level(level, result.error);
+        return result;
+    });
+}
+
+// What the levels are, for the list.
+static const char *level_note(const std::string &name) {
+    static const std::pair<const char *, const char *> notes[] = {
+        {"hub", "SpongeBob's house (the hub)"},
+        {"sl01", "1. Fun times jellyfishing with Patrick"},
+        {"sl02", "2. Meeting Sandy Cheeks!"},
+        {"sl03", "3. Bikini Bottom"},
+        {"sbb1", "4. Pretending to be tuff with Patrick"},
+        {"sl04", "5. Becoming a FRY COOK!!!"},
+        {"sl05", "6. Santa! Santa!! SANTA!!!"},
+        {"sl06", "7. Meeting Mermaidman and Barnacleboy!"},
+        {"sbb2", "8. Squidward's first yummy Krabby Patty"},
+        {"sl07", "9. Rock Bottom"},
+        {"sl07 (sl07bms)", "Rock Bottom, beta scenery (unused)"},
+        {"sl08", "10. Kara-TAY with Sandy!"},
+        {"sl09", "11. Krusty Krab"},
+        {"sbb3", "12. Hey that's not your formula, Plankton!"},
+        {"st01", "Cut level: grass and bubbles"},
+        {"st01 (level1)", "Cut level: another build of st01"},
+        {"dkf1", "Cut level: kelp forest"},
+        {"dkf1 (level2)", "Cut level: another build of dkf1"},
+        {"dbb1", "Cut level: city streets"},
+        {"dbb1 (level3)", "Cut level: another build of dbb1"},
+        {"cnc_trk01 (test_tr1)", "Collide & Conch-er test track 1"},
+        {"cnc_trk02 (test_tr2)", "Collide & Conch-er test track 2"},
+        {"cnc_trk03 (test_tr3)", "Collide & Conch-er test track 3"},
+        {"rink (chkpls)", "Check Please! rink"},
+        {"menu_bkg (mm)", "The old main menu's scene"},
+        {"test_terrain (warnp)", "Incoming!!'s prototype terrain"},
+        {"warnp_ext01 (warnp)", "Incoming!!, outdoor map"},
+        {"warnp_int01 (warnp)", "Incoming!!, indoor map"},
+    };
+    for (const auto &[code, note] : notes)
+        if (name == code) return note;
+    return "";
+}
+
+void Window::levels_tab() {
+    if (level_loading_.valid() && level_loading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        LevelLoad result = level_loading_.get();
+        level_ = std::move(result.model);
+        level_error_ = result.error;
+        level_view_ = ModelView{};
+        level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true, level_view_.hidden = 1u << 4;
+        level_view_.textured = level_textured_, level_view_.lighting = level_lighting_;
+        model_dirty_ = true;
+    }
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    const float list_width = std::max(260 * scale_, view->Size.x * 0.26f);
+    ImGui::BeginChild("levels", {list_width, 0}, ImGuiChildFlags_Borders);
+    if (!models_->ready()) {
+        ImGui::TextDisabled("Reading the disc...");
+        ImGui::ProgressBar(models_->progress());
+    } else {
+        for (const LevelEntry &level : models_->levels()) {
+            const char *note = level_note(level.name);
+            const bool unused = std::strncmp(note, "Cut", 3) == 0 || std::strstr(note, "unused") != nullptr ||
+                                std::strstr(note, "test track") != nullptr || std::strstr(note, "old main") != nullptr ||
+                                std::strstr(note, "prototype") != nullptr;
+            if (unused) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
+            if (ImGui::Selectable(level.name.c_str(), level.name == level_name_, 0, {0, 0})) show_level(level);
+            if (unused) ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("%s%s%u scenery pieces (%s)%s%s", note, *note != '\0' ? "\n" : "", level.pieces,
+                                  level.scene_pkg.c_str(), level.entity_pkg.empty() ? "" : ", objects from ",
+                                  level.entity_pkg.c_str());
+            if (*note != '\0') {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", note);
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("level view", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (level_loading_.valid()) {
+        ImGui::TextDisabled("Building %s...", level_name_.c_str());
+    } else if (level_) {
+        bool changed = false;
+        const auto group = [&](const char *label, int bit) {
+            bool shown = ((level_view_.hidden >> bit) & 1u) == 0u;
+            if (ImGui::Checkbox(label, &shown)) {
+                level_view_.hidden ^= 1u << bit;
+                changed = true;
+            }
+            ImGui::SameLine();
+        };
+        group("Scenery", 0);
+        group("Objects", 1);
+        group("Enemies", 2);
+        group("Sky", 4);
+        group("Stand", 3);
+        ImGui::NewLine();
+        changed |= ImGui::Checkbox("Textures", &level_view_.textured);
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Light", &level_view_.lighting);
+        level_textured_ = level_view_.textured, level_lighting_ = level_view_.lighting;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150 * scale_);
+        changed |= ImGui::SliderFloat("##cut", &level_view_.cut, 0.05f, 1.f, level_view_.cut >= 1.f ? "Cut: off" : "Cut: %.2f");
+        ImGui::SetItemTooltip("Cut away the top: leaves out what is above that height, like a roof\nlifted off a model.");
+        ImGui::SameLine();
+        if (ImGui::Button("Reset view")) {
+            const ModelView kept = level_view_;
+            level_view_ = ModelView{};
+            level_view_.pitch = 0.75f, level_view_.zoom = 1.25f, level_view_.stand = true;
+            level_view_.hidden = kept.hidden, level_view_.textured = kept.textured, level_view_.lighting = kept.lighting;
+            changed = true;
+        }
+        if (changed) model_dirty_ = true;
+        ImGui::TextDisabled("%s   %zu scenery pieces, %zu objects, %zu enemies%s", level_name_.c_str(), level_->pieces,
+                            level_->objects, level_->enemies,
+                            level_->skipped != 0u ? (", " + std::to_string(level_->skipped) + " not drawn").c_str() : "");
+        view_canvas(*level_, level_view_);
+    } else if (!level_error_.empty()) {
+        ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", level_name_.c_str(), level_error_.c_str());
+    } else {
+        ImGui::TextWrapped("Choose a level: it is built from its scenery and every object its manifest places, "
+                           "on a stand. Orange ones were cut or are tests.");
+    }
+    ImGui::EndChild();
 }
 
 void Window::frame() {
@@ -1100,6 +1273,10 @@ int Window::run() {
     if (std::getenv("OCEANCRAB_SHOT_EBOOT_HELP") != nullptr) open_eboot_help_ = true;
     // OCEANCRAB_SHOT_MODEL=<name.msh>[,unnamed]: the model viewer, showing it once the disc is read.
     const char *shot_model = std::getenv("OCEANCRAB_SHOT_MODEL");
+    // OCEANCRAB_SHOT_LEVEL=<name>[@<cut>]: the levels tab, showing it.
+    const char *shot_level = std::getenv("OCEANCRAB_SHOT_LEVEL");
+    if (shot_level != nullptr) models_open_ = open_levels_tab_ = true;
+    bool shot_level_asked = false, shot_level_cut = false;
     if (shot_model != nullptr) {
         models_open_ = true;
         model_unnamed_only_ = std::strstr(shot_model, ",unnamed") != nullptr;
@@ -1119,6 +1296,17 @@ int Window::run() {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+        if (shot_level != nullptr && models_ != nullptr && models_->ready() && !shot_level_asked) {
+            shot_level_asked = true;
+            const std::string wanted(shot_level, std::strcspn(shot_level, "@"));
+            for (const LevelEntry &level : models_->levels())
+                if (level.name == wanted) show_level(level);
+        }
+        if (shot_level != nullptr && level_ && !shot_level_cut) {
+            shot_level_cut = true;
+            if (const char *at = std::strchr(shot_level, '@')) level_view_.cut = std::strtof(at + 1, nullptr);
+            model_dirty_ = true;
+        }
         if (shot_model != nullptr && models_ != nullptr && models_->ready() && model_name_.empty()) {
             const std::string wanted(shot_model, std::strcspn(shot_model, ","));
             for (const ModelEntry &entry : models_->entries())

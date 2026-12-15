@@ -3,6 +3,7 @@
 #include "spongebob_pkg.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -201,7 +202,11 @@ std::optional<Model> decode_model(const std::string &msh, std::string &error) {
         if (format == 5u) {
             std::uint16_t c = 0u;
             read(msh, at, v.u), read(msh, at + 4u, v.v), read(msh, at + 8u, c), read(msh, at + 10u, p);
+            // The game draws these with the GE's colour doubling: 8 is full brightness.
             v.colour = colour_4444(c);
+            std::uint32_t doubled = v.colour & 0xFF000000u;
+            for (int shift = 0; shift < 24; shift += 8) doubled |= std::min(255u, ((v.colour >> shift) & 255u) * 2u) << shift;
+            v.colour = doubled;
         } else if (format == 2u) {
             read(msh, at, v.u), read(msh, at + 4u, v.v), read(msh, at + 8u, v.colour), read(msh, at + 12u, p);
             if (v.colour == 0u) v.colour = 0xFFFFFFFFu;
@@ -254,6 +259,12 @@ void ModelLibrary::scan() {
     std::sort(packages.begin(), packages.end());
     std::map<std::string, std::vector<std::string>> meshes;
     std::unordered_set<std::string> words;
+    struct Scene {
+        std::string package, file;
+        std::uint32_t pieces;
+    };
+    std::vector<Scene> scenes;
+    std::set<std::pair<std::string, std::string>> manifests;  // (package, name)
     for (std::size_t i = 0u; i < packages.size() && !stop_; ++i) {
         progress_ = static_cast<float>(i) / static_cast<float>(packages.size());
         const std::string package = packages[i].filename().string();
@@ -262,6 +273,7 @@ void ModelLibrary::scan() {
             const std::string low = lower(name);
             const std::string extension = low.substr(low.rfind('.') + 1u);
             if (extension == "msh") meshes[low].push_back(package);
+            if (extension == "mnf") manifests.emplace(package, low);
             else if (extension == "rtf") textures_[low].push_back(package);
             else if (extension == "ent" || extension == "bms" || extension == "mnf" || extension == "lua" || extension == "ahf")
                 mentions = true;
@@ -272,10 +284,28 @@ void ModelLibrary::scan() {
             const std::string low = lower(file.name);
             const std::string extension = low.substr(low.rfind('.') + 1u);
             if (extension != "ent" && extension != "bms" && extension != "mnf" && extension != "lua" && extension != "ahf") continue;
-            if (const std::optional<std::string> bytes = spongebob::pkg_unpack(file)) collect_words(*bytes, words);
+            const std::optional<std::string> bytes = spongebob::pkg_unpack(file);
+            if (!bytes) continue;
+            collect_words(*bytes, words);
+            std::uint32_t pieces = 0u;
+            if (extension == "bms" && read(*bytes, 0x14u, pieces) && pieces > 0u && 0x18u + pieces * 0xB4u == bytes->size())
+                scenes.push_back(Scene{package, low, pieces});
         }
     }
     if (std::ifstream in{eboot_, std::ios::binary}) collect_words(std::string(std::istreambuf_iterator<char>(in), {}), words);
+    // Each scene with its level's manifest: the same package, or <level>.pkg.
+    for (const Scene &scene : scenes) {
+        std::string base = scene.file.substr(0u, scene.file.size() - 4u);
+        if (base.ends_with("_scene")) base.resize(base.size() - 6u);
+        LevelEntry level{base, scene.package, scene.file, "", base + ".mnf", scene.pieces};
+        for (const std::string &package : {scene.package, base + ".pkg"})
+            if (manifests.count({package, level.manifest}) != 0u && level.entity_pkg.empty()) level.entity_pkg = package;
+        if (scene.package != base + "_bms.pkg" && scene.package != base + ".pkg")
+            level.name += " (" + scene.package.substr(0u, scene.package.size() - 4u) + ")";
+        levels_.push_back(std::move(level));
+    }
+    std::sort(levels_.begin(), levels_.end(), [](const LevelEntry &a, const LevelEntry &b) { return a.name < b.name; });
+    meshes_ = meshes;
     for (auto &[name, where] : meshes) {
         const bool named = words.count(name) != 0u || words.count(name.substr(0u, name.size() - 4u)) != 0u;
         entries_.push_back(ModelEntry{name, std::move(where), named});
@@ -331,6 +361,244 @@ std::optional<Model> ModelLibrary::load(const ModelEntry &entry, std::size_t whi
     return std::nullopt;
 }
 
+namespace {
+
+// Packages read once per level, their files by (lower-case) name.
+class PackageCache {
+public:
+    explicit PackageCache(fs::path folder) : folder_(std::move(folder)) {}
+    std::optional<std::string> file(const std::string &package, const std::string &name) {
+        auto it = packages_.find(package);
+        if (it == packages_.end()) {
+            std::map<std::string, PkgFile> files;
+            for (PkgFile &file : spongebob::pkg_read(folder_ / package)) files.emplace(lower(file.name), std::move(file));
+            it = packages_.emplace(package, std::move(files)).first;
+        }
+        const auto found = it->second.find(name);
+        if (found == it->second.end()) return std::nullopt;
+        return spongebob::pkg_unpack(found->second);
+    }
+
+private:
+    fs::path folder_;
+    std::map<std::string, std::map<std::string, PkgFile>> packages_;
+};
+
+std::string field(const std::string &bytes, std::size_t at, std::size_t size) {
+    if (at >= bytes.size()) return {};
+    return lower(std::string(bytes.c_str() + at, ::strnlen(bytes.c_str() + at, std::min(size, bytes.size() - at))));
+}
+
+}  // namespace
+
+std::optional<Model> ModelLibrary::load_level(const LevelEntry &level, std::string &error) const {
+    PackageCache cache(folder_);
+    const std::optional<std::string> scene = cache.file(level.scene_pkg, level.scene_file);
+    if (!scene) {
+        error = "the scene is not on the disc";
+        return std::nullopt;
+    }
+    Model out;
+    out.package = level.scene_pkg;
+    std::map<std::string, int> texture_index;            // name -> out.textures
+    std::map<std::string, std::optional<Model>> decoded;  // "package/name" -> mesh
+    // A mesh: from the first of `packages` that has it, then from anywhere.
+    const auto mesh = [&](const std::string &name, std::initializer_list<std::string> packages) -> const Model * {
+        std::vector<std::string> order(packages);
+        if (const auto known = meshes_.find(name); known != meshes_.end())
+            order.insert(order.end(), known->second.begin(), known->second.end());
+        for (const std::string &package : order) {
+            const std::string key = package + "/" + name;
+            if (const auto done = decoded.find(key); done != decoded.end()) {
+                if (done->second) return &*done->second;
+                continue;
+            }
+            const std::optional<std::string> bytes = cache.file(package, name);
+            if (!bytes) {
+                decoded[key] = std::nullopt;
+                continue;
+            }
+            std::string ignored;
+            std::optional<Model> model = decode_model(*bytes, ignored);
+            if (model) {
+                model->package = package;
+                for (std::string &texture : model->texture_names) {
+                    if (texture.empty() || texture_index.count(texture) != 0u) continue;
+                    std::optional<std::string> rtf = cache.file(package, texture);
+                    if (!rtf)
+                        if (const auto other = textures_.find(texture); other != textures_.end())
+                            rtf = cache.file(other->second.front(), texture);
+                    std::optional<ModelTexture> decoded_texture = rtf ? decode_texture(*rtf) : std::nullopt;
+                    texture_index[texture] = decoded_texture ? static_cast<int>(out.textures.size()) : -1;
+                    if (decoded_texture) out.textures.push_back(std::move(*decoded_texture));
+                }
+            }
+            auto &slot = decoded[key] = std::move(model);
+            return slot ? &*slot : nullptr;
+        }
+        return nullptr;
+    };
+    struct Item {
+        std::size_t first_vertex, end_vertex, first_strip, end_strip;
+    };
+    std::vector<Item> items;
+    // Puts `model` in the level: scaled, turned (z, then x, then y) and moved.
+    const auto place = [&](const Model &model, const float position[3], const float rotation[3], const float scale[3], int group) {
+        items.push_back({out.vertices.size(), out.vertices.size() + model.vertices.size(), out.strips.size(),
+                         out.strips.size() + model.strips.size()});
+        const float cx = std::cos(rotation[0]), sx = std::sin(rotation[0]), cy = std::cos(rotation[1]), sy = std::sin(rotation[1]),
+                    cz = std::cos(rotation[2]), sz = std::sin(rotation[2]);
+        const std::uint32_t base = static_cast<std::uint32_t>(out.vertices.size());
+        for (Model::Vertex v : model.vertices) {
+            float x = v.x * scale[0], y = v.y * scale[1], z = v.z * scale[2];
+            float t = x * cz - y * sz;
+            y = x * sz + y * cz, x = t;
+            t = y * cx - z * sx;
+            z = y * sx + z * cx, y = t;
+            t = x * cy + z * sy;
+            z = -x * sy + z * cy, x = t;
+            v.x = x + position[0], v.y = y + position[1], v.z = z + position[2];
+            out.vertices.push_back(v);
+        }
+        for (const Model::Strip &strip : model.strips) {
+            const std::string &name = strip.texture >= 0 && strip.texture < static_cast<int>(model.texture_names.size())
+                                          ? model.texture_names[strip.texture]
+                                          : std::string{};
+            const auto texture = texture_index.find(name);
+            out.strips.push_back({base + strip.first, strip.count, texture != texture_index.end() ? texture->second : -1, group});
+        }
+    };
+    const float none[3]{0.f, 0.f, 0.f}, one[3]{1.f, 1.f, 1.f};
+    for (std::uint32_t i = 0u; i < level.pieces; ++i) {
+        const std::size_t at = 0x18u + i * 0xB4u;
+        float position[3]{};
+        read(*scene, at + 8u, position);
+        const std::string name = field(*scene, at + 0x6Cu, 0x20u);
+        const Model *piece = name.empty() ? nullptr : mesh(name, {level.scene_pkg});
+        if (piece == nullptr) {
+            ++out.skipped;
+            continue;
+        }
+        place(*piece, position, none, one, 0);
+        ++out.pieces;
+    }
+    if (!level.entity_pkg.empty())
+        if (const std::optional<std::string> manifest = cache.file(level.entity_pkg, level.manifest)) {
+            std::string line;
+            for (std::size_t i = 0u; i <= manifest->size(); ++i) {
+                const char c = i < manifest->size() ? (*manifest)[i] : '\n';
+                if (c != '\n' && c != '\r') {
+                    line.push_back(c);
+                    continue;
+                }
+                const std::string name = lower(line);
+                line.clear();
+                if (!name.ends_with(".ent")) continue;
+                const std::optional<std::string> entity = cache.file(level.entity_pkg, name);
+                if (!entity || entity->size() < 0xA4u) continue;
+                float position[3]{}, rotation[3]{}, scale[3]{};
+                read(*entity, 8u, position), read(*entity, 0x14u, rotation), read(*entity, 0x20u, scale);
+                const std::string kind = field(*entity, 0x2Cu, 0x20u);
+                std::string file = field(*entity, 0x84u, 0x20u);
+                if (file.ends_with(".ahf")) file = file.substr(0u, file.size() - 4u) + ".msh";
+                if (!file.ends_with(".msh") || kind == "spawnpoint" || kind.starts_with("trigger")) continue;
+                const Model *object = mesh(file, {level.entity_pkg, "lvlcmn.pkg", "common.pkg"});
+                if (object == nullptr) {
+                    ++out.skipped;
+                    continue;
+                }
+                const bool enemy = kind.find("enemy") != std::string::npos || kind.find("boss") != std::string::npos;
+                place(*object, position, rotation, scale, enemy ? 2 : 1);
+                ++(enemy ? out.enemies : out.objects);
+            }
+        }
+    if (out.vertices.empty()) {
+        error = "nothing in this scene could be drawn";
+        return std::nullopt;
+    }
+    // Sky domes hide the level: a tall, round piece whose box holds the centre
+    // of at least half of the others goes in group 4 (not drawn by default).
+    struct Box {
+        float min[3], max[3];
+    };
+    std::vector<Box> boxes;
+    for (const Item &item : items) {
+        Box box{{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
+        for (std::size_t k = item.first_vertex; k < item.end_vertex; ++k) {
+            const float p[3]{out.vertices[k].x, out.vertices[k].y, out.vertices[k].z};
+            for (int a = 0; a < 3; ++a) box.min[a] = std::min(box.min[a], p[a]), box.max[a] = std::max(box.max[a], p[a]);
+        }
+        boxes.push_back(box);
+    }
+    for (std::size_t i = 0u; i < items.size(); ++i) {
+        const Box &box = boxes[i];
+        const float wide = std::max(box.max[0] - box.min[0], box.max[2] - box.min[2]), tall = box.max[1] - box.min[1];
+        if (items.size() < 4u || tall < wide * 0.4f) continue;
+        std::size_t inside = 0u;
+        for (std::size_t j = 0u; j < items.size(); ++j) {
+            if (j == i) continue;
+            bool in = true;
+            for (int a = 0; a < 3; ++a) {
+                const float centre = (boxes[j].min[a] + boxes[j].max[a]) * 0.5f;
+                in = in && centre >= box.min[a] && centre <= box.max[a];
+            }
+            inside += in ? 1u : 0u;
+        }
+        if (inside * 2u >= items.size() - 1u)
+            for (std::size_t k = items[i].first_strip; k < items[i].end_strip; ++k) out.strips[k].group = 4;
+    }
+    // The stand and the camera fit the scenery (objects can sit far away), and
+    // not the odd piece left far from the rest: pieces whose centre is well
+    // outside the middle 90% of the others are left out of the frame.
+    std::vector<std::size_t> scenery;
+    for (std::size_t i = 0u; i < items.size(); ++i)
+        if (items[i].first_strip != items[i].end_strip && out.strips[items[i].first_strip].group == 0) scenery.push_back(i);
+    float low[3], high[3];
+    for (int a = 0; a < 3; ++a) {
+        std::vector<float> centres;
+        for (const std::size_t i : scenery) centres.push_back((boxes[i].min[a] + boxes[i].max[a]) * 0.5f);
+        if (centres.empty()) {
+            low[a] = -1e30f, high[a] = 1e30f;
+            continue;
+        }
+        std::sort(centres.begin(), centres.end());
+        const float p5 = centres[centres.size() * 5u / 100u], p95 = centres[std::min(centres.size() - 1u, centres.size() * 95u / 100u)];
+        const float pad = std::max((p95 - p5) * 0.5f, 1.f);
+        low[a] = p5 - pad, high[a] = p95 + pad;
+    }
+    for (int a = 0; a < 3; ++a) out.min[a] = 1e30f, out.max[a] = -1e30f;
+    for (const std::size_t i : scenery) {
+        bool near = true;
+        for (int a = 0; a < 3; ++a) {
+            const float centre = (boxes[i].min[a] + boxes[i].max[a]) * 0.5f;
+            near = near && centre >= low[a] && centre <= high[a];
+        }
+        if (!near) continue;
+        for (int a = 0; a < 3; ++a) out.min[a] = std::min(out.min[a], boxes[i].min[a]), out.max[a] = std::max(out.max[a], boxes[i].max[a]);
+    }
+    if (out.min[0] > out.max[0])  // no scenery: everything
+        for (const Box &box : boxes)
+            for (int a = 0; a < 3; ++a) out.min[a] = std::min(out.min[a], box.min[a]), out.max[a] = std::max(out.max[a], box.max[a]);
+    // The stand: a wooden block under it, a little wider than the level.
+    const float margin = std::max(out.max[0] - out.min[0], out.max[2] - out.min[2]) * 0.04f;
+    const float x0 = out.min[0] - margin, x1 = out.max[0] + margin, z0 = out.min[2] - margin, z1 = out.max[2] + margin;
+    const float top = out.min[1] - margin * 0.1f, bottom = top - margin * 0.8f;
+    const auto quad = [&](std::array<std::array<float, 3>, 4> corners, std::uint32_t colour) {
+        const std::uint32_t base = static_cast<std::uint32_t>(out.vertices.size());
+        for (const int k : {0, 1, 3, 2})
+            out.vertices.push_back({corners[k][0], corners[k][1], corners[k][2], 0.f, 0.f, colour});
+        out.strips.push_back({base, 4u, -1, 3});
+    };
+    const std::uint32_t wood = 0xFF2A4A6Eu, side = 0xFF1D3550u;  // RGBA, R low: brown
+    quad({{{x0, top, z0}, {x1, top, z0}, {x1, top, z1}, {x0, top, z1}}}, wood);
+    quad({{{x0, bottom, z0}, {x1, bottom, z0}, {x1, top, z0}, {x0, top, z0}}}, side);
+    quad({{{x1, bottom, z1}, {x0, bottom, z1}, {x0, top, z1}, {x1, top, z1}}}, side);
+    quad({{{x0, bottom, z1}, {x0, bottom, z0}, {x0, top, z0}, {x0, top, z1}}}, side);
+    quad({{{x1, bottom, z0}, {x1, bottom, z1}, {x1, top, z1}, {x1, top, z0}}}, side);
+    out.min[1] = bottom;
+    return out;
+}
+
 // A z-buffered rasterizer: perspective, texture (nearest, wrapping, alpha
 // tested), vertex colour and one light from the camera.
 void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba) {
@@ -340,8 +608,13 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
         for (int x = 0; x < width; ++x) {
             std::uint8_t *p = &rgba[(static_cast<std::size_t>(y) * width + x) * 4u];
             const float t = static_cast<float>(y) / static_cast<float>(height);
-            p[0] = static_cast<std::uint8_t>(34 + 20 * t), p[1] = static_cast<std::uint8_t>(44 + 30 * t);
-            p[2] = static_cast<std::uint8_t>(70 + 40 * t), p[3] = 255;
+            if (view.stand) {  // a light studio backdrop
+                p[0] = static_cast<std::uint8_t>(205 - 60 * t), p[1] = static_cast<std::uint8_t>(205 - 62 * t);
+                p[2] = static_cast<std::uint8_t>(212 - 64 * t), p[3] = 255;
+            } else {
+                p[0] = static_cast<std::uint8_t>(34 + 20 * t), p[1] = static_cast<std::uint8_t>(44 + 30 * t);
+                p[2] = static_cast<std::uint8_t>(70 + 40 * t), p[3] = 255;
+            }
         }
     float centre[3], radius = 0.f;
     for (int a = 0; a < 3; ++a) {
@@ -350,6 +623,7 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
     }
     if (radius <= 0.f) radius = 1.f;
     const float cy = std::cos(view.yaw), sy = std::sin(view.yaw), cp = std::cos(view.pitch), sp = std::sin(view.pitch);
+    const float cut = view.cut >= 1.f ? 1e30f : model.min[1] + (model.max[1] - model.min[1]) * view.cut;
     const float distance = radius * 2.6f / std::max(view.zoom, 0.05f);
     const float focal = static_cast<float>(std::min(width, height)) * 1.2f;
     struct Projected {
@@ -383,6 +657,7 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
         }
     };
     for (const Model::Strip &strip : model.strips) {
+        if (((view.hidden >> strip.group) & 1u) != 0u) continue;
         const ModelTexture *texture = view.textured && strip.texture >= 0 && strip.texture < static_cast<int>(model.textures.size())
                                           ? &model.textures[strip.texture]
                                           : nullptr;
@@ -391,6 +666,7 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
             const Projected &a = points[i0], &b = points[i1], &c = points[i2];
             if (!a.ok || !b.ok || !c.ok) continue;
             const Model::Vertex &va = model.vertices[i0], &vb = model.vertices[i1], &vc = model.vertices[i2];
+            if (strip.group != 3 && std::max({va.y, vb.y, vc.y}) > cut) continue;  // the cut-away
             if ((va.x == vb.x && va.y == vb.y && va.z == vb.z) || (vb.x == vc.x && vb.y == vc.y && vb.z == vc.z) ||
                 (va.x == vc.x && va.y == vc.y && va.z == vc.z))
                 continue;  // the strips' joins
@@ -403,7 +679,8 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
                 if (length > 0.f) {
                     const float nz1 = -n[0] * sy + n[2] * cy;
                     const float nz2 = n[1] * sp + nz1 * cp;
-                    shade = 0.45f + 0.55f * std::fabs(nz2 / length);
+                    const float floor = view.stand ? 0.65f : 0.45f;
+                    shade = floor + (1.f - floor) * std::fabs(nz2 / length);
                 }
             }
             const float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);

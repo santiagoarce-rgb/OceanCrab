@@ -39,6 +39,22 @@ struct ModelEntry {
     bool named = true;                  // some file on the disc names it
 };
 
+// A level: its scene (.bms) and the entities its manifest (.mnf) places.
+// .bms: u32 0x01000000, name[0x10] @4, u32 count @0x14, then from 0x18 one
+// 0xB4-byte record per piece: u32 flags, u32, float position[3] @8, name[0x20]
+// @0x4C, mesh[0x20] @0x6C, world box (float[6]) @0x8C. Pieces are only moved,
+// never turned or scaled. .ent: float position[3] @8, rotation[3] @0x14 (x,
+// y, z radians), scale[3] @0x20, class[0x20] @0x2C ("StdEnemyEnt"...), name
+// @0x4C, mesh @0x84 (a .msh, or an .ahf whose mesh has the same name).
+struct LevelEntry {
+    std::string name;        // "sl01", "st01 (cut)"...
+    std::string scene_pkg;   // where the .bms is
+    std::string scene_file;  // "sl01.bms", "st01_scene.bms"
+    std::string entity_pkg;  // where the manifest is ("" = none)
+    std::string manifest;    // "sl01.mnf"
+    std::uint32_t pieces{};
+};
+
 struct ModelTexture {
     int width{};
     int height{};
@@ -53,6 +69,7 @@ struct Model {
     struct Strip {
         std::uint32_t first, count;
         int texture;  // into textures, -1 = none
+        int group = 0;  // levels: 0 scenery, 1 objects, 2 enemies, 3 the stand, 4 sky
     };
     std::vector<Vertex> vertices;
     std::vector<Strip> strips;
@@ -62,6 +79,8 @@ struct Model {
     float min[3]{}, max[3]{};
     bool skinned = false;
     std::string package;
+    // Levels: what went in.
+    std::size_t pieces = 0, objects = 0, enemies = 0, skipped = 0;
 };
 
 // Every model on the disc, found on a thread of its own.
@@ -75,12 +94,18 @@ public:
     [[nodiscard]] const std::vector<ModelEntry> &entries() const { return entries_; }
     // From one of the entry's packages (the same name can be a different model in each).
     [[nodiscard]] std::optional<Model> load(const ModelEntry &entry, std::size_t package, std::string &error) const;
+    // Once ready: every scene on the disc.
+    [[nodiscard]] const std::vector<LevelEntry> &levels() const { return levels_; }
+    // The whole level as one model, on a stand. Slow (seconds): call it off the UI thread.
+    [[nodiscard]] std::optional<Model> load_level(const LevelEntry &level, std::string &error) const;
 
 private:
     void scan();
 
     std::filesystem::path folder_, eboot_;
     std::vector<ModelEntry> entries_;
+    std::vector<LevelEntry> levels_;
+    std::map<std::string, std::vector<std::string>> meshes_;  // .msh -> packages
     std::map<std::string, std::vector<std::string>> textures_;  // .rtf -> packages
     std::atomic<bool> ready_{false};
     std::atomic<bool> stop_{false};
@@ -98,6 +123,9 @@ struct ModelView {
     bool textured = true;
     bool lighting = true;
     bool wireframe = false;
+    unsigned hidden = 0u;  // groups (Model::Strip::group) not drawn, one bit each
+    bool stand = false;    // a level: the camera looks down on it, as on a model
+    float cut = 1.f;       // levels: leave out what is above this share of the height (roofs)
 };
 // Draws `model` into `rgba` (width x height, RGBA bytes).
 void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba);
