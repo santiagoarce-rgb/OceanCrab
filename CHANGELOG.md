@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.1 — co-op camera fix
+
+Online co-op needs this same version on both computers: 0.15.1 cannot play with 0.15.0.
+
+### Fixed
+- **Co-op no longer crashes when a camera move ends** (seen in the first boss fight with split screen and with online co-op). The two players' cameras each kept half of the game's camera state; now each one keeps all of it.
+
 ## 0.15.0 — online co-op catches up
 
 Online co-op needs this same version on both computers: 0.15.0 cannot play with 0.14.x.
