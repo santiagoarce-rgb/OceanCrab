@@ -276,6 +276,10 @@ Llamadas host→guest en
 
 **Post-procesado** (`host/spongebob_post_process.*`, `[PostProcess]`, F1 › Settings › Graphics): motion blur, bloom, FXAA,
 color, viñeta, scanlines, tinte (`TintColor`), ondulación (`Warp`) y latido (`Pulse`)…, con presets normales y de miedo; solo en la ruta Vulkan.
+**Oclusión ambiental y rayos de luz** (`AmbientOcclusion`, `LightRays`; `DepthEffects` en `ge_gpu_backend_vulkan.cpp`): se dibujan
+dentro del cuadro, entre el mundo 3D y el HUD (primer draw plano/ortográfico tras los de perspectiva en el target mostrado), desde
+la profundidad: distancia a media resolución (R32F) → AO + rayos (RGBA8) → mezcla `color*ao + luz*rayos`. La dirección de la luz
+sale de `ge_gpu_backend_observe_camera`; ~1 ms de GPU. No en pantalla dividida. `PSPRECOMP_DEPTH_FX_LOG` imprime sol/cámara.
 **Shaders propios** (`host/spongebob_user_shader.*`, F1 › Settings › Graphics › Custom shader, `[PostProcess] Shader`,
 `ShaderParam1..4`): GLSL de `<datos>/shaders` (`PSPRECOMP_SHADERS`; se crea con 4 ejemplos y un README) compilado al vuelo con
 glslang (FetchContent, estático) y dibujado como pasada extra tras el posprocesado (`record_user`); se recompila al guardar

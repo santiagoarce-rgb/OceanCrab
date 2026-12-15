@@ -1440,3 +1440,16 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   Build de Windows con llvm-mingw: OK (1 min 51 s con FFmpeg).
 - Ojo pruebas: un error en mi script dejó al juego sin `PSPRECOMP_CONFIG`/`MEMORY_STICK` → usó el `.ini` y la tarjeta reales del
   usuario; el juego reescribe el guardado al arrancar (quedó idéntico a su `.bak`). Revisar siempre que el entorno llegue al juego.
+
+## 2026-12-15 (8) — Oclusión ambiental y rayos de luz
+
+- `[PostProcess] AmbientOcclusion` / `LightRays` (0–100). Se dibujan en `ge_gpu_backend_finish_color_frame`, en el target
+  mostrado, cuando llega el primer draw plano (through u ortográfico) después de los de perspectiva: así el HUD no se oscurece.
+  Si el cuadro no tiene HUD, al final.
+- Distancia: de la matriz del propio draw (`model_to_clip` fila z / `model_to_view_z`) → `dist = p14 / (z_ndc + p10)`;
+  `z_ndc = (d − zcenter)/zscale` con el viewport del GE (profundidad invertida: lejos = 0).
+- Costo: leer la profundidad MSAA 8x ~50 veces por píxel costaba ~7 ms de GPU (GTX 1650); con una pasada previa que la convierte
+  a distancia R32F a media resolución (una lectura por píxel) baja a ~1 ms.
+- La cámara del juego mira ~30° hacia abajo: la "superficie" queda muy fuera de pantalla. El punto de la luz se acerca al borde
+  (a lo largo de su dirección) y los rayos bajan en diagonal. "Cielo" = más lejos que `min(far·0.97, 160)`.
+- Desactivado en pantalla dividida (haría falta una pasada por vista). Hub: sin cielo, solo AO. Rock Bottom: los rayos le dan bruma.

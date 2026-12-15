@@ -167,11 +167,18 @@ Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the ex
 | **Right-stick camera** | live | Orbit the camera with the right stick or the mouse; speed and inverted Y in *Settings › Controls* |
 | Discord Rich Presence | live | Shows your level and co-op on Discord (F1 → Ocean Crab) |
 | Volume, keyboard mapping, game speed, pause | live | |
+| **Ambient occlusion and light rays** | live | F1 → Settings → Graphics: soft shade in corners and where things touch, and shafts of light from the surface. Worked out from the depth of each pixel, under the HUD, for about 1 ms of GPU |
 | **Post-processing** | live | F1 → Settings → Graphics: bloom, motion blur, FXAA, color, vignette, scanlines, tint, warp, heartbeat… with looks (Vivid, Cinematic, Retro TV, Noir) and **scary ones** (Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned, Night Vision) |
 
 The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid laptops).
 
 **Cheats** (F1 → Cheats), handy for testing (online too: each player's cheats change their own SpongeBob): infinite health, infinite lives, moon jump (**J**: jump again in mid-air, as many times as you like), bring player 2 to player 1 or player 1 to player 2 (**F8** / **F9**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
+
+### Ambient occlusion and light rays
+
+Not ray tracing, but close in spirit to the shaders people add to Minecraft: **Ambient occlusion** shades the corners of the rocks, the underside of ledges and where things meet the ground, and **Light rays** brings sunlight down from the surface, with the scenery casting shafts of shadow through it. Both come from the frame's depth buffer, at half size, before the HUD is drawn (the HUD stays clean); together they cost about 1 ms on a GTX 1650. Each is a slider in **F1 → Settings → Graphics**, and the looks leave them as they are. Not yet in split-screen co-op.
+
+![Jellyfish Fields and SpongeBob's house, without (left) and with ambient occlusion and light rays (right)](docs/assets/screenshots/ambient-occlusion.jpg)
 
 ### Scary looks
 

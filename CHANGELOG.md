@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.2 — Ambient occlusion and light rays
+
+Online co-op needs this same version on both computers.
+
+### New
+- **Ambient occlusion** (F1 › Settings › Graphics): soft shade in the corners of the rocks, under ledges and where things touch the ground, so the scenery looks solid. It is worked out from the depth of each pixel, like the shaders people add to Minecraft, without ray tracing.
+- **Light rays**: sunlight comes down from the surface, and rocks and buildings cast shafts of shadow through the water.
+- Both are drawn before the HUD, so it stays clean, and cost about 1 ms of GPU together (GTX 1650). They are off until you move their sliders, and choosing a look leaves them as they are. Not yet in split-screen co-op.
+
+![Jellyfish Fields and SpongeBob's house, without (left) and with ambient occlusion and light rays (right)](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.2/docs/assets/screenshots/ambient-occlusion.jpg)
+
 ## 0.18.1 — Shaders of your own
 
 Online co-op needs this same version on both computers.
