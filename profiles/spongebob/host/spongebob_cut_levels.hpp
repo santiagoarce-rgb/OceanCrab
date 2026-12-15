@@ -23,6 +23,13 @@ namespace spongebob {
 
 // The host file to open instead of `guest_path` (sceIoOpen/getstat), or an empty
 // path when it is not one of the cut levels' files.
+// Also Incoming!!'s package with the prototype terrain, when that is on, and with
+// PSPRECOMP_FILE_OVERRIDE=<folder>, any file found there.
 [[nodiscard]] std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::string &guest_path);
+
+// Incoming!! plays on the terrain of its unused "test_terrain" scene (all maps).
+// Read when the mini game loads its package. PSPRECOMP_INCOMING_PROTOTYPE=1.
+[[nodiscard]] bool incoming_prototype_terrain() noexcept;
+void set_incoming_prototype_terrain(bool on) noexcept;
 
 }  // namespace spongebob

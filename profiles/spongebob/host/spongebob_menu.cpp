@@ -1,5 +1,6 @@
 #include "spongebob_savedata.hpp"
 #include "spongebob_menu.hpp"
+#include "spongebob_cut_levels.hpp"
 #include "spongebob_level.hpp"
 #include "spongebob_photo.hpp"
 #include "spongebob_world.hpp"
@@ -313,6 +314,18 @@ void levels_section() {
                     ImGui::SetItemTooltip(coop ? "Not during co-op." : "Check Please!, Collide & Conch-er and Incoming!!, as from the\n"
                                                                      "main menu. Back there with Circle; Story Mode returns to the game.");
                 ImGui::PopID();
+                if (mini_games) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextDisabled("cut");
+                    ImGui::TableNextColumn();
+                    bool prototype = incoming_prototype_terrain();
+                    ImGui::BeginDisabled(coop);
+                    if (ImGui::Checkbox("Incoming!!: prototype terrain", &prototype)) set_incoming_prototype_terrain(prototype);
+                    ImGui::EndDisabled();
+                    ImGui::SetItemTooltip("The grey rock of Incoming!!'s unused test scene (test_terrain), on every\n"
+                                          "map. Takes effect the next time Incoming!! loads.");
+                }
             }
             ImGui::EndTable();
         }

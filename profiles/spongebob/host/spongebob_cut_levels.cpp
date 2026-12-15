@@ -4,8 +4,10 @@
 #include "spongebob_pkg.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -376,16 +378,96 @@ bool path_names(const std::string &lower_path, const std::string &name) {
     return before == 0u || lower_path[before - 1u] == '/' || lower_path[before - 1u] == ':';
 }
 
+
+// Incoming!!'s prototype terrain (NOTES.md, 2026-12-15 (2)): warnp.pkg keeps
+// test.rtf, the grey rock of the "test_terrain" scene, 1024x512 like the
+// terrains the mode plays on. Each terrain is a pair: ter_<ext|int>_<h|m|p>0N.rtf
+// (drawn) and .bmp (the destructible mask, magenta = empty). Both become the
+// prototype's. test.rtf: u32 data size, u16 width, height, u16, u16, u8 0,
+// u8 2 (565 palette), u16 1, 256 colours, then swizzled 8-bit indices
+// (16-byte x 8-row blocks) stored bottom-up, as a BMP's rows are.
+std::string prototype_terrain_bmp(const std::string &rtf) {
+    constexpr std::uint32_t kWidth = 1024u, kHeight = 512u, kHeader = 16u, kPalette = 512u;
+    if (rtf.size() != kHeader + kPalette + kWidth * kHeight || get_le32(rtf, 0u) != kWidth * kHeight) return {};
+    std::string bmp = "BM";
+    const std::uint32_t data_at = 14u + 40u + 1024u;
+    put_le32(bmp, data_at + kWidth * kHeight);
+    put_le32(bmp, 0u);
+    put_le32(bmp, data_at);
+    for (const std::uint32_t value : {40u, kWidth, kHeight}) put_le32(bmp, value);
+    put_le16(bmp, 1u);
+    put_le16(bmp, 8u);
+    for (const std::uint32_t value : {0u, kWidth * kHeight, 2835u, 2835u, 256u, 0u}) put_le32(bmp, value);
+    for (std::uint32_t i = 0u; i < 256u; ++i) {
+        const std::uint32_t v = static_cast<std::uint8_t>(rtf[kHeader + i * 2u]) |
+                                (static_cast<std::uint32_t>(static_cast<std::uint8_t>(rtf[kHeader + i * 2u + 1u])) << 8);
+        const bool key = v == 0xF81Fu;  // magenta: no terrain
+        bmp.push_back(static_cast<char>(key ? 255u : (v >> 11 & 31u) * 255u / 31u));  // B
+        bmp.push_back(static_cast<char>(key ? 0u : (v >> 5 & 63u) * 255u / 63u));     // G
+        bmp.push_back(static_cast<char>(key ? 255u : (v & 31u) * 255u / 31u));        // R
+        bmp.push_back('\0');
+    }
+    const std::size_t pixels = bmp.size();
+    bmp.resize(pixels + kWidth * kHeight);
+    std::size_t from = kHeader + kPalette;
+    for (std::uint32_t by = 0u; by < kHeight / 8u; ++by)
+        for (std::uint32_t bx = 0u; bx < kWidth / 16u; ++bx)
+            for (std::uint32_t row = 0u; row < 8u; ++row, from += 16u)
+                std::memcpy(bmp.data() + pixels + (by * 8u + row) * kWidth + bx * 16u, rtf.data() + from, 16u);
+    return bmp;
+}
+
+std::string prototype_incoming_package(std::vector<PkgFile> files) {
+    std::optional<std::string> rtf;
+    for (const PkgFile &file : files)
+        if (file.name == "test.rtf") rtf = pkg_unpack(file);
+    if (!rtf) return {};
+    const std::string bmp = prototype_terrain_bmp(*rtf);
+    if (bmp.empty()) return {};
+    int replaced = 0;
+    for (PkgFile &file : files) {
+        if (!file.name.starts_with("ter_ext_") && !file.name.starts_with("ter_int_")) continue;
+        if (file.name.ends_with(".rtf")) file = pkg_pack(file.name, *rtf);
+        else if (file.name.ends_with(".bmp")) file = pkg_pack(file.name, bmp);
+        else continue;
+        ++replaced;
+    }
+    return replaced > 0 ? pkg_build(std::move(files)) : std::string{};
+}
+
+std::atomic<bool> g_incoming_prototype{[] {
+    const char *value = std::getenv("PSPRECOMP_INCOMING_PROTOTYPE");
+    return value != nullptr && *value == '1';
+}()};
+
 }  // namespace
 
 std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::string &guest_path) {
     std::string lower = guest_path;
     for (char &c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // PSPRECOMP_FILE_OVERRIDE=<folder>: a file there with the same name (e.g. a
+    // repacked warnp.pkg) is read instead of the disc's. For experiments.
+    static const char *override_folder = std::getenv("PSPRECOMP_FILE_OVERRIDE");
+    if (override_folder != nullptr && *override_folder != '\0') {
+        std::error_code error;
+        const std::filesystem::path path =
+            std::filesystem::path(override_folder) / lower.substr(lower.find_last_of("/:") + 1u);
+        if (std::filesystem::is_regular_file(path, error)) return path;
+    }
     if (!lower.ends_with(".pkg") && !lower.ends_with(".lua")) return {};
 
     static std::mutex mutex;
     static std::vector<std::pair<std::string, std::filesystem::path>> made;  // this run's files
     const std::lock_guard lock(mutex);
+    if (g_incoming_prototype && path_names(lower, "pkg/warnp.pkg")) {
+        static std::filesystem::path prototype;
+        if (prototype.empty()) {
+            const std::string contents = prototype_incoming_package(pkg_read(rt.translate_path(guest_path)));
+            if (!contents.empty()) prototype = write_file("warnp.pkg", contents);
+            if (!prototype.empty()) std::cerr << "[minigame] Incoming!! with the prototype terrain: " << prototype.string() << "\n";
+        }
+        return prototype;
+    }
     for (const LevelInfo &level : level_list()) {
         if (level.number != kUnusedLevel) continue;
         const std::string code = level.code;
@@ -418,5 +500,8 @@ std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::st
     }
     return {};
 }
+
+bool incoming_prototype_terrain() noexcept { return g_incoming_prototype; }
+void set_incoming_prototype_terrain(bool on) noexcept { g_incoming_prototype = on; }
 
 }  // namespace spongebob
