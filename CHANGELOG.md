@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.1 — Shaders of your own
+
+Online co-op needs this same version on both computers.
+
+### New
+- **Write your own shaders and see them change while you play.** Put a GLSL fragment shader in the shaders folder (`~/.local/share/oceancrab/shaders`, on Windows `%LOCALAPPDATA%\OceanCrab\shaders`) and choose it in F1 › Settings › Graphics › *Custom shader*. Save the file and the game recompiles it at once. If it has a mistake, the menu shows the error with its line number and the last good version stays on screen.
+- A shader gets the picture, what it drew the frame before (for trails and echoes), the time, the resolution and four *Param* sliders from the menu. **Code from Shadertoy works as is** (`mainImage`, `iChannel0`, `iTime`).
+- The folder starts with four examples to play with: **crt** (curved glass, scanlines, glow), **comic** (ink outlines, flat colors), **possessed** (red ghosts trail everything, the picture tears and flickers) and **underwater** (written the Shadertoy way: the picture sways under rippling light). Its README explains everything a shader can use.
+- Shaders compile with [glslang](https://github.com/KhronosGroup/glslang), built into the game: nothing else to install.
+
+![Four example shaders: crt, comic, possessed and underwater](https://github.com/santiagoarce-rgb/OceanCrab/raw/v0.18.1/docs/assets/screenshots/user-shaders.jpg)
+
 ## 0.18.0 — Scary looks and ReShade shaders
 
 Online co-op needs this same version on both computers.
