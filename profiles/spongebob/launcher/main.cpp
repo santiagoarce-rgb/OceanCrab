@@ -387,6 +387,8 @@ void Window::eboot_help() {
                        "copy keeps it in the \"memstick\" folder next to PPSSPP; PPSSPP shows the folder in Settings > "
                        "System). Press Choose file and pick ULUS10478.BIN there.");
     ImGui::Dummy({0, 4 * scale_});
+    ImGui::TextWrapped("Already decrypted it another way (an EBOOT.ELF from pspdecrypt, PRXdecrypter on a PSP...)? "
+                       "Press Choose file and pick it: the name does not matter, only what is inside.");
     ImGui::TextDisabled("It must be the USA version (ULUS-10478). The EBOOT.BIN inside the .iso does not work: it is "
                         "the encrypted one.");
     ImGui::Dummy({0, 6 * scale_});
