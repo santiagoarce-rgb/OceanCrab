@@ -52,6 +52,9 @@ Necesita `profiles/spongebob/original/ULUS10478_EBOOT.ELF` (descifrado, del usua
 `-DSPONGEBOB_LAUNCHER=ON`) compila el juego del usuario como `.so` que el motor carga con `--game-library`.
 Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --disc <iso> --eboot <elf> --build --play`,
 `OCEANCRAB_SHOT=<bmp>` (captura de la ventana; `OCEANCRAB_SHOT_AT=<cuadro>`, default 30).
+**Look del XMB y películas** (`launcher/media.*`): PIC1/ICON0/ICON1.PMF/SND0.AT3 del disco y reproductor de `.bik`; necesita
+FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de `packaging/ffmpeg/build.sh`). Probar:
+`OCEANCRAB_MOVIE=<bik>`, `OCEANCRAB_SHOT_MOVIES=1`, con `SDL_AUDIODRIVER=dummy`.
 **Actualizador** (`launcher/update.*`): "Check for updates" consulta el último release de GitHub con el `curl` del sistema
 (CMake `OCEANCRAB_UPDATE_REPO`, `off` lo quita), verifica el SHA-256 que publica GitHub y reemplaza `$APPIMAGE` o abre
 `OceanCrab-Setup.exe`; sin AppImage solo enlaza la página. Probar con un release falso: `OCEANCRAB_UPDATE_URL=file://<json>`
@@ -269,6 +272,13 @@ El J2 recibe daño; a salud 0 (estado 15) vuelve junto al J1 a los 2 s. Reinicia
 Llamadas host→guest en
 `host/spongebob_guest_call.hpp`. Depuración: `PSPRECOMP_FIND_STRING`, `PSPRECOMP_OBJECT_STRINGS`,
 `PSPRECOMP_DUMP_WORDS` (ver `host/spongebob_world.cpp`).
+
+**Post-procesado** (`host/spongebob_post_process.*`, `[PostProcess]`, F1 › Settings › Graphics): motion blur, bloom, FXAA,
+color, viñeta, scanlines…; solo en la ruta Vulkan. **Niveles y checkpoint** (`host/spongebob_level.*`, F1 › Game): F3 vuelve
+al último checkpoint, "Level select" carga cualquier nivel; online van como eventos de truco
+(`PSPRECOMP_CHEAT_EVENT=<cuadro>:checkpoint|level=<índice>`). **Modo foto** (`host/spongebob_photo.*`, F2): cámara libre en el
+renderer (no toca la memoria), sin HUD, mundo congelado (online viaja en `kCheatFreeze`), filtros propios y PNG en
+`<datos>/photos` (`PSPRECOMP_PHOTOS`); `PSPRECOMP_PHOTO_TEST=<cuadro>` lo prueba en headless.
 
 **Cheats** (`host/spongebob_cheats.hpp`, aplicados en `cheats_tick`): salud/vidas infinitas, moon jump (J: saltos infinitos; `PSPRECOMP_MOON_JUMP=1`),
 llevar al jugador 2 al 1 / al 1 al 2 (F8/F9),

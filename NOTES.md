@@ -1255,3 +1255,36 @@ puntero `+0x6C` (= cámara `+0xEC`; 0x08807C4C guarda ahí `cámara+0x04`); 0x08
 vista pero no el puntero (`kCameraNotState` lo tenía como "puntero a sí misma"): la vista que terminaba primero lo borraba y la
 otra seguía en modo 3 con puntero nulo. Arreglo: `+0xEC` pasa a ser estado de la vista (siempre apunta dentro de la misma
 cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para reproducirlo en headless.
+
+## 2026-12-14 (2) — post-procesado, selector de niveles, checkpoint, modo foto y launcher nuevo (pedido del usuario, "0.2.0")
+
+- **Post-procesado** (`host/spongebob_post_process.*`, `vulkan/post.{vert,frag}`, `[PostProcess]`, F1 › Settings › Graphics):
+  dos pasadas en el presentador Vulkan antes del blit al swapchain. Etapa 0: FXAA + nitidez tipo CAS + motion blur (mezcla con
+  el cuadro anterior, ping-pong `accum[2]`); etapa 1: aberración cromática, bloom desde la cadena de mips, brillo/contraste/
+  saturación/temperatura/gamma, viñeta, scanlines (272 líneas) y grano. Presets (Vivid, Cinematic, Dreamy, Retro TV, Noir).
+  Solo con la ruta Vulkan (`ge_gpu_backend_presents_directly()`); en `PSPRECOMP_PRESENT=sdl` no hay efectos.
+- **Estructuras del juego (para cambiar de nivel y volver al checkpoint)**:
+  - Gestor de modos `[0x08A825D4]`: lista enlazada desde `+0x10`, siguiente `+0x08`, id `+0x14`; id 7 = `CModeMainGame`
+    (vtable 0x08A77BC0). Estado de capa `+0x10` = 128 mientras sale.
+  - `CModeMainGame`: `vfunc_04` (0x08865E44) = fundido de salida; `+0x358` = siguiente modo (vale 7 también jugando, **no**
+    sirve para saber si está cargando); `+0x344` = secuencia de muerte (0 jugando, 1 esperando con `+0x340`, 2 fundido +
+    recarga del checkpoint con 0x0887F75C y `CCheckPointData::Load` 0x08817498(estado+0x34C)). Poner `+0x344 = 2` recarga el
+    último checkpoint sin quitar vida (así funciona "volver al checkpoint", F3).
+  - Sesión `[0x08A82488]`: `+0x0` dt del cuadro (float), `+0xC` nombre del nivel, `+0x2C` script, `+0x6C` spawn
+    (`sb_spawn01`; **vacío = crash** en `CSpongeBobEnt::vfunc_15`), `+0x110` ocupado.
+  - `Game.LoadLevel` (0x0889D2B4) = nombre en sesión+0xC, `vfunc_04` del modo y `+0x358 = 7`. `level_load()` hace lo mismo
+    desde el host (`host/spongebob_level.*`). Online van como eventos de truco (`CheatEvent::ResetCheckpoint/LoadLevel`).
+- **Modo foto** (`host/spongebob_photo.*`, F2, F1 › Game): la cámara libre se aplica **en el renderer** a las matrices de
+  vista/proyección del GE al cargarlas (comandos 0x3C/0x3D y 0x3E/0x3F; `photo_adjust_view`), así que la memoria del juego no
+  cambia: funciona en pantalla dividida (cada mitad se mueve desde su propia cámara) y online. El HUD se oculta saltando los
+  draws through-mode `hud_candidate && !full_width`. **Congelar el mundo**: `CApplication::vfunc_04` (0x08804CCC) pide el dt a
+  `app+0x38C` por su `vfunc_02` y se lo pasa a todos los updates; un trampolín en ese slot (0x08B6F400) devuelve 0. Online la
+  congelación viaja en las banderas del `Pad` (`kCheatFreeze`, `kProtocol` 15). Fotos PNG (escritor propio, deflate sin
+  comprimir) en `<datos>/photos` o `PSPRECOMP_PHOTOS`; `PSPRECOMP_PHOTO_TEST=<cuadro>` lo prueba en headless. Probado: foto
+  960×544 sin HUD con la cámara movida en split, posición del jugador idéntica mientras está congelado.
+- **Launcher**: PIC1.PNG de fondo (stb_image), animación ICON1.PMF (H.264 144×80 en MPEG-PS) junto al título, SND0.AT3
+  (ATRAC3+) en bucle (`Music` en `launcher.ini`) y **Movies**: los `.bik` de `movies`, `movies_de` y `moviescom` con sonido
+  (reloj = muestras de audio consumidas). FFmpeg es opcional (`OCEANCRAB_FFMPEG=AUTO|ON|OFF`); los paquetes llevan uno mínimo
+  LGPL compartido (`packaging/ffmpeg/build.sh`, 7.1.1, solo h264/atrac3p/bink). Probado en headless con
+  `OCEANCRAB_SHOT`, `OCEANCRAB_SHOT_MOVIES=1` y `OCEANCRAB_MOVIE=<bik>`. **Sin probar**: el build del FFmpeg empaquetado
+  (AppImage y Windows) y el co-op online del modo foto/checkpoint/niveles.
