@@ -50,6 +50,8 @@ PPSSPP saves it as `ULUS10478.BIN` in its memory stick folder, under `PSP/SYSTEM
 
 If *Look again* does not find it, your PPSSPP keeps its memory stick elsewhere. A portable copy keeps it in the `memstick` folder next to `PPSSPP.exe`, and PPSSPP shows the folder in **Settings → System**. Press **Choose file** in the launcher and pick `ULUS10478.BIN`.
 
+Already have it decrypted another way, for example an `EBOOT.ELF` from pspdecrypt or PRXdecrypter on a PSP? Press **Choose file** (or use `--eboot`) and pick it. The name does not matter: the launcher checks what is inside (SHA-256 `89339ba4…72f4aa`, 3 566 388 bytes).
+
 Common problems:
 - *"This EBOOT is still encrypted"*: that is the `EBOOT.BIN` from inside the `.iso`. Use the `ULUS10478.BIN` that PPSSPP saves.
 - *"This is not the decrypted EBOOT of SpongeBob's Truth or Square"*: it must be the USA version, ULUS-10478. European and other copies have a different program.
