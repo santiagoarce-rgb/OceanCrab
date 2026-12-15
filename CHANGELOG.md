@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.3 — Windows build of 0.18.2
+
+Online co-op needs this same version on both computers.
+
+### Fixed
+- 0.18.2 did not build for Windows (a Vulkan function the new ambient occlusion uses was missing from its import list). This version is 0.18.2 with that fixed: ambient occlusion and light rays, below, now on Windows too.
+
 ## 0.18.2 — Ambient occlusion and light rays
 
 Online co-op needs this same version on both computers.
