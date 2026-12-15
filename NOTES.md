@@ -1288,3 +1288,18 @@ cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para repr
   LGPL compartido (`packaging/ffmpeg/build.sh`, 7.1.1, solo h264/atrac3p/bink). Probado en headless con
   `OCEANCRAB_SHOT`, `OCEANCRAB_SHOT_MOVIES=1` y `OCEANCRAB_MOVIE=<bik>`. **Sin probar**: el build del FFmpeg empaquetado
   (AppImage y Windows) y el co-op online del modo foto/checkpoint/niveles.
+
+## 2026-12-15 — Contenido sin usar en el disco
+
+- `pkg/` trae tres niveles que **ningún script carga** (no hay `level_<nombre>.lua` en `scripts.pkg`, y el EBOOT no los
+  nombra): `st01` (227 ents, Fondo de Bikini con césped, burbujas, checkpoint), `dkf1` (250 ents, bosque de kelp) y `dbb1`
+  (421 ents, ciudad con grietas y alcantarillas). `level1/2/3.pkg` son **otras versiones** de esos mismos tres (mismo
+  `*_scene.cms`, md5 distinto, ±3 ents). Pinta a niveles de prueba/prototipo de desarrollo. Pendiente: intentar cargarlos
+  (`host/spongebob_level.*` solo carga por índice de `level_list()`; habría que poner el nombre a mano y ver si sin su
+  `.lua` el motor arranca).
+- `test_tr1..3.pkg` NO son contenido cortado: son las pistas de Cook 'n' Cram (`mg/cnc/test_tr1`, `cnc_trk01.mnf`).
+- `dojo.pkg` (48 B) y `phztst.pkg` (124 B, un `.cms` vacío) son paquetes vacíos. `sl07bms.pkg` es una copia vieja de
+  `sl07_bms.pkg` (md5 distinto); `plankbos.pkg` (6 KB) vs `plankboss.pkg` (800 KB).
+- En el EBOOT: `CLayerDebug`, un prompt `lua_debug> ` (consola Lua de depuración), `=(debug command)` y los comandos
+  `entity:debug_rendbb/rendbs/rendhierarchy/rendnormals` (render de cajas, esferas, jerarquía y normales). Sin investigar
+  si se pueden activar.
