@@ -55,6 +55,7 @@ Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --di
 **Look del XMB y películas** (`launcher/media.*`): PIC1/ICON0/ICON1.PMF/SND0.AT3 del disco y reproductor de `.bik`; necesita
 FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de `packaging/ffmpeg/build.sh`). Probar:
 `OCEANCRAB_MOVIE=<bik>`, `OCEANCRAB_SHOT_MOVIES=1`, con `SDL_AUDIODRIVER=dummy`.
+**Visor de modelos** (`launcher/models.*`, botón Models): todos los `.msh` del disco; `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed]`.
 **Actualizador** (`launcher/update.*`): "Check for updates" consulta el último release de GitHub con el `curl` del sistema
 (CMake `OCEANCRAB_UPDATE_REPO`, `off` lo quita), verifica el SHA-256 que publica GitHub y reemplaza `$APPIMAGE` o abre
 `OceanCrab-Setup.exe`; sin AppImage solo enlaza la página. Probar con un release falso: `OCEANCRAB_UPDATE_URL=file://<json>`

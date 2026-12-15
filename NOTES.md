@@ -1352,3 +1352,19 @@ cámara, así que intercambiarlo es seguro). Sin grabación hasta sbb1 para repr
   Check Please! y `plankboss.pkg` una del jefe de Patrick (el juego usa `plankbos.pkg`).
 - `strmenus` trae textos de una versión vieja de Collide & Conch-er con medusas (`MG_PINK/BLUE_INFO`, baches, conos,
   concha, invulnerabilidad) que el EBOOT no nombra (sin confirmar: pueden armarse por nombre).
+
+## 2026-12-15 (3) — visor de modelos en el launcher
+
+Botón **Models** del launcher (`launcher/models.{hpp,cpp}`): lee las cabeceras de los 77 `.pkg` del disco (0.4 s, en un
+hilo), lista los 13 714 `.msh` y marca en naranja los 3 971 que **ningún** `.ent/.bms/.mnf/.lua/.ahf` ni el EBOOT nombra
+(candidatos a sin usar; es una pista, no una prueba). Un modelo con el mismo nombre en varios paquetes puede ser otra
+versión (p. ej. `sb01.msh` de `level3.pkg` tiene 2 920 vértices y otra cara que el de `dbb1.pkg`): hay un selector.
+Rasterizador por software con z-buffer, textura con alpha test, color de vértice y una luz; los skinned salen en pose de
+bind. Formatos (también en la cabecera de `models.hpp`):
+- Materiales desde 0x84: shader `name[0x20]`, u32 número de parámetros @+0x20, parámetros desde +0x4C de 0x68 bytes
+  (u32 tipo, `name[0x24]`, `value[0x40]`); la textura es el valor de `diffuseMap`.
+- Barrido con ASan de todo el disco: 15 337 mallas decodificadas, solo `sp_car.msh` (formato 6 no skinned) falla;
+  3 591 texturas, 1 sin decodificar.
+Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_squid` (Calamardo con palo de hockey),
+`chkpls_fish_001`–`034` (peces del público de Check Please!), `bg_ext03`–`11`, la casa/corales del menú viejo de `mm.pkg`,
+`hub_iob_garybwl_upg1`. Probar: `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed]` con `OCEANCRAB_SHOT` (cuadro ≥ 150).
