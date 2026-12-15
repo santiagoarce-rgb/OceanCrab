@@ -167,10 +167,31 @@ Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the ex
 | **Right-stick camera** | live | Orbit the camera with the right stick or the mouse; speed and inverted Y in *Settings › Controls* |
 | Discord Rich Presence | live | Shows your level and co-op on Discord (F1 → Ocean Crab) |
 | Volume, keyboard mapping, game speed, pause | live | |
+| **Post-processing** | live | F1 → Settings → Graphics: bloom, motion blur, FXAA, color, vignette, scanlines, tint, warp, heartbeat… with looks (Vivid, Cinematic, Retro TV, Noir) and **scary ones** (Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned, Night Vision) |
 
 The menu also shows which GPU is in use (a discrete GPU is preferred on hybrid laptops).
 
 **Cheats** (F1 → Cheats), handy for testing (online too: each player's cheats change their own SpongeBob): infinite health, infinite lives, moon jump (**J**: jump again in mid-air, as many times as you like), bring player 2 to player 1 or player 1 to player 2 (**F8** / **F9**), turbo (hold **Tab** to run unthrottled), and save / load position (**F5** / **F7**).
+
+### ReShade shaders
+
+The game draws with Vulkan, so the usual shader injectors work on top of it, with ReShade's whole library of effects (sharpening, bloom, film looks, CRT, glitches…). They apply to everything shown in the window, the F1 menu included, but not to photo mode's pictures.
+
+- **Linux: [vkBasalt](https://github.com/DadSchoorse/vkBasalt)** (packaged as `vkbasalt` in most distributions). Write a `vkBasalt.conf` and start the AppImage with it on:
+  ```ini
+  # ~/.config/vkBasalt/vkBasalt.conf
+  effects = cas:magicbloom
+  magicbloom = /path/to/reshade-shaders/Shaders/MagicBloom.fx
+  reshadeTexturePath = /path/to/reshade-shaders/Textures
+  reshadeIncludePath = /path/to/reshade-shaders/Shaders
+  casSharpness = 0.6
+  toggleKey = Home
+  ```
+  ```sh
+  ENABLE_VKBASALT=1 ./OceanCrab-x86_64.AppImage
+  ```
+  *Home* turns the effects on and off. Built in, with no `.fx` files: `cas` (sharpening), `fxaa`, `smaa`, `dls` and `lut`. The `.fx` files come from [reshade-shaders](https://github.com/crosire/reshade-shaders) (branches `slim` and `legacy`) or any other ReShade collection.
+- **Windows: [ReShade](https://reshade.me)**. In its installer pick `engine\SpongeBobNative.exe` inside the Ocean Crab folder (not `OceanCrab.exe`, which is only the launcher) and choose **Vulkan**. Not tried yet: tell us how it goes.
 
 **Developer tools** (F1 → Developer): fly through walls to explore the levels (**F6**), frame statistics, player and enemy inspectors, texture viewer, engine log and memory viewer.
 
