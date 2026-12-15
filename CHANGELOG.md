@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.16.0 — photo mode, level select and a new launcher
+
+Online co-op needs this same version on both computers: 0.16.0 cannot play with 0.15.x.
+
+### New
+- **Photo mode (F2, or F1 › Game).** A free camera (left stick / WASD to move, right stick / mouse to look, R / L up and down, D-pad to zoom and tilt), the HUD hidden and the world frozen. It has its own filters, and photos are saved as PNG in the `photos` folder next to your saves. It works in split screen, and online: freezing the world freezes it for both players.
+- **Post-processing and motion blur** (F1 › Settings › Graphics): motion blur, bloom, anti-aliasing (FXAA), sharpening, brightness / contrast / saturation / warmth / gamma, vignette, scanlines, film grain and chromatic aberration, with presets (Vivid, Cinematic, Dreamy, Retro TV, Noir).
+- **Level select** (F1 › Game): go to any level or the hub, or restart the one you are in.
+- **Back to the last checkpoint (F3, or F1 › Game)**, for when SpongeBob gets stuck. It costs no life. In online co-op, either player can use it.
+- **The launcher looks like the game on the PSP's home screen.** The game's background picture, the animated icon and the menu music, taken from your own disc. There is a *Music* switch in the bottom right corner.
+- **Movies in the launcher.** Watch the game's cutscenes, the German cutscenes and the commercials, with sound.
+
+### Packages
+- The launcher carries a small build of FFmpeg (LGPL) to play the animation, the music and the movies.
+
 ## 0.15.1 — co-op camera fix
 
 Online co-op needs this same version on both computers: 0.15.1 cannot play with 0.15.0.
