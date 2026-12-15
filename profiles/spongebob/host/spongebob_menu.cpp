@@ -1,6 +1,7 @@
 #include "spongebob_savedata.hpp"
 #include "spongebob_menu.hpp"
 #include "spongebob_level.hpp"
+#include "spongebob_photo.hpp"
 #include "spongebob_world.hpp"
 #include "spongebob_post_process.hpp"
 
@@ -305,6 +306,13 @@ void game_menu() {
         return changed;
     };
     levels_section();
+    ImGui::SeparatorText("Photo mode");
+    if (ImGui::Button(photo_mode_active() ? "Leave photo mode (F2)" : "Photo mode (F2)")) {
+        photo_mode_toggle();
+        if (photo_mode_active()) close_menu_after_action();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("Photos go to %s", photo_folder().string().c_str());
     ImGui::SeparatorText("Saved games");
     if (memory_stick_root().empty())
         ImGui::TextDisabled("No Memory Stick: this run does not save.");
@@ -765,6 +773,7 @@ PlayerCheats take_local_cheats() {
     if (c.infinite_lives) mine.flags |= kCheatInfiniteLives;
     if (c.moon_jump_enabled) mine.flags |= kCheatMoonJump;
     if (c.one_hit_kills) mine.flags |= kCheatOneHitKills;
+    if (photo_wants_freeze()) mine.flags |= kCheatFreeze;
     mine.speed_percent = static_cast<std::uint16_t>(std::clamp<std::uint32_t>(c.move_speed_percent.load(), 5u, 1000u));
     if (c.save_position_request.exchange(false)) mine.event = CheatEvent::SavePosition;
     else if (c.load_position_request.exchange(false)) mine.event = CheatEvent::LoadPosition;
@@ -808,6 +817,7 @@ void menu_handle_event(const SDL_Event &event) {
         case SDL_SCANCODE_F9: if (down && event.key.repeat == 0) cheats().player1_to_player2_request = true; break;
         case SDL_SCANCODE_F10: if (down && event.key.repeat == 0) cheats().reset_camera_request = true; break;
         case SDL_SCANCODE_F3: if (down && event.key.repeat == 0) cheats().reset_checkpoint_request = true; break;
+        case SDL_SCANCODE_F2: if (down && event.key.repeat == 0) photo_mode_toggle(); break;
         case SDL_SCANCODE_TAB: cheats().turbo_held = down; break;
         case SDL_SCANCODE_F5: if (down && event.key.repeat == 0) cheats().save_position_request = true; break;
         case SDL_SCANCODE_F6: if (down && event.key.repeat == 0) cheats().fly = !cheats().fly; break;
@@ -832,7 +842,7 @@ void menu_draw_vulkan(void *command_buffer) {
 }
 
 bool menu_build() {
-    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty())) return false;
+    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty() && !photo_mode_active())) return false;
     if (g_vulkan)
         ImGui_ImplVulkan_NewFrame();
     else
@@ -842,6 +852,7 @@ bool menu_build() {
     if (g_open) draw_menu_bar();
     tools_render(g_open);
     coop_overlay();
+    photo_overlay();
     if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
         bool keep = true;

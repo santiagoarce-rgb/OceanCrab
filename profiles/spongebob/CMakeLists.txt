@@ -18,6 +18,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/display_window_sdl.cpp
     host/spongebob_render_config.cpp
     host/spongebob_post_process.cpp
+    host/spongebob_photo.cpp
     host/spongebob_runtime_log.cpp
     host/spongebob_controls.cpp        # GTA camera/vehicle input — clean up in Fase 5
     host/spongebob_appearance.cpp

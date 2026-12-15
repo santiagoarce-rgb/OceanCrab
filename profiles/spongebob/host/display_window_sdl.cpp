@@ -1,3 +1,4 @@
+#include "spongebob_photo.hpp"
 #include "spongebob_keymap.hpp"
 #include "display_window.hpp"
 
@@ -13,6 +14,7 @@
 #include <SDL_vulkan.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -219,8 +221,11 @@ const char *window_shot_now() {
 }
 
 void present_vulkan() {
+    // Photo mode: this frame goes to a PNG, without the panel.
+    const std::string photo = photo_begin_shot();
     const bool menu = menu_build();
-    ge_gpu_backend_present_window(menu ? menu_draw_vulkan : nullptr, window_shot_now());
+    ge_gpu_backend_present_window(menu ? menu_draw_vulkan : nullptr, photo.empty() ? window_shot_now() : photo.c_str());
+    if (!photo.empty()) photo_end_shot(std::filesystem::exists(photo));
 }
 
 void blit_rgba(const void *pixels, std::uint32_t width, std::uint32_t height, int pitch) {
@@ -512,6 +517,11 @@ HostInputState display_window_input() {
 
     HostInputState input{};
     const auto publish = [&]() -> HostInputState {
+        // Photo mode: the controls drive its camera, and the game gets none.
+        if (photo_mode_active()) {
+            photo_feed_input(input);
+            input = HostInputState{};
+        }
         // Off in F1 > Controls: the game sees the right stick at rest.
         if (!spongebob_render_configuration().controls.camera_stick) input.camera_x = input.camera_y = 0;
         spongebob_camera_set_axes(input.camera_x, input.camera_y);
@@ -626,7 +636,7 @@ HostInputState display_window_input_player2() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     HostInputState input{};
     SDL_GameController *const pad = pad_for_player(2);
-    if (pad == nullptr || menu_open() || g_window == nullptr || !g_focused) return input;
+    if (pad == nullptr || menu_open() || photo_mode_active() || g_window == nullptr || !g_focused) return input;
     input.buttons = pad_buttons(pad);
     input.analog_x = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), false);
     input.analog_y = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY), false);

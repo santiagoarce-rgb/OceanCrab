@@ -1,3 +1,4 @@
+#include "spongebob_photo.hpp"
 #include "ge_renderer.hpp"
 #include "ge_gpu_backend.hpp"
 #include "ge_diag.hpp"
@@ -526,6 +527,7 @@ void update_ge_transform_state(GeTransformState &state, std::uint32_t command,
         const std::uint32_t index = state.view_cursor & 0xFu;
         if (index < state.view.size()) state.view[index] = decode_float24(data);
         state.view_cursor = (index + 1u) & 0xFu;
+        if (index == 11u) photo_adjust_view(state.view);  // photo mode's free camera
         break;
     }
     case 0x3Eu:
@@ -535,6 +537,7 @@ void update_ge_transform_state(GeTransformState &state, std::uint32_t command,
         const std::uint32_t index = state.projection_cursor & 0xFu;
         state.projection[index] = decode_float24(data);
         state.projection_cursor = (index + 1u) & 0xFu;
+        if (index == 15u) photo_adjust_projection(state.projection);  // photo mode's zoom
         break;
     }
     case 0x40u:
@@ -4871,6 +4874,9 @@ bool render_ge_primitive(psprecomp::GuestMemory &memory,
         const bool hud_candidate = widescreen_surface_primitive && !setup.clear_mode &&
             !(setup.depth_test_enabled && !setup.depth_write_enabled) &&
             !(setup.texture_enabled && ge_gpu_backend_is_framebuffer_feedback_texture(gpu_draw));
+
+        // Photo mode: no HUD in the picture.
+        if (hud_candidate && !full_width && photo_hides_hud()) return true;
 
         const float hud_scale = spongebob_hud_scale();
         if (hud_candidate && hud_scale < 1.0f &&

@@ -49,6 +49,7 @@ enum CheatFlag : std::uint8_t {
     kCheatInfiniteLives = 2u,
     kCheatMoonJump = 4u,
     kCheatOneHitKills = 8u,
+    kCheatFreeze = 16u,  // photo mode: the world stands still (spongebob_photo.hpp)
 };
 enum class CheatEvent : std::uint8_t {
     None,

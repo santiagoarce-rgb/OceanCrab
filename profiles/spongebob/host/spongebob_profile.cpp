@@ -25,6 +25,7 @@
 #include "spongebob_savedata.hpp"
 #include "spongebob_puppet.hpp"
 #include "spongebob_level.hpp"
+#include "spongebob_photo.hpp"
 #include "game/spongebob_enemy.hpp"
 
 #include "psprecomp/common.hpp"
@@ -2341,8 +2342,29 @@ void entity_draw_distance_tick(psprecomp::Runtime &rt) {
 // 10 ms turns the cap into 16 ms; from there the VBlank wait at the end of each
 // frame paces the game at 59.94 fps. Game logic uses a measured dt
 // (session+0x00), so its speed does not change.
+constexpr std::uint32_t kApplicationVtable = 0x08A73F00u, kFrameStamp = 0x640u;
+
+// The CApplication (0 before it exists). One object, created at boot: look for
+// its vtable pointer. A wrong match is ruled out by the frame stamp, which must
+// be within the last second.
+std::uint32_t find_application(psprecomp::GuestMemory &mem) {
+    static std::uint32_t app = 0u;
+    if (app != 0u && mem.load32(app) == kApplicationVtable) return app;
+    app = 0u;
+    const std::uint64_t now_ms = virtual_time_us / 1000u;
+    for (std::uint32_t at = 0x08A60000u; at < 0x09F00000u; at += 4u) {
+        if (mem.load32(at) != kApplicationVtable) continue;
+        const std::uint64_t stamp = mem.load32(at + kFrameStamp) |
+                                    (std::uint64_t{mem.load32(at + kFrameStamp + 4u)} << 32u);
+        if (stamp == 0u || stamp > now_ms || now_ms - stamp > 1000u) continue;
+        app = at;
+        std::cerr << "[app] CApplication at " << psprecomp::hex32(app) << "\n";
+        break;
+    }
+    return app;
+}
+
 void frame_rate_tick(psprecomp::Runtime &rt) {
-    constexpr std::uint32_t kApplicationVtable = 0x08A73F00u, kFrameStamp = 0x640u;
     constexpr std::uint64_t kAgeMs = 26u - 16u;
     // PSPRECOMP_FRAME_RATE=30|60 overrides the setting; "60@<frame>" keeps the
     // original cap until that frame (replay a 38 fps recording, then compare).
@@ -2356,24 +2378,9 @@ void frame_rate_tick(psprecomp::Runtime &rt) {
                                       : static_cast<int>(spongebob_render_configuration().timing.frame_rate);
     if (wanted < 60 || frame_present_count < from_frame) return;
     auto &mem = rt.memory();
-    static std::uint32_t app = 0u;
     static std::uint64_t aged = ~std::uint64_t{0};
-    if (app == 0u || mem.load32(app) != kApplicationVtable) {
-        // One object, created at boot: look for its vtable pointer. A wrong
-        // match is ruled out by the stamp, which must be within the last second.
-        app = 0u;
-        const std::uint64_t now_ms = virtual_time_us / 1000u;
-        for (std::uint32_t at = 0x08A60000u; at < 0x09F00000u; at += 4u) {
-            if (mem.load32(at) != kApplicationVtable) continue;
-            const std::uint64_t stamp = mem.load32(at + kFrameStamp) |
-                                        (std::uint64_t{mem.load32(at + kFrameStamp + 4u)} << 32u);
-            if (stamp == 0u || stamp > now_ms || now_ms - stamp > 1000u) continue;
-            app = at;
-            std::cerr << "[frame-rate] 60 fps: CApplication at " << psprecomp::hex32(app) << "\n";
-            break;
-        }
-        if (app == 0u) return;
-    }
+    const std::uint32_t app = find_application(mem);
+    if (app == 0u) return;
     const std::uint64_t stamp = mem.load32(app + kFrameStamp) |
                                 (std::uint64_t{mem.load32(app + kFrameStamp + 4u)} << 32u);
     if (stamp == aged || stamp < kAgeMs) return;  // already aged this frame
@@ -2473,6 +2480,11 @@ void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) 
     if (online) coop_cheats(sent[0], sent[1]);
     else sent[0] = sent[1] = take_local_cheats();
     if (!online) sent[1].event = CheatEvent::None;  // one request, applied once
+    // Photo mode: either player's freeze stops the world, on both computers at once.
+    const bool freeze = ((sent[0].flags | sent[1].flags) & kCheatFreeze) != 0u;
+    static bool frozen = false;
+    if (freeze || frozen) photo_set_world_frozen(rt, freeze, find_application(mem));
+    frozen = freeze;
     if (player == 0u) return;  // no level: requests are dropped (the same on both computers)
 
     const std::uint32_t player2 = puppet_status().entity;
@@ -2727,6 +2739,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
             const float dt = std::min(static_cast<float>(virtual_time_us - last_tick_us) * 1e-6f, 0.1f);
             last_tick_us = virtual_time_us;
             fly_tick(rt.memory(), last_pad_buttons, last_pad_lx, last_pad_ly, dt);
+            photo_tick();
         }
         appearance_tick(rt.memory(), game::find_player(rt.memory()), puppet_status().entity);
         shared_world_tick(rt, puppet_status().entity, coop_split_screen(), coop_own_view());
@@ -2997,6 +3010,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
     install_symbols(rt);  // phase-2 names in crash dumps, traces and the game log.
     coop_start_from_environment();  // PSPRECOMP_COOP=host|join:<addr>|local
     shared_world_install(rt);  // co-op trampolines
+    photo_install(rt);         // photo mode: the frame-time trampoline
     // Registrar module_start como uid 1 (por si acaso).  En el PSP real el
     // module_start es un thread del kernel; aquí no estaba en la tabla, así que
     // su `jal 0x00000000` no encontraba el uid y hacía un switch sin completar.

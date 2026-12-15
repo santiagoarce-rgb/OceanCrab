@@ -4,6 +4,7 @@
 
 #if defined(SPONGEBOB_VULKAN_GE_BACKEND)
 
+#include "spongebob_photo.hpp"
 #include "spongebob_post_process.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
@@ -23,6 +24,7 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -2118,6 +2120,13 @@ GpuImage *record_post(VulkanState &s, VkCommandBuffer command, std::uint32_t fra
 }
 
 void save_window_shot(const Presenter &p, const void *pixels, const char *path) {
+    const bool bgra = p.format == VK_FORMAT_B8G8R8A8_UNORM || p.format == VK_FORMAT_B8G8R8A8_SRGB;
+    if (const std::string_view name = path; name.size() > 4u && name.substr(name.size() - 4u) == ".png") {
+        if (write_png(path, static_cast<const std::uint8_t *>(pixels), p.extent.width, p.extent.height,
+                      p.extent.width * 4u, bgra))
+            std::cerr << "[window] photo -> " << path << "\n";
+        return;
+    }
     const std::uint32_t format = p.format == VK_FORMAT_B8G8R8A8_UNORM || p.format == VK_FORMAT_B8G8R8A8_SRGB
                                      ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_ABGR8888;
     SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(
