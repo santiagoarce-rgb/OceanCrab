@@ -21,7 +21,7 @@ The game's MIPS code is translated to C++ ahead of time and compiled for your CP
 
 ## Download
 
-Get it from the [**latest release**](https://github.com/santiagoarce-rgb/OceanCrab/releases/latest): `OceanCrab-Setup.exe` for Windows, `OceanCrab-x86_64.AppImage` for Linux. You need your own copy of the game (an `.iso` of the USA version and its decrypted EBOOT); the launcher guides you and compiles it once for your computer (a few minutes on a recent desktop, under an hour on a 2-core laptop). *Check for updates* in the launcher installs new versions; they keep what is already compiled and only rebuild what changed. To build from source instead, see [Getting started](#getting-started).
+Get it from the [**latest release**](https://github.com/santiagoarce-rgb/OceanCrab/releases/latest): `OceanCrab-Setup.exe` for Windows, `OceanCrab-x86_64.AppImage` for Linux. You need your own copy of the game (an `.iso` of the USA version and its [decrypted EBOOT](#getting-the-decrypted-eboot)); the launcher guides you and compiles it once for your computer (a few minutes on a recent desktop, under an hour on a 2-core laptop). *Check for updates* in the launcher installs new versions; they keep what is already compiled and only rebuild what changed. To build from source instead, see [Getting started](#getting-started).
 
 On Linux, make the AppImage executable first (`chmod +x OceanCrab-x86_64.AppImage`). If dropping the files on the launcher does nothing (some desktops, such as niri, do not pass dropped files on), give them from a terminal; the launcher's window moves on by itself:
 
@@ -31,6 +31,29 @@ On Linux, make the AppImage executable first (`chmod +x OceanCrab-x86_64.AppImag
 ```
 
 `--build` and `--play` do the remaining steps from the terminal too.
+
+### Getting the decrypted EBOOT
+
+The EBOOT is the game's program. On the disc it is encrypted, and OceanCrab needs the decrypted copy that the free [PPSSPP](https://www.ppsspp.org/download/) emulator saves. You do this once:
+
+1. Install PPSSPP (any recent version) and open it.
+2. Go to **Settings → Tools → Developer tools** and tick **Dump decrypted EBOOT.BIN on game boot**.
+3. Go back, open the same `.iso` you gave OceanCrab, and wait until the game's first screen shows (the THQ logo is enough). Close PPSSPP.
+4. In the launcher, press **Look again**: it finds the file by itself and moves on.
+
+PPSSPP saves it as `ULUS10478.BIN` in its memory stick folder, under `PSP/SYSTEM/DUMP`. The launcher looks in:
+
+| System | Folder |
+|---|---|
+| Windows | `Documents\PPSSPP\PSP\SYSTEM\DUMP` (or `PPSSPP\PSP\SYSTEM\DUMP` in your user folder) |
+| Linux | `~/.config/ppsspp/PSP/SYSTEM/DUMP`, `~/.ppsspp/PSP/SYSTEM/DUMP`, or `~/.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/DUMP` (Flatpak) |
+
+If *Look again* does not find it, your PPSSPP keeps its memory stick elsewhere. A portable copy keeps it in the `memstick` folder next to `PPSSPP.exe`, and PPSSPP shows the folder in **Settings → System**. Press **Choose file** in the launcher and pick `ULUS10478.BIN`.
+
+Common problems:
+- *"This EBOOT is still encrypted"*: that is the `EBOOT.BIN` from inside the `.iso`. Use the `ULUS10478.BIN` that PPSSPP saves.
+- *"This is not the decrypted EBOOT of SpongeBob's Truth or Square"*: it must be the USA version, ULUS-10478. European and other copies have a different program.
+- No file appears in `DUMP`: the option was not ticked before the game started. Tick it and start the game again.
 
 ## Screenshots
 
