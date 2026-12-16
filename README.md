@@ -117,6 +117,8 @@ Its **Levels** tab builds every scene on the disc (28: the story levels, the hub
 
 ### The launcher's look
 
+Its **History** page tells the story of SpongeBob's Truth or Square on the PSP: how three studios made four different games, the working title *Happiness Squared*, the two story levels only the handhelds kept, how the versions compare, how it was received, and why the PSP disc matters to preservation today. It can be read while the game builds.
+
 The game's cutscenes play behind the launcher, silent and a little faster (untick **Movies**, bottom right, for the XMB picture). Next to **Music**, a list plays the PSP menu theme or any of the game's level tracks.
 
 ## Why

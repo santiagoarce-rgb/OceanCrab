@@ -4,6 +4,7 @@
 #include "media.hpp"
 #include "models.hpp"
 #include "export.hpp"
+#include "history.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
 #include "update.hpp"
@@ -141,6 +142,7 @@ std::string shell_quoted(const std::string &text) {
 // Null (the first font) when the font file is missing.
 ImFont *title_font = nullptr;
 ImFont *step_font = nullptr;
+ImFont *reading_font = nullptr;  // the History page
 
 void style(float scale, const fs::path &font) {
     ImGuiIO &io = ImGui::GetIO();
@@ -148,6 +150,7 @@ void style(float scale, const fs::path &font) {
         io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale));
         title_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(44.f * scale));
         step_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(24.f * scale));
+        reading_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(20.f * scale));
     }
     ImGui::StyleColorsDark();
     ImGuiStyle &s = ImGui::GetStyle();
@@ -197,6 +200,13 @@ private:
     void play_movie(const MovieFile &movie);
     void stop_movie();
     void stop_background_movie();
+    // The History page (history.hpp): the game's story, in chapters.
+    void history_page();
+    void history_paragraph(const char *text, float width);
+    bool history_open_{};
+    int history_goto_{-1};
+    int history_goto_frames_{};
+    int history_chapter_{};
     // The model viewer (models.hpp): every mesh on the disc.
     void model_viewer();
     void show_model(const ModelEntry &entry, std::size_t package = 0u);
@@ -1131,6 +1141,161 @@ void Window::export_note() {
     }
 }
 
+// The game's story to read: chapters on the left, the text on the right in a
+// column of comfortable width, over the dimmed background.
+void Window::history_page() {
+    background();
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::GetBackgroundDrawList()->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
+                                                  IM_COL32(4, 16, 27, 200));
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::SetNextWindowBgAlpha(0.f);
+    ImGui::Begin("History", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) history_open_ = false;
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("SpongeBob's Truth or Square on the PSP");
+    if (step_font != nullptr) ImGui::PopFont();
+    const auto &chapters = history_chapters();
+
+    const float list_width = std::clamp(view->Size.x * 0.24f, 200 * scale_, 300 * scale_);
+    ImGui::BeginChild("chapters", {list_width, 0}, ImGuiChildFlags_None);
+    ImGui::TextDisabled("Chapters");
+    for (int i = 0; i < static_cast<int>(chapters.size()); ++i) {
+        const bool here = i == history_chapter_;
+        if (here) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.85f, 0.35f, 1.f));
+        const std::string label = (i + 1 < static_cast<int>(chapters.size()) ? std::to_string(i + 1) + ".  " : std::string("    ")) +
+                                  chapters[i].title;
+        if (ImGui::Selectable(label.c_str(), here)) history_goto_ = i, history_goto_frames_ = 0;
+        if (here) ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.02f, 0.07f, 0.12f, 0.72f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10 * scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 24 * scale_});
+    ImGui::BeginChild("text", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float width = std::min(avail - 48 * scale_, 720 * scale_);
+    const float left = (avail - width) * 0.5f;
+    if (reading_font != nullptr) ImGui::PushFont(reading_font);
+    const float top = ImGui::GetScrollY();
+    int current = 0;
+    for (int i = 0; i < static_cast<int>(chapters.size()); ++i) {
+        const HistoryChapter &chapter = chapters[i];
+        if (i > 0) ImGui::Dummy({0, 28 * scale_});
+        ImGui::SetCursorPosX(left);
+        if (ImGui::GetCursorPosY() <= top + ImGui::GetWindowHeight() * 0.3f) current = i;
+        if (history_goto_ == i) {
+            // Again for a few frames: the scrollbar appearing rewraps the text above.
+            ImGui::SetScrollY(std::max(0.f, ImGui::GetCursorPosY() - 24 * scale_));
+            if (++history_goto_frames_ >= 4) history_goto_ = -1, history_goto_frames_ = 0;
+        }
+        // The chapter's number and title, and a line under them.
+        if (step_font != nullptr) ImGui::PushFont(step_font);
+        if (i + 1 < static_cast<int>(chapters.size())) {
+            ImGui::TextColored({0.80f, 0.35f, 0.27f, 1.f}, "%d", i + 1);
+            ImGui::SameLine();
+        }
+        ImGui::TextColored({1.f, 0.88f, 0.45f, 1.f}, "%s", chapter.title);
+        if (step_font != nullptr) ImGui::PopFont();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine({at.x + left, at.y}, {at.x + left + width, at.y}, IM_COL32(255, 225, 115, 70),
+                                            1.5f * scale_);
+        ImGui::Dummy({0, 6 * scale_});
+        const bool sources = std::strcmp(chapter.title, "Sources") == 0;
+        for (const char *paragraph : chapter.paragraphs) {
+            ImGui::SetCursorPosX(left);
+            if (sources) {
+                // Hanging indent, quieter.
+                ImGui::PushTextWrapPos(left + width);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.70f, 0.76f, 0.82f, 1.f));
+                ImGui::TextWrapped("%s", paragraph);
+                ImGui::PopStyleColor();
+                ImGui::PopTextWrapPos();
+                continue;
+            }
+            history_paragraph(paragraph, width);
+        }
+    }
+    ImGui::Dummy({0, ImGui::GetWindowHeight() * 0.5f});
+    if (reading_font != nullptr) ImGui::PopFont();
+    history_chapter_ = current;
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    ImGui::End();
+}
+
+void Window::history_paragraph(const char *text, float width) {
+    const float left = ImGui::GetCursorPosX();
+    if (text[0] == '@') {
+        const HistoryTable *table = history_table(text);
+        if (table == nullptr) return;
+        const int columns = static_cast<int>(table->header.size());
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {8 * scale_, 6 * scale_});
+        if (ImGui::BeginTable(text, columns, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp,
+                              {width, 0})) {
+            for (int c = 0; c < columns; ++c)
+                ImGui::TableSetupColumn(table->header[c], ImGuiTableColumnFlags_WidthStretch, c == 0 ? 0.8f : 1.f);
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            for (int c = 0; c < columns; ++c) {
+                ImGui::TableSetColumnIndex(c);
+                ImGui::TextColored({1.f, 0.88f, 0.45f, 1.f}, "%s", table->header[c]);
+            }
+            for (const auto &row : table->rows) {
+                ImGui::TableNextRow();
+                for (int c = 0; c < columns && c < static_cast<int>(row.size()); ++c) {
+                    ImGui::TableSetColumnIndex(c);
+                    if (c == 0) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.75f, 0.82f, 0.90f, 1.f));
+                    ImGui::TextWrapped("%s", row[c]);
+                    if (c == 0) ImGui::PopStyleColor();
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopStyleVar();
+        return;
+    }
+    if (text[0] == '#') {
+        ImGui::Dummy({0, 4 * scale_});
+        ImGui::SetCursorPosX(left);
+        ImGui::TextColored({0.55f, 0.82f, 1.f, 1.f}, "%s", text + 2);
+        return;
+    }
+    if (text[0] == '>') {
+        // A quotation: indented, in its own colour, with a bar on the left.
+        const float indent = 22 * scale_;
+        ImGui::SetCursorPosX(left + indent);
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        ImGui::PushTextWrapPos(left + width - indent);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.80f, 0.90f, 1.f, 1.f));
+        ImGui::TextWrapped("%s", text + 2);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        const float end = ImGui::GetItemRectMax().y;
+        ImGui::GetWindowDrawList()->AddRectFilled({start.x - indent * 0.6f, start.y}, {start.x - indent * 0.6f + 3 * scale_, end},
+                                                  IM_COL32(255, 225, 115, 160));
+        return;
+    }
+    if (text[0] == '-') {
+        ImGui::SetCursorPosX(left + 24 * scale_);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddCircleFilled({at.x - 12 * scale_, at.y + ImGui::GetTextLineHeight() * 0.5f},
+                                                    3 * scale_, IM_COL32(255, 225, 115, 255));
+        ImGui::PushTextWrapPos(left + width);
+        ImGui::TextWrapped("%s", text + 2);
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    ImGui::PushTextWrapPos(left + width);
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopTextWrapPos();
+}
+
 void Window::show_level(const LevelEntry &level) {
     level_name_ = level.name;
     level_error_.clear();
@@ -1328,6 +1493,10 @@ void Window::frame() {
         model_viewer();
         return;
     }
+    if (history_open_) {
+        history_page();
+        return;
+    }
     background();
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
@@ -1408,8 +1577,11 @@ void Window::frame() {
             if (ImGui::Button("Models", button)) models_open_ = true;
             ImGui::SetItemTooltip("Every 3D model on your disc, cut ones included.");
         }
+        if (ImGui::Button("History", {button.x, 0})) history_open_ = true;
+        ImGui::SetItemTooltip("The story of SpongeBob's Truth or Square on the PSP: how it was made, what it lost, what it kept.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
+    if (need_ != Need::Nothing && ImGui::SmallButton("Read the game's story meanwhile")) history_open_ = true;
     movies_list();
     if (!message_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
@@ -1438,6 +1610,11 @@ int Window::run() {
     if (const char *movie = std::getenv("OCEANCRAB_MOVIE")) play_movie({movie, fs::path(movie).stem().string()});
     if (std::getenv("OCEANCRAB_SHOT_MOVIES") != nullptr) open_movies_ = true;
     if (std::getenv("OCEANCRAB_SHOT_EBOOT_HELP") != nullptr) open_eboot_help_ = true;
+    // OCEANCRAB_SHOT_HISTORY=<chapter>: the History page at that chapter (from 1).
+    if (const char *chapter = std::getenv("OCEANCRAB_SHOT_HISTORY")) {
+        history_open_ = true;
+        history_goto_ = std::max(0, std::atoi(chapter) - 1);
+    }
     // OCEANCRAB_SHOT_MODEL=<name.msh>[,unnamed]: the model viewer, showing it once the disc is read.
     const char *shot_model = std::getenv("OCEANCRAB_SHOT_MODEL");
     // OCEANCRAB_SHOT_LEVEL=<name>[@<cut>]: the levels tab, showing it.
