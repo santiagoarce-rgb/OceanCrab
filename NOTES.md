@@ -1453,3 +1453,18 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
 - La cámara del juego mira ~30° hacia abajo: la "superficie" queda muy fuera de pantalla. El punto de la luz se acerca al borde
   (a lo largo de su dirección) y los rayos bajan en diagonal. "Cielo" = más lejos que `min(far·0.97, 160)`.
 - Desactivado en pantalla dividida (haría falta una pasada por vista). Hub: sin cielo, solo AO. Rock Bottom: los rayos le dan bruma.
+
+## 2026-12-15 (9) — Minijuegos en red: ad hoc emulado
+
+- **Causa del congelamiento al elegir Host/Join**: `sceUtilityGetSystemParamString` (0x34B78343, apodo) era un stub que no
+  escribía el búfer; el juego lo convierte a UTF-16 (`0x0881C2D4`) y gira en un bucle sobre basura (en `CPSPAdhoc`, ra
+  `0x08907A38`). Encontrado con gdb leyendo el `AllegrexContext` (registro con gpr[0]=0 y sp en RAM).
+- **`host/spongebob_adhoc.cpp`**: sceNet/sceNetAdhoc (solo **PDP**, puerto 0x309)/sceNetAdhocctl (Create/Scan/Join/
+  GetScanInfo/GetPeerList/Disconnect, handler `0x08907594` con eventos 1 conectar, 2 desconectar, 3 escaneo: pone bits en
+  `CPSPAdhoc+0x44`) + `sceWlanGetSwitchState` = 1 + `sceUtilityMsgDialog` (por ahora responde "sí" solo). UDP a un único
+  compañero: `PSPRECOMP_ADHOC=host[:port] | join:<addr>[:port]` (27313). Baliza cada 200 ms con MAC (02:0C:AB:00:00:01/02),
+  grupo, conectado, apodo. Los handlers se llaman con `host_call_guest` desde el HLE o desde `wait_vblank`.
+- Grupo del juego: `SBTOSOA`. Entradas: ScanInfo 0x1C bytes, PeerInfo 152 bytes.
+- **Probado** con dos copias en la misma PC por 127.0.0.1: anfitrión crea, el otro escanea y se une, lista de jugadores,
+  menú de los tres minijuegos, selección de personaje sincronizada y un partido de Check Please! con goles en las dos.
+  El menú admite hasta 4 jugadores (falta: más de un compañero).
