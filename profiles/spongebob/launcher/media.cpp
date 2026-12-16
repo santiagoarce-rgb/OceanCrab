@@ -303,6 +303,102 @@ std::vector<float> decode_music([[maybe_unused]] const fs::path &file) {
     return samples;
 }
 
+// --- the level music (VAG) ---
+
+std::vector<float> decode_vag(const fs::path &file) {
+    std::vector<float> out;
+    std::ifstream in(file, std::ios::binary);
+    const std::string data((std::istreambuf_iterator<char>(in)), {});
+    if (data.size() < 0x40u || data.compare(0u, 4u, "VAGp") != 0) return out;
+    const auto be32 = [&](std::size_t at) {
+        return (static_cast<std::uint32_t>(static_cast<unsigned char>(data[at])) << 24u) |
+               (static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 1u])) << 16u) |
+               (static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 2u])) << 8u) |
+               static_cast<unsigned char>(data[at + 3u]);
+    };
+    const std::uint32_t rate = std::clamp<std::uint32_t>(be32(0x10u), 4000u, 96000u);
+    const std::size_t end = std::min<std::size_t>(data.size(), 0x30u + be32(0x0Cu));
+    static constexpr int kFilter0[5] = {0, 60, 115, 98, 122}, kFilter1[5] = {0, 0, -52, -55, -60};
+    std::vector<float> mono;
+    int history1 = 0, history2 = 0;
+    for (std::size_t block = 0x30u; block + 16u <= end; block += 16u) {
+        const unsigned header = static_cast<unsigned char>(data[block]);
+        const unsigned flags = static_cast<unsigned char>(data[block + 1u]);
+        if (flags == 7u) break;
+        const int shift = static_cast<int>(header & 0x0Fu), filter = std::min(4, static_cast<int>(header >> 4u));
+        for (int i = 0; i < 28; ++i) {
+            const unsigned byte = static_cast<unsigned char>(data[block + 2u + static_cast<std::size_t>(i / 2)]);
+            int sample = static_cast<std::int16_t>(static_cast<std::uint16_t>(((i & 1) != 0 ? byte >> 4u : byte & 0x0Fu) << 12u));
+            sample >>= shift;
+            sample += (history1 * kFilter0[filter] + history2 * kFilter1[filter] + 32) / 64;
+            sample = std::clamp(sample, -32768, 32767);
+            history2 = history1;
+            history1 = sample;
+            mono.push_back(static_cast<float>(sample) / 32768.f);
+        }
+        if (flags == 1u) break;
+    }
+    if (mono.size() < 2u) return out;
+    const double step = static_cast<double>(rate) / kMixRate;
+    const std::size_t frames = static_cast<std::size_t>(static_cast<double>(mono.size() - 1u) / step);
+    out.reserve(frames * 2u);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const double at = static_cast<double>(i) * step;
+        const std::size_t index = static_cast<std::size_t>(at);
+        const float t = static_cast<float>(at - static_cast<double>(index));
+        const float value = mono[index] + (mono[index + 1u] - mono[index]) * t;
+        out.push_back(value);
+        out.push_back(value);
+    }
+    return out;
+}
+
+std::vector<MusicTrack> find_music(const fs::path &psp_game) {
+    static const std::map<std::string, std::string> known = {
+        {"hub_bgm2", "SpongeBob's house"},
+        {"memobj_music", "Memory objects"},
+        {"sl01_bgm", "Main menu"},
+        {"sl01_bgm2", "Jellyfish Fields"},
+        {"sl02_bgm2", "Sandy's treedome"},
+        {"sl03_bgm2", "Bikini Bottom"},
+        {"sbb1_bgm_16b", "Pretending to be tuff (boss)"},
+        {"sl04_bgm2", "Becoming a fry cook"},
+        {"sl05_bgm2", "Santa! Santa!! SANTA!!!"},
+        {"sl06_bgm2", "Mermaidman and Barnacleboy"},
+        {"sbb2_bgm2", "Squidward's patty (boss)"},
+        {"sl07_bgm2", "Rock Bottom"},
+        {"sl08_bgm2", "Kara-TAY with Sandy"},
+        {"sl09_bgm2", "Krusty Krab"},
+        {"sbb3_bgm2", "Plankton (final boss)"},
+    };
+    std::vector<MusicTrack> tracks{{fs::path(), "Menu theme (the PSP's)"}};
+    std::vector<MusicTrack> found;
+    std::error_code error;
+    for (const auto &entry : fs::directory_iterator(psp_game / "USRDIR" / "sound" / "music", error)) {
+        std::string stem = entry.path().stem().string();
+        std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::string extension = entry.path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (!entry.is_regular_file(error) || extension != ".wav") continue;
+        const auto it = known.find(stem);
+        found.push_back({entry.path(), it != known.end() ? it->second : entry.path().stem().string()});
+    }
+    // In the order of the story.
+    static const char *order[] = {"sl01_bgm", "hub_bgm2", "sl01_bgm2", "sl02_bgm2", "sl03_bgm2", "sbb1_bgm_16b",
+                                  "sl04_bgm2", "sl05_bgm2", "sl06_bgm2", "sbb2_bgm2", "sl07_bgm2", "sl08_bgm2",
+                                  "sl09_bgm2", "sbb3_bgm2", "memobj_music"};
+    const auto rank = [](const MusicTrack &track) {
+        std::string stem = track.path.stem().string();
+        std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return std::tolower(c); });
+        for (std::size_t i = 0; i < std::size(order); ++i)
+            if (stem == order[i]) return i;
+        return std::size(order);
+    };
+    std::sort(found.begin(), found.end(), [&](const MusicTrack &a, const MusicTrack &b) { return rank(a) < rank(b); });
+    tracks.insert(tracks.end(), found.begin(), found.end());
+    return tracks;
+}
+
 // --- movies ---
 
 struct Movie::State {
@@ -311,9 +407,10 @@ struct Movie::State {
 #endif
 };
 
-Movie::Movie(const fs::path &file, Mixer &mixer) : mixer_(mixer), file_(file), state_(std::make_unique<State>()) {
+Movie::Movie(const fs::path &file, Mixer &mixer, bool sound, double speed)
+    : mixer_(mixer), file_(file), speed_(speed), state_(std::make_unique<State>()) {
 #ifdef OCEANCRAB_MEDIA
-    error_ = state_->input.open(file, true, mixer.open());
+    error_ = state_->input.open(file, true, sound && mixer.open());
     if (!error_.empty()) return;
     Input &input = state_->input;
     if (input.video != nullptr) {
@@ -323,7 +420,7 @@ Movie::Movie(const fs::path &file, Mixer &mixer) : mixer_(mixer), file_(file), s
     if (input.format->duration > 0) duration_ = static_cast<double>(input.format->duration) / AV_TIME_BASE;
     has_audio_ = input.audio != nullptr;
     ok_ = true;
-    mixer_.movie_clear();
+    if (has_audio_) mixer_.movie_clear();
     start_ticks_ = SDL_GetTicks64();
     thread_ = std::thread([this] { decode(); });
 #else
@@ -334,7 +431,7 @@ Movie::Movie(const fs::path &file, Mixer &mixer) : mixer_(mixer), file_(file), s
 Movie::~Movie() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
-    mixer_.movie_clear();
+    if (has_audio_) mixer_.movie_clear();
 }
 
 void Movie::decode() {
@@ -380,7 +477,7 @@ void Movie::decode() {
 double Movie::position() const {
     if (has_audio_) return static_cast<double>(mixer_.movie_played()) / kMixRate;
     const std::uint64_t now = paused_ ? paused_at_ : SDL_GetTicks64();
-    return static_cast<double>(now - start_ticks_ - paused_ticks_) / 1000.0;
+    return static_cast<double>(now - start_ticks_ - paused_ticks_) / 1000.0 * speed_;
 }
 
 void Movie::set_paused(bool paused) {

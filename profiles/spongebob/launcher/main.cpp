@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <random>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -194,6 +195,7 @@ private:
     void movie_player();
     void play_movie(const MovieFile &movie);
     void stop_movie();
+    void stop_background_movie();
     // The model viewer (models.hpp): every mesh on the disc.
     void model_viewer();
     void show_model(const ModelEntry &entry, std::size_t package = 0u);
@@ -242,6 +244,19 @@ private:
     std::size_t clip_shown_{~std::size_t{0}};
     std::uint64_t opened_at_{};
     bool music_on_{true};
+    // The music to choose from (media.hpp), and the one picked.
+    std::vector<MusicTrack> tracks_;
+    std::size_t track_{};
+    std::future<std::vector<float>> track_job_;
+    // The disc's cutscenes behind the menu: silent, a little faster.
+    bool movie_background_{true};
+    std::unique_ptr<Movie> background_movie_;
+    SDL_Texture *background_movie_texture_{};
+    std::vector<std::uint8_t> background_movie_pixels_;
+    std::size_t background_movie_at_{~std::size_t{0}};
+    std::uint64_t background_movie_started_{};
+    void background_movie_frame();
+    void music_controls();
     // Movies.
     std::vector<MovieFolder> movies_;
     bool open_movies_{};
@@ -312,6 +327,7 @@ bool Window::open() {
 
 void Window::close() {
     stop_movie();
+    stop_background_movie();
     mixer_.reset();
     for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_, &movie_texture_, &model_texture_}) {
         if (*texture != nullptr) SDL_DestroyTexture(*texture);
@@ -579,12 +595,21 @@ SDL_Texture *Window::texture_of(const Image &image) {
 void Window::load_media() {
     if (!mixer_) mixer_ = std::make_unique<Mixer>();
     music_on_ = launcher_setting(where_, "Music", "true") != "false";
+    movie_background_ = launcher_setting(where_, "MovieBackground", "true") != "false";
     if (media_loaded_ || media_job_.valid() || !fs::exists(psp_game())) return;
-    media_job_ = std::async(std::launch::async, [this, folder = psp_game()] {
+    media_job_ = std::async(std::launch::async, [this, folder = psp_game(), wanted = launcher_setting(where_, "MusicTrack")] {
         background_image_ = load_png(folder / "PIC1.PNG");
         icon_image_ = load_png(folder / "ICON0.PNG");
         clip_ = decode_clip(folder / "ICON1.PMF");
-        music_ = decode_music(folder / "SND0.AT3");
+        tracks_ = find_music(folder);
+        track_ = 0u;
+        for (std::size_t i = 1u; i < tracks_.size(); ++i)
+            if (tracks_[i].path.filename().string() == wanted) track_ = i;
+        if (track_ != 0u) music_ = decode_vag(tracks_[track_].path);
+        if (music_.empty()) {
+            track_ = 0u;
+            music_ = decode_music(folder / "SND0.AT3");
+        }
     });
 }
 
@@ -612,10 +637,62 @@ void Window::media_frame() {
             clip_shown_ = frame;
         }
     }
+    if (track_job_.valid() && track_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        music_ = track_job_.get();
+        if (mixer_ && !music_.empty()) mixer_->set_music(music_);
+    }
     if (mixer_ && mixer_->open()) {
         if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_);
         mixer_->set_music_volume(music_on_ && movie_ == nullptr ? 0.8f : 0.f);
     }
+    background_movie_frame();
+}
+
+// The disc's cutscenes, one after another in a random order, silent and 1.25x
+// as fast, behind the main page (PIC1 shows until the first frame).
+void Window::background_movie_frame() {
+    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !models_open_ &&
+                        !movies_.empty() && !movies_.front().movies.empty();
+    if (!wanted) {
+        stop_background_movie();
+        return;
+    }
+    if (background_movie_ == nullptr || background_movie_->finished()) {
+        const auto &list = movies_.front().movies;  // the cutscenes
+        static std::mt19937 random{std::random_device{}()};
+        std::size_t next = random() % list.size();
+        if (list.size() > 1u && next == background_movie_at_) next = (next + 1u) % list.size();
+        background_movie_at_ = next;
+        background_movie_.reset();
+        background_movie_ = std::make_unique<Movie>(list[next].path, *mixer_, false, 1.25);
+        if (!background_movie_->ok()) {
+            background_movie_.reset();
+            movie_background_ = false;  // do not try every frame
+            return;
+        }
+        background_movie_started_ = SDL_GetTicks64();
+        if (background_movie_texture_ == nullptr || background_movie_pixels_.size() !=
+                static_cast<std::size_t>(background_movie_->width()) * background_movie_->height() * 4u) {
+            if (background_movie_texture_ != nullptr) SDL_DestroyTexture(background_movie_texture_);
+            background_movie_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                                          std::max(background_movie_->width(), 1),
+                                                          std::max(background_movie_->height(), 1));
+            background_movie_pixels_.clear();
+        }
+    }
+    std::vector<std::uint8_t> pixels;
+    if (background_movie_->take_frame(pixels) && background_movie_texture_ != nullptr &&
+        pixels.size() == static_cast<std::size_t>(background_movie_->width()) * background_movie_->height() * 4u) {
+        SDL_UpdateTexture(background_movie_texture_, nullptr, pixels.data(), background_movie_->width() * 4);
+        background_movie_pixels_ = std::move(pixels);
+    }
+}
+
+void Window::stop_background_movie() {
+    background_movie_.reset();
+    if (background_movie_texture_ != nullptr) SDL_DestroyTexture(background_movie_texture_);
+    background_movie_texture_ = nullptr;
+    background_movie_pixels_.clear();
 }
 
 // PIC1 fills the window (as on the PSP), and fades in; a shade keeps the text readable.
@@ -634,9 +711,62 @@ void Window::background() {
     draw->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y}, IM_COL32(4, 26, 41, 255));
     draw->AddImage(reinterpret_cast<ImTextureID>(background_), corner, {corner.x + width, corner.y + height}, {0, 0},
                    {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * fade)));
+    if (background_movie_ != nullptr && background_movie_texture_ != nullptr && !background_movie_pixels_.empty()) {
+        // The movie fills the window too, fading in over PIC1.
+        const float aspect = static_cast<float>(background_movie_->width()) / static_cast<float>(background_movie_->height());
+        float movie_width = view->Size.x, movie_height = movie_width / aspect;
+        if (movie_height < view->Size.y) {
+            movie_height = view->Size.y;
+            movie_width = movie_height * aspect;
+        }
+        const ImVec2 at{view->Pos.x + (view->Size.x - movie_width) * 0.5f, view->Pos.y + (view->Size.y - movie_height) * 0.5f};
+        const float shown = std::min(1.f, static_cast<float>(SDL_GetTicks64() - background_movie_started_) / 800.f);
+        draw->AddImage(reinterpret_cast<ImTextureID>(background_movie_texture_), at, {at.x + movie_width, at.y + movie_height},
+                       {0, 0}, {1, 1}, IM_COL32(255, 255, 255, static_cast<int>(255 * shown * fade)));
+    }
     const ImU32 dark = IM_COL32(4, 18, 30, 225), clear = IM_COL32(4, 18, 30, 60);
     draw->AddRectFilledMultiColor(view->Pos, {view->Pos.x + view->Size.x * 0.68f, view->Pos.y + view->Size.y}, dark,
                                   clear, clear, dark);
+}
+
+// Bottom right, as small as the update buttons: the movies behind, the music
+// on or off, and which.
+void Window::music_controls() {
+    if (tracks_.empty() && music_.empty()) return;
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float box = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
+    const bool movies = media_available() && !movies_.empty();
+    const float combo = 210 * scale_;
+    const float width = (movies ? box + ImGui::CalcTextSize("Movies").x + style.ItemSpacing.x : 0.f) + box +
+                        ImGui::CalcTextSize("Music").x + (tracks_.size() > 1u ? style.ItemSpacing.x + combo : 0.f);
+    ImGui::SameLine(ImGui::GetWindowWidth() - style.WindowPadding.x - width);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, 0.f});
+    if (movies) {
+        if (ImGui::Checkbox("Movies", &movie_background_))
+            set_launcher_setting(where_, "MovieBackground", movie_background_ ? "true" : "false");
+        ImGui::SetItemTooltip("The game's cutscenes behind this page, silent.");
+        ImGui::SameLine();
+    }
+    if (ImGui::Checkbox("Music", &music_on_)) set_launcher_setting(where_, "Music", music_on_ ? "true" : "false");
+    if (tracks_.size() > 1u) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(combo);
+        if (ImGui::BeginCombo("##track", tracks_[track_].title.c_str(), ImGuiComboFlags_HeightLarge)) {
+            for (std::size_t i = 0u; i < tracks_.size(); ++i)
+                if (ImGui::Selectable(tracks_[i].title.c_str(), i == track_) && i != track_ && !track_job_.valid()) {
+                    track_ = i;
+                    music_on_ = true;
+                    set_launcher_setting(where_, "Music", "true");
+                    set_launcher_setting(where_, "MusicTrack", tracks_[i].path.filename().string());
+                    track_job_ = std::async(std::launch::async, [track = tracks_[i], folder = psp_game()] {
+                        return track.path.empty() ? decode_music(folder / "SND0.AT3") : decode_vag(track.path);
+                    });
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("The music of this page: the PSP menu's, or any from the game.");
+    }
+    ImGui::PopStyleVar();
 }
 
 // The game's icon (its XMB animation when there is one), then the title.
@@ -1247,15 +1377,7 @@ void Window::frame() {
     updates();
     ImGui::SetCursorPosY(bottom);
     ImGui::TextDisabled("%s", where_.data.string().c_str());
-    if (!music_.empty()) {
-        // Bottom right, as small as the update buttons.
-        const char *label = "Music";
-        const float width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
-        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - width);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, 0.f});
-        if (ImGui::Checkbox(label, &music_on_)) set_launcher_setting(where_, "Music", music_on_ ? "true" : "false");
-        ImGui::PopStyleVar();
-    }
+    music_controls();
     ImGui::End();
 }
 

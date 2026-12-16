@@ -78,10 +78,22 @@ private:
 // The music, decoded whole. Empty when it cannot be read.
 std::vector<float> decode_music(const std::filesystem::path &file);
 
+// The game's level music (USRDIR/sound/music/*.wav): PSP VAG, mono ADPCM
+// ("VAGp", big-endian data size @0x0C and rate @0x10, data from 0x30). Needs
+// no FFmpeg. Empty when it is not one.
+std::vector<float> decode_vag(const std::filesystem::path &file);
+struct MusicTrack {
+    std::filesystem::path path;  // empty = the menu theme (SND0.AT3)
+    std::string title;
+};
+// The menu theme, then the disc's music.
+std::vector<MusicTrack> find_music(const std::filesystem::path &psp_game);
+
 // A movie, decoded on a thread of its own: frames to show, and audio for the mixer.
 class Movie {
 public:
-    Movie(const std::filesystem::path &file, Mixer &mixer);
+    // Without sound (the launcher's background), `speed` times as fast.
+    Movie(const std::filesystem::path &file, Mixer &mixer, bool sound = true, double speed = 1.0);
     ~Movie();
     [[nodiscard]] bool ok() const { return ok_; }
     [[nodiscard]] const std::string &error() const { return error_; }
@@ -110,6 +122,7 @@ private:
     int height_{};
     double duration_{};
     bool has_audio_{};
+    double speed_{1.0};
     std::atomic<bool> stop_{false};
     std::atomic<bool> done_{false};
     std::atomic<bool> paused_{false};
