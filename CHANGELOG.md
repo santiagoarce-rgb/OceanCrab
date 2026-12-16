@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.20.1 — The game's story
+
+Online co-op and the mini games need this same version on every computer.
 
 ### New
 - **History** in the launcher: the story of SpongeBob's Truth or Square on the PSP, from its announcement to why the PSP disc matters today, in chapters, with the release dates, a side-by-side of the four versions and the sources. It can be read while the game builds.
