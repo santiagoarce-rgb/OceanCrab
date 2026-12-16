@@ -8,7 +8,7 @@ Online co-op and the mini games need this same version on every computer.
 - Launcher: *Shuffle* in the music list (bottom right). A random track follows each one; the game's music is made to loop, so a short track plays a few times (about two minutes) and fades out at the end of a loop.
 - *Original experience* (F1 › Settings › Graphics): one button to play it as the PSP showed it. 480×272 with sharp pixels, the original 38.5 fps and draw distance, no effects or custom shader, and the PSP's screen grid. Every option can still be changed afterwards; the resolution applies after a restart.
 - *PSP screen grid* (F1 › Settings › Graphics › Screen, `[Display] LcdGrid = 0–100`): each of the PSP's 480×272 pixels is drawn as a cell with a dark gap, like its LCD up close. It shows once the window is at least twice the PSP's size (best with integer scaling), and needs the Vulkan window.
-
+- Cut levels (F1 › Game › Level select › Unused levels): you can walk on the whole level. Their old collision only covered a few paths (in *st01*, about 0.5% of the ground); now everything there is to stand on in the scenery becomes collision too, simplified to fit the game's format. *dbb1* and *level3* gain it as well.
 
 ## 0.20.3 — Windows installer fix
 

@@ -37,6 +37,8 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_level.cpp
     host/spongebob_cut_levels.cpp
     host/spongebob_pkg.cpp
+    # The cut levels' collision is made from their scenery's meshes (decode_model).
+    launcher/models.cpp
     host/spongebob_menu_tools.cpp
     host/spongebob_texture_inspector.cpp
     host/spongebob_coop.cpp

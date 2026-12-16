@@ -1482,3 +1482,21 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   (primeros 64 bytes de ADPCM) y la voz decodifica los de la pista elegida (`SasVoiceState::replacement`).
 - Launcher: `.glb` con PNG sin compresión (deflate stored) por textura; las tiras se pasan a triángulos alternando el orden y
   quitando las degeneradas; el "stand" del visor nunca se exporta. Verificado leyendo el `.glb` y dibujándolo con sus texturas.
+
+## 2026-12-16 — colisión de los niveles cortados desde el escenario (0.50.0)
+
+- El usuario: en st01 "casi nada tiene colisiones, incluido el piso". Medido (mapa visto desde arriba): la colisión vieja
+  (`col_*.cmh` del `.cms`) cubre ~0.5 % del suelo de st01 (un caminito junto al inicio); el resto del escenario no tenía nada.
+- `scenery_triangles` (en `host/spongebob_cut_levels.cpp`) decodifica cada pieza del `_scene.bms` con `oceancrab::decode_model`
+  (`launcher/models.cpp`, ahora también compilado en el juego) y `merge_collision` la convierte: solo lo que mira arriba/abajo
+  (|n.y| > 0.35, orientado hacia arriba como en los `.ocs` reales: `cross(v1-v0, v2-v0).y > 0`), cada pieza en su propia
+  rejilla de 48 celdas por lado (mín. 0.3) y, si no cabe, se quitan primero las piezas con menos área de piso (hojas, plantas).
+  Piezas pequeñas y muy densas (< 20 de lado, > 1500 triángulos: matas de coral de 5955) se vuelven una caja con paredes.
+  Domos de cielo fuera (detectados con la caja de los vértices: la escena de dbb1 trae las cajas en cero).
+- El límite real es el octree: **referencias totales ≤ 65535** (u16 de la primera ref por nodo). Con cajas AABB, un triángulo
+  inclinado grande entraba en cientos de hojas (800 000 refs con 21 000 triángulos); ahora la prueba es triángulo-caja (SAT)
+  y no se subdivide por debajo de 1 unidad. Los niveles reales: ≤ 11 000 triángulos, ~3.7 refs por triángulo, hojas ≤ 25.
+- Resultado: st01 16 868 triángulos (4506 viejos), dkf1 14 353, dbb1 16 662 (antes 634), level1-3 parecido; ~0.5 s al cargar.
+  Probado en headless en st01: camina por el pasto sin hundirse. `PSPRECOMP_CUT_COLLISION_LOG` traza cada intento.
+- Pendiente del pedido del usuario: distancia de dibujo extendida (escenario y objetos por separado, LoD) y truco de los
+  carros del minijuego en los niveles.

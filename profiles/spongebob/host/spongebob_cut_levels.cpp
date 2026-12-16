@@ -3,11 +3,16 @@
 #include "spongebob_level.hpp"
 #include "spongebob_music.hpp"
 #include "spongebob_pkg.hpp"
+#include "../launcher/models.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <array>
 #include <cctype>
+#include <cmath>
+#include <map>
+#include <set>
+#include <unordered_map>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -146,6 +151,231 @@ bool old_collision(const std::vector<PkgFile> &files, std::vector<Vec3> &vertice
 //   in the leaves (at most 25 in the game's);
 //   triangles of 8: u16 0xFACE, u16 vertex[3];
 //   references: u16 triangle, a leaf's in a row.
+// The scenery as collision. The old collision ("col_*.cmh") leaves out most of a
+// cut level, the ground included, so every piece of its scene (.bms: 0xB4-byte
+// records from 0x18, position @8, mesh @0x6C, world box @0x8C; pieces are only
+// moved) adds its triangles, sky domes left out. World triangles, 9 floats each.
+struct WorldTriangle {
+    float p[3][3];
+};
+struct WorldPiece {
+    std::vector<WorldTriangle> triangles;
+    float extent{};  // its longest side
+    bool solid{};    // a box standing in for it: its sides are walls too
+    float floor{};   // the area of what faces up or down: what there is to stand on
+    Box box{};       // from its vertices (some scenes, dbb1's, keep no box)
+};
+
+// A box's twelve triangles, for a small piece too detailed to keep (a clump of coral: thousands of triangles).
+std::vector<WorldTriangle> box_triangles(const float lo[3], const float hi[3]) {
+    const auto corner = [&](int i, float out[3]) {
+        out[0] = (i & 1) != 0 ? hi[0] : lo[0];
+        out[1] = (i & 2) != 0 ? hi[1] : lo[1];
+        out[2] = (i & 4) != 0 ? hi[2] : lo[2];
+    };
+    static constexpr int kFaces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+    std::vector<WorldTriangle> out;
+    for (const auto &face : kFaces) {
+        const int order[2][3] = {{face[0], face[1], face[2]}, {face[0], face[2], face[3]}};
+        for (const auto &t : order) {
+            WorldTriangle triangle{};
+            for (int c = 0; c < 3; ++c) corner(t[c], triangle.p[c]);
+            out.push_back(triangle);
+        }
+    }
+    return out;
+}
+
+std::vector<WorldPiece> scenery_triangles(const std::vector<PkgFile> &files) {
+    std::vector<WorldPiece> out;
+    std::map<std::string, const PkgFile *> by_name;
+    for (const PkgFile &file : files) {
+        std::string name = file.name;
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+        by_name[name] = &file;
+    }
+    const auto scene_file = std::find_if(files.begin(), files.end(),
+                                         [](const PkgFile &entry) { return entry.name.ends_with("_scene.bms"); });
+    if (scene_file == files.end()) return out;
+    const std::optional<std::string> scene = pkg_unpack(*scene_file);
+    if (!scene || scene->size() < 0x18u) return out;
+    std::uint32_t count = get_le32(*scene, 0x14u);
+    if (0x18u + static_cast<std::size_t>(count) * 0xB4u > scene->size()) return out;
+    struct Piece {
+        std::string mesh;
+        float position[3];
+    };
+    std::vector<Piece> pieces;
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        const std::size_t at = 0x18u + static_cast<std::size_t>(i) * 0xB4u;
+        Piece piece{};
+        piece.mesh.assign(scene->c_str() + at + 0x6Cu, ::strnlen(scene->c_str() + at + 0x6Cu, 0x20u));
+        std::transform(piece.mesh.begin(), piece.mesh.end(), piece.mesh.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        for (int a = 0; a < 3; ++a) {
+            piece.position[a] = get_float(*scene, at + 8u + static_cast<std::size_t>(a) * 4u);
+        }
+        pieces.push_back(std::move(piece));
+    }
+    std::map<std::string, std::optional<oceancrab::Model>> meshes;
+    for (std::size_t i = 0u; i < pieces.size(); ++i) {
+        const Piece &piece = pieces[i];
+        if (piece.mesh.empty()) continue;
+        auto [slot, fresh] = meshes.try_emplace(piece.mesh);
+        if (fresh) {
+            const auto file = by_name.find(piece.mesh);
+            const std::optional<std::string> bytes = file != by_name.end() ? pkg_unpack(*file->second) : std::nullopt;
+            std::string ignored;
+            if (bytes) slot->second = oceancrab::decode_model(*bytes, ignored);
+            if (slot->second && slot->second->skinned) slot->second.reset();  // nothing in a scene moves
+        }
+        if (!slot->second) continue;
+        const oceancrab::Model &model = *slot->second;
+        WorldPiece world;
+        float lo[3]{1e30f, 1e30f, 1e30f}, hi[3]{-1e30f, -1e30f, -1e30f};
+        for (const oceancrab::Model::Strip &strip : model.strips)
+            for (std::uint32_t k = 2u; k < strip.count; ++k) {
+                WorldTriangle triangle{};
+                for (std::uint32_t c = 0u; c < 3u; ++c) {
+                    const oceancrab::Model::Vertex &v = model.vertices[strip.first + k - 2u + c];
+                    triangle.p[c][0] = v.x + piece.position[0];
+                    triangle.p[c][1] = v.y + piece.position[1];
+                    triangle.p[c][2] = v.z + piece.position[2];
+                    for (int a = 0; a < 3; ++a)
+                        lo[a] = std::min(lo[a], triangle.p[c][a]), hi[a] = std::max(hi[a], triangle.p[c][a]);
+                }
+                world.triangles.push_back(triangle);
+            }
+        if (world.triangles.empty()) continue;
+        world.extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+        for (int a = 0; a < 3; ++a) world.box.lo[a] = lo[a], world.box.hi[a] = hi[a];
+        for (const WorldTriangle &t : world.triangles) {
+            const float e1[3]{t.p[1][0] - t.p[0][0], t.p[1][1] - t.p[0][1], t.p[1][2] - t.p[0][2]};
+            const float e2[3]{t.p[2][0] - t.p[0][0], t.p[2][1] - t.p[0][1], t.p[2][2] - t.p[0][2]};
+            const float ny = e1[2] * e2[0] - e1[0] * e2[2];
+            const float nx = e1[1] * e2[2] - e1[2] * e2[1], nz = e1[0] * e2[1] - e1[1] * e2[0];
+            const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (length > 0.0f && std::fabs(ny) > 0.35f * length) world.floor += 0.5f * length;
+        }
+        if (world.extent < 20.0f && world.triangles.size() > 1500u) {
+            world.triangles = box_triangles(lo, hi);
+            world.solid = true;
+        }
+        out.push_back(std::move(world));
+    }
+    // No sky domes: tall and round, holding the centre of at least half of the other pieces.
+    std::vector<bool> dome(out.size(), false);
+    for (std::size_t i = 0u; i < out.size(); ++i) {
+        const Box &box = out[i].box;
+        const float wide = std::max(box.hi[0] - box.lo[0], box.hi[2] - box.lo[2]), tall = box.hi[1] - box.lo[1];
+        if (out.size() < 4u || wide <= 0.0f || tall < wide * 0.4f) continue;
+        std::size_t inside = 0u;
+        for (std::size_t j = 0u; j < out.size(); ++j) {
+            if (j == i) continue;
+            bool in = true;
+            for (int a = 0; a < 3; ++a) {
+                const float centre = (out[j].box.lo[a] + out[j].box.hi[a]) * 0.5f;
+                in = in && centre >= box.lo[a] && centre <= box.hi[a];
+            }
+            inside += in ? 1u : 0u;
+        }
+        dome[i] = inside * 2u >= out.size() - 1u;
+    }
+    std::vector<WorldPiece> kept;
+    for (std::size_t i = 0u; i < out.size(); ++i)
+        if (!dome[i]) kept.push_back(std::move(out[i]));
+    return kept;
+}
+
+// Into the octree's form, vertices `cell` apart merged (the scenery is far
+// denser than collision needs). Floors and slopes face up (cross(v1 - v0,
+// v2 - v0).y > 0, as in the shipped .ocs files); walls get both faces, as the
+// strips' winding says nothing of which side is outside. False when the
+// result has more than the format's 65535 vertices or triangles.
+bool merge_collision(const std::vector<WorldPiece> &pieces, float detail, float min_floor,
+                     std::vector<Vec3> &vertices, std::vector<Triangle> &triangles) {
+    struct Key {
+        std::int32_t x, y, z;
+        bool operator==(const Key &o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key &k) const {
+            return (static_cast<std::size_t>(k.x) * 73856093u) ^ (static_cast<std::size_t>(k.y) * 19349663u) ^
+                   (static_cast<std::size_t>(k.z) * 83492791u);
+        }
+    };
+    std::unordered_map<Key, std::uint32_t, KeyHash> index;
+    std::vector<std::array<double, 4>> sums;  // the merged vertices' average
+    std::set<std::array<std::uint32_t, 3>> seen;
+    std::vector<std::array<std::uint32_t, 3>> faces;
+    std::vector<bool> face_solid;
+    for (const WorldPiece &piece : pieces) {
+      if (piece.floor < min_floor && !piece.solid) continue;
+      // Each piece on a grid of its own, `detail` cells along its longest side (at least 0.3 apart):
+      // a big slope keeps its shape, a small rock becomes a few faces.
+      index.clear();
+      const float cell = std::max(0.3f, piece.extent / detail);
+      for (const WorldTriangle &triangle : piece.triangles) {
+        std::array<std::uint32_t, 3> face{};
+        for (int c = 0; c < 3; ++c) {
+            const Key key{static_cast<std::int32_t>(std::floor(triangle.p[c][0] / cell)),
+                          static_cast<std::int32_t>(std::floor(triangle.p[c][1] / cell)),
+                          static_cast<std::int32_t>(std::floor(triangle.p[c][2] / cell))};
+            auto [it, fresh] = index.try_emplace(key, static_cast<std::uint32_t>(sums.size()));
+            if (fresh) sums.push_back({0.0, 0.0, 0.0, 0.0});
+            auto &sum = sums[it->second];
+            for (int a = 0; a < 3; ++a) sum[a] += triangle.p[c][a];
+            sum[3] += 1.0;
+            face[c] = it->second;
+        }
+        if (face[0] == face[1] || face[1] == face[2] || face[0] == face[2]) continue;
+        faces.push_back(face);
+        face_solid.push_back(piece.solid);
+      }
+    }
+    std::vector<Vec3> merged(sums.size());
+    for (std::size_t i = 0u; i < sums.size(); ++i)
+        for (int a = 0; a < 3; ++a) merged[i].v[a] = static_cast<float>(sums[i][a] / sums[i][3]);
+    std::vector<std::uint32_t> remap(merged.size(), 0xFFFFFFFFu);
+    const auto vertex = [&](std::uint32_t i) {
+        if (remap[i] == 0xFFFFFFFFu) {
+            remap[i] = static_cast<std::uint32_t>(vertices.size());
+            vertices.push_back(merged[i]);
+        }
+        return remap[i];
+    };
+    const auto emit = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+        // The same three corners once per winding: turned to start at the smallest, the order is kept.
+        std::array<std::uint32_t, 3> key{a, b, c};
+        while (key[0] > key[1] || key[0] > key[2]) key = {key[1], key[2], key[0]};
+        if (!seen.insert(key).second) return;
+        const std::uint32_t i = vertex(a), j = vertex(b), k = vertex(c);
+        if (i > 0xFFFFu || j > 0xFFFFu || k > 0xFFFFu) return;
+        triangles.push_back(Triangle{{static_cast<std::uint16_t>(i), static_cast<std::uint16_t>(j),
+                                      static_cast<std::uint16_t>(k)}});
+    };
+    for (std::size_t f = 0u; f < faces.size(); ++f) {
+        const auto &face = faces[f];
+        const float *p0 = merged[face[0]].v, *p1 = merged[face[1]].v, *p2 = merged[face[2]].v;
+        const float e1[3]{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+        const float e2[3]{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+        const float n[3]{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+        const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (length < 1e-6f) continue;
+        // What to stand on, facing up whichever way the strip wound it (the old collision has the walls).
+        const float up = n[1] / length;
+        if (up > 0.35f) {
+            emit(face[0], face[1], face[2]);
+        } else if (up < -0.35f) {
+            emit(face[0], face[2], face[1]);
+        } else if (face_solid[f]) {
+            emit(face[0], face[1], face[2]);
+            emit(face[0], face[2], face[1]);
+        }
+    }
+    return vertices.size() <= 0xFFFFu && triangles.size() <= 0xFFFFu;
+}
+
 class OctreeBuilder {
 public:
     OctreeBuilder(const std::vector<Vec3> &vertices, const std::vector<Triangle> &triangles)
@@ -219,6 +449,7 @@ public:
 private:
     static constexpr std::size_t kLeafTriangles = 24u;
     static constexpr int kMaxDepth = 10;
+    static constexpr float kMinCell = 1.0f;  // a smaller one cannot part what is left: it only repeats references
 
     struct Node {
         std::uint16_t first = 0u, count = 0u, parent = 0u;
@@ -234,6 +465,45 @@ private:
         return true;
     }
 
+    // Whether the triangle itself reaches into `box` (separating axes, Akenine-Moller), a little
+    // grown so that one lying on a face counts on both sides. Its bounding box alone would put a
+    // long slope in every leaf under it.
+    bool triangle_touches(std::uint16_t triangle, const Box &box) const {
+        if (!touches(boxes_[triangle], box)) return false;
+        float centre[3], half[3], v[3][3];
+        for (int a = 0; a < 3; ++a) {
+            centre[a] = (box.lo[a] + box.hi[a]) * 0.5f;
+            half[a] = (box.hi[a] - box.lo[a]) * 0.5f + 1e-3f;
+        }
+        for (int k = 0; k < 3; ++k)
+            for (int a = 0; a < 3; ++a) v[k][a] = vertices_[triangles_[triangle].index[k]].v[a] - centre[a];
+        const float edges[3][3]{{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]},
+                                {v[2][0] - v[1][0], v[2][1] - v[1][1], v[2][2] - v[1][2]},
+                                {v[0][0] - v[2][0], v[0][1] - v[2][1], v[0][2] - v[2][2]}};
+        const auto separated = [&](const float axis[3]) {
+            float lo = 1e30f, hi = -1e30f;
+            for (int k = 0; k < 3; ++k) {
+                const float d = v[k][0] * axis[0] + v[k][1] * axis[1] + v[k][2] * axis[2];
+                lo = std::min(lo, d), hi = std::max(hi, d);
+            }
+            const float r = half[0] * std::fabs(axis[0]) + half[1] * std::fabs(axis[1]) + half[2] * std::fabs(axis[2]);
+            return lo > r || hi < -r;
+        };
+        for (const auto &e : edges)
+            for (int a = 0; a < 3; ++a) {
+                float axis[3]{0.0f, 0.0f, 0.0f}, unit[3]{0.0f, 0.0f, 0.0f};
+                unit[a] = 1.0f;
+                axis[0] = unit[1] * e[2] - unit[2] * e[1];
+                axis[1] = unit[2] * e[0] - unit[0] * e[2];
+                axis[2] = unit[0] * e[1] - unit[1] * e[0];
+                if (separated(axis)) return false;
+            }
+        const float normal[3]{edges[0][1] * edges[1][2] - edges[0][2] * edges[1][1],
+                              edges[0][2] * edges[1][0] - edges[0][0] * edges[1][2],
+                              edges[0][0] * edges[1][1] - edges[0][1] * edges[1][0]};
+        return !separated(normal);
+    }
+
     std::size_t add(const Box &box, const std::vector<std::uint16_t> &inside, int depth, std::size_t parent,
                     std::uint8_t octant) {
         const std::size_t index = nodes_.size();
@@ -242,7 +512,7 @@ private:
         nodes_[index].parent = static_cast<std::uint16_t>(parent);
         nodes_[index].octant = octant;
         nodes_[index].children.fill(0xFFFFu);
-        if (inside.size() <= kLeafTriangles || depth >= kMaxDepth) {
+        if (inside.size() <= kLeafTriangles || depth >= kMaxDepth || box.hi[0] - box.lo[0] < kMinCell) {
             nodes_[index].leaf = true;
             nodes_[index].first = static_cast<std::uint16_t>(references_.size());
             nodes_[index].count = static_cast<std::uint16_t>(inside.size());
@@ -259,7 +529,7 @@ private:
             }
             std::vector<std::uint16_t> held;
             for (const std::uint16_t triangle : inside)
-                if (touches(boxes_[triangle], part)) held.push_back(triangle);
+                if (triangle_touches(triangle, part)) held.push_back(triangle);
             if (held.empty()) continue;
             const std::size_t made = add(part, held, depth + 1, index, child);
             nodes_[index].children[child] = static_cast<std::uint16_t>(made);
@@ -320,15 +590,45 @@ std::string scenery_package(const std::string &code, std::vector<PkgFile> files)
     PkgFile bms = *scene;
     bms.name = code + ".bms";
 
-    std::vector<Vec3> vertices;
-    std::vector<Triangle> triangles;
+    std::vector<Vec3> old_vertices;
+    std::vector<Triangle> old_triangles;
     std::string ocs, ocd;
-    if (old_collision(files, vertices, triangles)) {
+    const bool has_old = old_collision(files, old_vertices, old_triangles);
+    // The old collision, then the scenery merged ever more coarsely until the octree fits its 16-bit fields.
+    const std::vector<WorldPiece> scenery = scenery_triangles(files);
+    std::size_t scenery_count = 0u;
+    for (const WorldPiece &piece : scenery) scenery_count += piece.triangles.size();
+    // First the least there is to stand on goes (leaves, plants), then detail.
+    const float detail = 48.0f;
+    for (float min_floor = 0.0f; !scenery.empty() && min_floor < 400.0f && ocs.empty();
+         min_floor = min_floor == 0.0f ? 0.5f : min_floor * 1.5f) {
+        const float cell = min_floor;
+        std::vector<Vec3> vertices = has_old ? old_vertices : std::vector<Vec3>{};
+        std::vector<Triangle> triangles = has_old ? old_triangles : std::vector<Triangle>{};
+        const bool merged = merge_collision(scenery, detail, min_floor, vertices, triangles);
+        if (std::getenv("PSPRECOMP_CUT_COLLISION_LOG") != nullptr)
+            std::cerr << "[level] " << code << " collision try: floor at least " << cell << ", " << triangles.size()
+                      << " triangles, " << vertices.size() << " vertices" << (merged ? "" : " (too many)") << "\n";
+        if (!merged || triangles.size() > 24000u) continue;
         OctreeBuilder octree(vertices, triangles);
         if (octree.build(ocs, ocd))
-            std::cerr << "[level] " << code << " collision: " << triangles.size() << " triangles, " << vertices.size()
+            std::cerr << "[level] " << code << " collision: " << triangles.size() << " triangles ("
+                      << old_triangles.size() << " old, the rest from " << scenery_count
+                      << " of the scenery's: pieces with at least " << cell << " to stand on), " << vertices.size()
                       << " vertices, octree of " << octree.nodes() << " nodes and " << octree.references()
                       << " references\n";
+        else {
+            if (std::getenv("PSPRECOMP_CUT_COLLISION_LOG") != nullptr)
+                std::cerr << "[level] " << code << " collision try: octree of " << octree.nodes() << " nodes, "
+                          << octree.references() << " references does not fit\n";
+            ocs.clear();
+        }
+    }
+    if (ocs.empty() && has_old) {
+        OctreeBuilder octree(old_vertices, old_triangles);
+        if (octree.build(ocs, ocd))
+            std::cerr << "[level] " << code << " collision: only the old one, " << old_triangles.size()
+                      << " triangles\n";
         else
             ocs.clear();
     }
