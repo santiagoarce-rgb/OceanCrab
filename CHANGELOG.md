@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 — Blender, music and movies
+
+Online co-op and the mini games need this same version on every computer.
 
 ### New
 - **Export models and levels for Blender**: the model viewer's *Export for Blender* saves a `.glb` (glTF 2.0) with the textures and vertex colours inside, in the `exports` folder. Blender opens it with File › Import › glTF 2.0.
