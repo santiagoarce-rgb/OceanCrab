@@ -31,6 +31,26 @@ void put_be32(std::vector<std::uint8_t> &out, std::uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<std::uint8_t>(value >> shift));
 }
 
+std::string json_string(const std::string &text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (static_cast<unsigned char>(c) < 0x20u) continue;
+        out += c;
+    }
+    return out + "\"";
+}
+
+std::string number(float value) {
+    if (!std::isfinite(value)) value = 0.f;
+    std::ostringstream text;
+    text.precision(9);
+    text << value;
+    return text.str();
+}
+
+}  // namespace
+
 // A PNG of RGBA pixels (R in the low byte), deflate with stored blocks: the
 // textures are small, and Blender does not mind.
 std::vector<std::uint8_t> encode_png(const ModelTexture &texture) {
@@ -80,26 +100,6 @@ std::vector<std::uint8_t> encode_png(const ModelTexture &texture) {
     chunk("IEND", {});
     return png;
 }
-
-std::string json_string(const std::string &text) {
-    std::string out = "\"";
-    for (const char c : text) {
-        if (c == '"' || c == '\\') out += '\\';
-        if (static_cast<unsigned char>(c) < 0x20u) continue;
-        out += c;
-    }
-    return out + "\"";
-}
-
-std::string number(float value) {
-    if (!std::isfinite(value)) value = 0.f;
-    std::ostringstream text;
-    text.precision(9);
-    text << value;
-    return text.str();
-}
-
-}  // namespace
 
 std::string export_glb(const Model &model, const std::string &name, unsigned hidden, const std::filesystem::path &file) {
     // Triangles per texture (-1: none), from the strips.

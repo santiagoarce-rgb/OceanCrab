@@ -1,6 +1,7 @@
 // OceanCrab: the launcher's window, and the same steps from a terminal:
 //   OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
 
+#include "archive.hpp"
 #include "media.hpp"
 #include "models.hpp"
 #include "export.hpp"
@@ -21,11 +22,15 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <atomic>
 #include <future>
 #include <random>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -207,6 +212,43 @@ private:
     int history_goto_{-1};
     int history_goto_frames_{};
     int history_chapter_{};
+    // The sound test and the texture gallery (archive.hpp).
+    void sound_page();
+    void play_sound(const SoundEntry &entry);
+    void stop_sound();
+    void texture_page();
+    void show_texture(const TextureEntry &entry, std::size_t package = 0u);
+    SDL_Texture *thumbnail(const TextureEntry &entry);
+    void drop_thumbnails();
+    // "Save all": a job of its own; the note says where they went.
+    template <typename Save> void save_all(std::size_t count, fs::path folder, Save save);
+    void archive_note();
+    std::unique_ptr<SoundLibrary> sounds_;
+    bool sounds_open_{};
+    char sound_filter_[64]{};
+    int sound_group_{};
+    std::string sound_name_;       // the one picked
+    std::string sound_where_;
+    bool sound_playing_{};
+    bool sound_autoplay_{};
+    std::uint64_t sound_frames_{};
+    std::unique_ptr<TextureLibrary> textures_;
+    bool textures_open_{};
+    char texture_filter_[64]{};
+    int texture_kind_{};
+    bool texture_gallery_{true};
+    bool texture_sprites_{true};
+    bool texture_actual_size_{};
+    std::string texture_name_;
+    std::size_t texture_package_{};
+    std::optional<ModelTexture> texture_;
+    std::string texture_format_;
+    SDL_Texture *texture_view_{};
+    std::map<std::string, SDL_Texture *> thumbnails_;
+    std::future<void> archive_job_;
+    std::atomic<std::size_t> archive_done_{0}, archive_total_{0};
+    std::string archive_message_;
+    fs::path archive_folder_;
     // The model viewer (models.hpp): every mesh on the disc.
     void model_viewer();
     void show_model(const ModelEntry &entry, std::size_t package = 0u);
@@ -350,7 +392,9 @@ void Window::close() {
     stop_movie();
     stop_background_movie();
     mixer_.reset();
-    for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_, &movie_texture_, &model_texture_}) {
+    stop_sound();
+    drop_thumbnails();
+    for (SDL_Texture **texture : {&background_, &icon_, &clip_texture_, &movie_texture_, &model_texture_, &texture_view_}) {
         if (*texture != nullptr) SDL_DestroyTexture(*texture);
         *texture = nullptr;
     }
@@ -667,7 +711,7 @@ void Window::media_frame() {
     if (mixer_ && mixer_->open()) {
         if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_, music_plays());
         if (shuffle_ && !track_job_.valid() && mixer_->music_ended()) play_track(random_track());
-        mixer_->set_music_volume(music_on_ && movie_ == nullptr ? 0.8f : 0.f);
+        mixer_->set_music_volume(music_on_ && movie_ == nullptr && !sounds_open_ ? 0.8f : 0.f);
     }
     background_movie_frame();
 }
@@ -675,7 +719,7 @@ void Window::media_frame() {
 // The disc's cutscenes, one after another in a random order, silent and 1.25x
 // as fast, behind the main page (PIC1 shows until the first frame).
 void Window::background_movie_frame() {
-    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !models_open_ &&
+    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !models_open_ && !sounds_open_ && !textures_open_ &&
                         !movies_.empty() && !movies_.front().movies.empty();
     if (!wanted) {
         stop_background_movie();
@@ -1180,6 +1224,493 @@ void Window::export_note() {
     }
 }
 
+// ---- The sound test and the texture gallery (archive.hpp)
+
+namespace {
+
+std::string lower_text(std::string text) {
+    for (char &c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+// A name that every file system takes.
+std::string file_stem(std::string name) {
+    for (char &c : name)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-' && c != '.' && c != ' ' && c != '(' && c != ')') c = '_';
+    return name;
+}
+
+bool write_bytes(const fs::path &file, const void *data, std::size_t size) {
+    std::error_code error;
+    fs::create_directories(file.parent_path(), error);
+    std::ofstream out(file, std::ios::binary);
+    out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
+    return static_cast<bool>(out);
+}
+
+// What the packages hold, for the gallery's filter.
+const char *const kTextureKinds[] = {"Everything", "Menus, screens and fonts", "Levels", "Mini games", "Cut and test levels"};
+int texture_kind(const std::string &package) {
+    const std::string p = lower_text(package);
+    static const std::set<std::string> menus = {"mm.pkg", "lobby.pkg", "lvlsel.pkg", "loading.pkg", "companim.pkg", "popup.pkg",
+                                                "gamopt.pkg", "gampause.pkg", "gamehud.pkg", "gamctrl.pkg", "cheat.pkg",
+                                                "menucom.pkg", "mcommon.pkg", "fonts.pkg", "logos.pkg", "psp.pkg",
+                                                "wardrobe.pkg", "scripts.pkg", "common.pkg", "conart.pkg", "storymnu.pkg", "summary.pkg",
+                                                "subtitle.pkg", "upgrade.pkg"};
+    static const std::set<std::string> minigames = {"chkpls.pkg", "cnc.pkg", "warnp.pkg", "bmpnts.pkg"};
+    if (menus.contains(p)) return 1;
+    if (minigames.contains(p)) return 3;
+    if (p.starts_with("st01") || p.starts_with("dkf1") || p.starts_with("dbb1") || p.starts_with("level") ||
+        p.starts_with("test_") || p.starts_with("phztst") || p == "sl07bms.pkg")
+        return 4;
+    return 2;
+}
+
+}  // namespace
+
+template <typename Save>
+void Window::save_all(std::size_t count, fs::path folder, Save save) {
+    if (archive_job_.valid() && archive_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    archive_done_ = 0u;
+    archive_total_ = count;
+    archive_folder_ = folder;
+    archive_message_.clear();
+    archive_job_ = std::async(std::launch::async, [this, count, save] {
+        for (std::size_t i = 0u; i < count; ++i, ++archive_done_) save(i);
+    });
+}
+
+// "Saving 12 of 400", then where they went, with a button to open the folder.
+void Window::archive_note() {
+    if (archive_job_.valid()) {
+        if (archive_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            ImGui::ProgressBar(static_cast<float>(archive_done_) / static_cast<float>(std::max<std::size_t>(1u, archive_total_)),
+                               {200 * scale_, 0}, ("Saving " + std::to_string(archive_done_) + " of " +
+                                                    std::to_string(archive_total_)).c_str());
+            return;
+        }
+        archive_job_.get();
+        archive_message_ = "Saved " + std::to_string(archive_total_) + " to " + archive_folder_.string();
+    }
+    if (archive_message_.empty()) return;
+    ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.6f, 1.f), "%s", archive_message_.c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open folder")) {
+#ifdef _WIN32
+        open_url(archive_folder_.string());
+#else
+        open_url("file://" + archive_folder_.string());
+#endif
+    }
+}
+
+void Window::play_sound(const SoundEntry &entry) {
+    sound_name_ = entry.name;
+    sound_where_ = entry.where;
+    stop_sound();
+    if (!mixer_ || !mixer_->open()) return;
+    const std::optional<std::string> bytes = read_disc_file(entry.file);
+    const std::optional<Sound> sound = bytes ? decode_sound(*bytes) : std::nullopt;
+    if (!sound) return;
+    const std::vector<float> samples = sound_for_mixer(*sound);
+    mixer_->movie_clear();
+    mixer_->set_movie_paused(false);
+    mixer_->movie_push(samples.data(), samples.size() / 2u);
+    sound_frames_ = samples.size() / 2u;
+    sound_playing_ = true;
+}
+
+void Window::stop_sound() {
+    if (!sound_playing_) return;
+    sound_playing_ = false;
+    if (mixer_) mixer_->movie_clear();
+}
+
+// Every sound on the disc: a list on the left (search, kind), the picked one on the right.
+void Window::sound_page() {
+    if (sounds_ == nullptr) sounds_ = std::make_unique<SoundLibrary>(psp_game());
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Sounds", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
+        sounds_open_ = false;
+        stop_sound();
+    }
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Sound test");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (!sounds_->ready()) {
+        ImGui::TextDisabled("Reading the disc...");
+        ImGui::ProgressBar(sounds_->progress());
+        ImGui::End();
+        return;
+    }
+    static const char *const kGroups[] = {"Everything", "Music", "Voices (English)", "Voices (German)", "Effects"};
+    const std::string filter = lower_text(sound_filter_);
+    std::vector<const SoundEntry *> shown;
+    for (const SoundEntry &entry : sounds_->entries()) {
+        if (sound_group_ != 0 && entry.group != kGroups[sound_group_]) continue;
+        if (!filter.empty() && lower_text(entry.name).find(filter) == std::string::npos &&
+            lower_text(entry.where).find(filter) == std::string::npos)
+            continue;
+        shown.push_back(&entry);
+    }
+    const auto at = std::find_if(shown.begin(), shown.end(), [&](const SoundEntry *e) {
+        return e->name == sound_name_ && e->where == sound_where_;
+    });
+    // When one ends: the next, if asked.
+    if (sound_playing_ && mixer_ && mixer_->movie_queued() == 0u) {
+        sound_playing_ = false;
+        if (sound_autoplay_ && at != shown.end() && at + 1 != shown.end()) play_sound(**(at + 1));
+    }
+
+    const float list_width = std::max(320 * scale_, view->Size.x * 0.34f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "Search (name or place)", sound_filter_, sizeof(sound_filter_));
+    ImGui::SetNextItemWidth(-1);
+    ImGui::Combo("##group", &sound_group_, kGroups, IM_ARRAYSIZE(kGroups));
+    ImGui::TextDisabled("%zu of %zu", shown.size(), sounds_->entries().size());
+    ImGui::BeginChild("names");
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    const SoundEntry *chosen = nullptr;
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const SoundEntry &entry = *shown[i];
+            ImGui::PushID(i);
+            const bool picked = entry.name == sound_name_ && entry.where == sound_where_;
+            if (ImGui::Selectable(entry.name.c_str(), picked, ImGuiSelectableFlags_AllowDoubleClick)) chosen = &entry;
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 56 * scale_);
+            ImGui::TextDisabled("%5.1f s", entry.seconds);
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) ImGui::SetTooltip("%s\n%s", entry.group.c_str(), entry.where.c_str());
+            ImGui::PopID();
+        }
+    if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
+    if (chosen != nullptr) play_sound(*chosen);
+
+    ImGui::SameLine();
+    ImGui::BeginChild("sound", {0, 0}, ImGuiChildFlags_Borders);
+    const SoundEntry *entry = at != shown.end() ? *at : nullptr;
+    if (entry == nullptr)
+        for (const SoundEntry &e : sounds_->entries())
+            if (e.name == sound_name_ && e.where == sound_where_) entry = &e;
+    if (entry == nullptr) {
+        ImGui::TextWrapped("Pick a sound to hear it: the levels' music, every line of dialogue in English and German, "
+                           "and the sound effects, the mini games' included. Up and down walk the list.");
+    } else {
+        if (step_font != nullptr) ImGui::PushFont(step_font);
+        ImGui::TextUnformatted(entry->name.c_str());
+        if (step_font != nullptr) ImGui::PopFont();
+        ImGui::TextDisabled("%s  ·  %s", entry->group.c_str(), entry->where.c_str());
+        ImGui::TextDisabled("%.1f seconds, %u Hz, mono (PSP ADPCM)", entry->seconds, entry->rate);
+        const float progress = sound_playing_ && sound_frames_ != 0u && mixer_
+            ? std::min(1.f, static_cast<float>(mixer_->movie_played()) / static_cast<float>(sound_frames_)) : 0.f;
+        ImGui::ProgressBar(progress, {-1, 0}, "");
+        if (ImGui::Button(sound_playing_ ? "Stop" : "Play")) {
+            if (sound_playing_) stop_sound();
+            else play_sound(*entry);
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Play the list through", &sound_autoplay_);
+        ImGui::SetItemTooltip("When one ends, the next in the list plays.");
+        const fs::path folder = where_.data / "exports" / "sounds";
+        if (ImGui::Button("Save as WAV")) {
+            const std::optional<std::string> bytes = read_disc_file(entry->file);
+            const std::optional<Sound> sound = bytes ? decode_sound(*bytes) : std::nullopt;
+            const fs::path file = folder / file_stem(entry->group) / (file_stem(entry->name) + ".wav");
+            if (sound) {
+                const std::string wave = wave_file(*sound);
+                if (write_bytes(file, wave.data(), wave.size())) {
+                    archive_folder_ = file.parent_path();
+                    archive_message_ = "Saved " + file.string();
+                }
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(("Save all " + std::to_string(shown.size()) + " as WAV").c_str())) {
+            std::vector<SoundEntry> list;
+            for (const SoundEntry *e : shown) list.push_back(*e);
+            save_all(list.size(), folder, [list, folder](std::size_t i) {
+                const std::optional<std::string> bytes = read_disc_file(list[i].file);
+                const std::optional<Sound> sound = bytes ? decode_sound(*bytes) : std::nullopt;
+                if (!sound) return;
+                const std::string wave = wave_file(*sound);
+                write_bytes(folder / file_stem(list[i].group) / (file_stem(list[i].name) + ".wav"), wave.data(), wave.size());
+            });
+        }
+        ImGui::SetItemTooltip("Every sound the list shows, in %s, a folder per kind.", folder.string().c_str());
+    }
+    archive_note();
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+void Window::show_texture(const TextureEntry &entry, std::size_t package) {
+    texture_name_ = entry.name;
+    texture_package_ = std::min(package, entry.files.size() - 1u);
+    texture_format_.clear();
+    texture_ = decode_picture(entry.files[texture_package_], &texture_format_);
+    if (texture_view_ != nullptr) SDL_DestroyTexture(texture_view_);
+    texture_view_ = nullptr;
+    if (texture_) {
+        texture_view_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, texture_->width, texture_->height);
+        if (texture_view_ != nullptr) {
+            SDL_UpdateTexture(texture_view_, nullptr, texture_->rgba.data(), texture_->width * 4);
+            SDL_SetTextureBlendMode(texture_view_, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(texture_view_, SDL_ScaleModeNearest);
+        }
+    }
+    texture_gallery_ = false;
+}
+
+SDL_Texture *Window::thumbnail(const TextureEntry &entry) {
+    const auto found = thumbnails_.find(entry.name);
+    if (found != thumbnails_.end()) return found->second;
+    if (thumbnails_.size() > 600u) drop_thumbnails();
+    SDL_Texture *texture = nullptr;
+    if (const std::optional<ModelTexture> picture = decode_picture(entry.files.front())) {
+        texture = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, picture->width, picture->height);
+        if (texture != nullptr) {
+            SDL_UpdateTexture(texture, nullptr, picture->rgba.data(), picture->width * 4);
+            SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+        }
+    }
+    thumbnails_[entry.name] = texture;
+    return texture;
+}
+
+void Window::drop_thumbnails() {
+    for (auto &[name, texture] : thumbnails_)
+        if (texture != nullptr) SDL_DestroyTexture(texture);
+    thumbnails_.clear();
+}
+
+namespace {
+// A checkerboard behind transparent pixels.
+void checkerboard(ImDrawList *draw, ImVec2 a, ImVec2 b, float cell) {
+    draw->AddRectFilled(a, b, IM_COL32(70, 70, 78, 255));
+    for (float y = a.y; y < b.y; y += cell)
+        for (float x = a.x + (static_cast<int>((y - a.y) / cell) % 2 == 0 ? 0.f : cell); x < b.x; x += cell * 2.f)
+            draw->AddRectFilled({x, y}, {std::min(x + cell, b.x), std::min(y + cell, b.y)}, IM_COL32(100, 100, 110, 255));
+}
+}  // namespace
+
+// Every picture on the disc: a list on the left, a gallery or the picked one on the right.
+void Window::texture_page() {
+    if (textures_ == nullptr) textures_ = std::make_unique<TextureLibrary>(psp_game() / "USRDIR" / "pkg");
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Textures", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
+        textures_open_ = false;
+        drop_thumbnails();
+    }
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Textures");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (!textures_->ready()) {
+        ImGui::TextDisabled("Reading the disc...");
+        ImGui::ProgressBar(textures_->progress());
+        ImGui::End();
+        return;
+    }
+    const std::string filter = lower_text(texture_filter_);
+    std::vector<const TextureEntry *> shown;
+    for (const TextureEntry &entry : textures_->entries()) {
+        const bool kind = texture_kind_ == 0 || std::any_of(entry.files.begin(), entry.files.end(), [&](const DiscFile &f) {
+            return texture_kind(f.path.filename().string()) == texture_kind_;
+        });
+        if (!kind) continue;
+        if (!filter.empty() && entry.name.find(filter) == std::string::npos &&
+            std::none_of(entry.files.begin(), entry.files.end(), [&](const DiscFile &f) {
+                return lower_text(f.path.filename().string()).find(filter) != std::string::npos;
+            }))
+            continue;
+        shown.push_back(&entry);
+    }
+    const auto at = std::find_if(shown.begin(), shown.end(), [&](const TextureEntry *e) { return e->name == texture_name_; });
+
+    const float list_width = std::max(260 * scale_, view->Size.x * 0.24f);
+    ImGui::BeginChild("list", {list_width, 0}, ImGuiChildFlags_Borders);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "Search (name or package)", texture_filter_, sizeof(texture_filter_));
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##kind", &texture_kind_, kTextureKinds, IM_ARRAYSIZE(kTextureKinds))) texture_gallery_ = true;
+    ImGui::TextDisabled("%zu of %zu", shown.size(), textures_->entries().size());
+    ImGui::BeginChild("names");
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    const TextureEntry *chosen = nullptr;
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const TextureEntry &entry = *shown[i];
+            if (ImGui::Selectable(entry.name.c_str(), entry.name == texture_name_ && !texture_gallery_)) chosen = &entry;
+            if (ImGui::IsItemHovered()) {
+                std::string where;
+                for (const DiscFile &f : entry.files) where += (where.empty() ? "" : ", ") + f.path.filename().string();
+                ImGui::SetTooltip("%s", where.c_str());
+            }
+        }
+    if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = *(at + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = *(at - 1);
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
+    if (chosen != nullptr) show_texture(*chosen);
+
+    ImGui::SameLine();
+    ImGui::BeginChild("picture", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const fs::path folder = where_.data / "exports" / "textures";
+    if (ImGui::RadioButton("Gallery", texture_gallery_)) texture_gallery_ = true;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(texture_name_.empty());
+    if (ImGui::RadioButton("Picture", !texture_gallery_)) texture_gallery_ = false;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(("Save all " + std::to_string(shown.size()) + " as PNG").c_str())) {
+        std::vector<TextureEntry> list;
+        for (const TextureEntry *e : shown) list.push_back(*e);
+        save_all(list.size(), folder, [list, folder](std::size_t i) {
+            for (const DiscFile &file : list[i].files) {
+                const std::optional<ModelTexture> picture = decode_picture(file);
+                if (!picture) continue;
+                const std::vector<std::uint8_t> png = encode_png(*picture);
+                const std::string stem = list[i].name.substr(0u, list[i].name.rfind('.'));
+                write_bytes(folder / file_stem(file.path.stem().string()) / (file_stem(stem) + ".png"), png.data(), png.size());
+            }
+        });
+    }
+    ImGui::SetItemTooltip("Every picture the list shows (each package's copy), in %s, a folder per package.", folder.string().c_str());
+    archive_note();
+    if (texture_gallery_) {
+        // Thumbnails, a few new ones a frame.
+        ImGui::BeginChild("gallery");
+        const float cell = 120.f * scale_, pad = ImGui::GetStyle().ItemSpacing.x;
+        const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + pad) / (cell + pad)));
+        const int rows = (static_cast<int>(shown.size()) + columns - 1) / columns;
+        int made = 0;
+        ImGuiListClipper grid;
+        grid.Begin(rows, cell + ImGui::GetTextLineHeightWithSpacing() + pad);
+        while (grid.Step())
+            for (int row = grid.DisplayStart; row < grid.DisplayEnd; ++row)
+                for (int column = 0; column < columns; ++column) {
+                    const std::size_t index = static_cast<std::size_t>(row * columns + column);
+                    if (index >= shown.size()) break;
+                    const TextureEntry &entry = *shown[index];
+                    if (column > 0) ImGui::SameLine();
+                    ImGui::BeginGroup();
+                    const ImVec2 corner = ImGui::GetCursorScreenPos();
+                    ImGui::PushID(static_cast<int>(index));
+                    if (ImGui::InvisibleButton("thumb", {cell, cell})) chosen = &entry;
+                    ImGui::PopID();
+                    ImDrawList *draw = ImGui::GetWindowDrawList();
+                    const bool known = thumbnails_.contains(entry.name);
+                    SDL_Texture *texture = known || made < 12 ? (known ? thumbnails_[entry.name] : (++made, thumbnail(entry))) : nullptr;
+                    int w = 0, h = 0;
+                    if (texture != nullptr) SDL_QueryTexture(texture, nullptr, nullptr, &w, &h);
+                    if (w > 0 && h > 0) {
+                        const float fit = std::min(cell / w, cell / h);
+                        const ImVec2 a{corner.x + (cell - w * fit) / 2.f, corner.y + (cell - h * fit) / 2.f};
+                        const ImVec2 b{a.x + w * fit, a.y + h * fit};
+                        checkerboard(draw, a, b, 8.f * scale_);
+                        draw->AddImage(reinterpret_cast<ImTextureID>(texture), a, b);
+                    } else {
+                        draw->AddRect(corner, {corner.x + cell, corner.y + cell}, IM_COL32(80, 100, 120, 255));
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        draw->AddRect(corner, {corner.x + cell, corner.y + cell}, IM_COL32(255, 215, 100, 255), 0.f, 0, 2.f);
+                        ImGui::SetTooltip("%s  %dx%d", entry.name.c_str(), w, h);
+                    }
+                    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cell);
+                    std::string label = entry.name.substr(0u, entry.name.rfind('.'));
+                    if (label.size() > 16u) label = label.substr(0u, 15u) + "~";
+                    ImGui::TextDisabled("%s", label.c_str());
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndGroup();
+                }
+        ImGui::EndChild();
+        if (chosen != nullptr) show_texture(*chosen);
+    } else if (texture_ && texture_view_ != nullptr) {
+        const auto entry = std::find_if(textures_->entries().begin(), textures_->entries().end(),
+                                        [&](const TextureEntry &e) { return e.name == texture_name_; });
+        ImGui::TextDisabled("%s   %dx%d, %s", texture_name_.c_str(), texture_->width, texture_->height, texture_format_.c_str());
+        if (entry != textures_->entries().end() && entry->files.size() > 1u) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(170 * scale_);
+            if (ImGui::BeginCombo("##package", entry->files[texture_package_].path.filename().string().c_str())) {
+                for (std::size_t i = 0u; i < entry->files.size(); ++i)
+                    if (ImGui::Selectable(entry->files[i].path.filename().string().c_str(), i == texture_package_)) {
+                        show_texture(*entry, i);
+                        break;
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("It is in %zu packages; each may hold another version of it.", entry->files.size());
+        } else if (entry != textures_->entries().end()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("in %s", entry->files.front().path.filename().string().c_str());
+        }
+        if (ImGui::Button("Save as PNG") && entry != textures_->entries().end()) {
+            const std::vector<std::uint8_t> png = encode_png(*texture_);
+            const DiscFile &file = entry->files[texture_package_];
+            const fs::path out = folder / file_stem(file.path.stem().string()) /
+                                 (file_stem(texture_name_.substr(0u, texture_name_.rfind('.'))) + ".png");
+            if (write_bytes(out, png.data(), png.size())) {
+                archive_folder_ = out.parent_path();
+                archive_message_ = "Saved " + out.string();
+            }
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Actual size", &texture_actual_size_);
+        const bool has_sheets = entry != textures_->entries().end() && !entry->sheets.empty();
+        if (has_sheets) {
+            ImGui::SameLine();
+            ImGui::Checkbox("Sprites", &texture_sprites_);
+            std::string names;
+            std::size_t count = 0u;
+            for (const SpriteSheet &sheet : entry->sheets) {
+                names += (names.empty() ? "" : ", ") + sheet.name;
+                count += sheet.sprites.size();
+            }
+            ImGui::SetItemTooltip("The %zu sprites the game cuts from it (%s).", count, names.c_str());
+        }
+        // The picture, fitted (whole pixels when it is small) or at its size, on a checkerboard.
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        float fit = std::min(room.x / texture_->width, room.y / texture_->height);
+        if (fit >= 1.f) fit = std::floor(fit);
+        if (texture_actual_size_) fit = 1.f;
+        const ImVec2 size{texture_->width * fit, texture_->height * fit};
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const ImVec2 a{origin.x + std::max(0.f, (room.x - size.x) / 2.f), origin.y + std::max(0.f, (room.y - size.y) / 2.f)};
+        const ImVec2 b{a.x + size.x, a.y + size.y};
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(origin, {origin.x + room.x, origin.y + room.y}, true);
+        checkerboard(draw, a, b, 12.f * scale_);
+        draw->AddImage(reinterpret_cast<ImTextureID>(texture_view_), a, b);
+        if (has_sheets && texture_sprites_)
+            for (const SpriteSheet &sheet : entry->sheets)
+                for (const auto &uv : sheet.sprites)
+                    draw->AddRect({a.x + uv[0] * size.x, b.y - uv[3] * size.y}, {a.x + uv[2] * size.x, b.y - uv[1] * size.y},
+                                  IM_COL32(255, 215, 100, 200));
+        draw->PopClipRect();
+    } else if (!texture_name_.empty()) {
+        ImGui::TextDisabled("%s cannot be shown.", texture_name_.c_str());
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
 // The game's story to read: chapters on the left, the text on the right in a
 // column of comfortable width, over the dimmed background.
 void Window::history_page() {
@@ -1532,6 +2063,15 @@ void Window::frame() {
         model_viewer();
         return;
     }
+    if (sounds_open_) {
+        sound_page();
+        return;
+    }
+    stop_sound();
+    if (textures_open_) {
+        texture_page();
+        return;
+    }
     if (history_open_) {
         history_page();
         return;
@@ -1618,6 +2158,14 @@ void Window::frame() {
         }
         if (ImGui::Button("History", {button.x, 0})) history_open_ = true;
         ImGui::SetItemTooltip("The story of SpongeBob's Truth or Square on the PSP: how it was made, what it lost, what it kept.");
+        if (fs::exists(psp_game() / "USRDIR" / "pkg")) {
+            ImGui::SameLine();
+            if (ImGui::Button("Sounds", {button.x, 0})) sounds_open_ = true;
+            ImGui::SetItemTooltip("A sound test: every piece of music, voice and sound effect on your disc.");
+            ImGui::SameLine();
+            if (ImGui::Button("Textures", {button.x, 0})) textures_open_ = true;
+            ImGui::SetItemTooltip("Every picture on your disc: loading screens, menus, fonts, stickers and the levels' textures.");
+        }
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
     if (need_ != Need::Nothing && ImGui::SmallButton("Read the game's story meanwhile")) history_open_ = true;
@@ -1653,6 +2201,14 @@ int Window::run() {
     if (const char *chapter = std::getenv("OCEANCRAB_SHOT_HISTORY")) {
         history_open_ = true;
         history_goto_ = std::max(0, std::atoi(chapter) - 1);
+    }
+    // OCEANCRAB_SHOT_SOUNDS=<name>: the sound test, playing it; OCEANCRAB_SHOT_TEXTURES=<name.rtf>|gallery[:<filter>].
+    const char *shot_sound = std::getenv("OCEANCRAB_SHOT_SOUNDS");
+    const char *shot_texture = std::getenv("OCEANCRAB_SHOT_TEXTURES");
+    if (shot_sound != nullptr) sounds_open_ = true;
+    if (shot_texture != nullptr) {
+        textures_open_ = true;
+        if (const char *colon = std::strchr(shot_texture, ':')) std::snprintf(texture_filter_, sizeof texture_filter_, "%s", colon + 1);
     }
     // OCEANCRAB_SHOT_MODEL=<name.msh>[,unnamed]: the model viewer, showing it once the disc is read.
     const char *shot_model = std::getenv("OCEANCRAB_SHOT_MODEL");
@@ -1695,6 +2251,18 @@ int Window::run() {
             for (const ModelEntry &entry : models_->entries())
                 if (entry.name == wanted) show_model(entry);
             if (model_name_.empty()) model_name_ = wanted;
+        }
+        if (shot_sound != nullptr && sounds_ != nullptr && sounds_->ready() && sound_name_.empty()) {
+            for (const SoundEntry &entry : sounds_->entries())
+                if (entry.name == shot_sound) play_sound(entry);
+            if (sound_name_.empty()) sound_name_ = shot_sound;
+        }
+        if (shot_texture != nullptr && textures_ != nullptr && textures_->ready() && texture_name_.empty()) {
+            const std::string wanted(shot_texture, std::strcspn(shot_texture, ":"));
+            texture_gallery_ = wanted == "gallery";
+            for (const TextureEntry &entry : textures_->entries())
+                if (entry.name == wanted) show_texture(entry);
+            if (texture_name_.empty()) texture_name_ = wanted;
         }
         // OCEANCRAB_SHOT_EXPORT: export what OCEANCRAB_SHOT_MODEL / _LEVEL shows (tests).
         if (static bool exported = false; !exported && std::getenv("OCEANCRAB_SHOT_EXPORT") != nullptr) {

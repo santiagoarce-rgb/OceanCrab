@@ -1538,3 +1538,24 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   Se renombra.
 - Verificado: los cinco niveles cortados cargan, se ven igual, y el `AllAssetClear` siguiente vuelve a 2407556/3; st01→sl01
   deja sl01 en 15.3 MB con 3.98 MB libres.
+
+## 2026-12-16 (4) — sound test y galería de texturas en el launcher (0.50.0)
+
+Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas en `main.cpp`, botones *Sounds* y
+*Textures* junto a *History*, solo con el juego ya compilado, como *Models*).
+
+- **Sonidos**: 790 VAG en `USRDIR/sound/<41 carpetas>/*.wav` + 75 `.wav` (también VAG) dentro de `chkpls`, `cnc`, `warnp` y
+  `lvlcmn.pkg` = 864 (los 7 de `sl06` que no son `VAGp` son basura y se omiten). Cabecera VAG big-endian: tamaño @0x0C,
+  frecuencia @0x10 (16000 voces, 22050 efectos/música), bloques de 16 bytes desde 0x30 (flag 7 = fin, 1 = último).
+  Grupos: `music`; `*_en`/`common_sb` = voces en inglés; `*_de` = alemán; el resto, efectos. Se tocan por el canal de
+  audio de películas del `Mixer` (la música del launcher baja a 0 mientras la página está abierta). WAV = PCM 16 bits mono a
+  la frecuencia original.
+- **Texturas**: 1456 nombres únicos (`.rtf` y `.bmp`) en los paquetes, con la lista de paquetes que tienen cada uno (las
+  copias pueden diferir). **Las `.rtf` están guardadas de cabeza** (fila 0 = abajo; los quads del juego ponen v=0 abajo),
+  así que la galería y el PNG las voltean; el `.glb` del visor de modelos NO (ahí las UV ya cuadran). Magenta (FF00FF) es
+  transparente en las calcomanías de Incoming!! (`.bmp` y `.rtf`). `.spx` = hojas de sprites: "spx\0" @8, chunks (u32 tag,
+  u32 tamaño) desde 0x30; 0x4001 = sprites (4 floats u0 v0 u1 v1, v en la convención de la `.rtf`), 0x4000 = nombre de la
+  textura @+4. 150 texturas tienen sprites (fuentes, HUD, menús). `arial_8.rtf` es de tipo 14 sin paleta (relleno a
+  cuadros, la fuente real es `arial_8-0.rtf`): no se muestra.
+- Escaneo: solo las tablas de los paquetes (y las `.spx`, que son chicas); ~0.1 s con caché caliente.
+
