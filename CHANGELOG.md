@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.3 — Windows installer fix
+
+Online co-op and the mini games need this same version on every computer.
+
+### Fixed
+- Windows: updating from the launcher could leave Ocean Crab without `OceanCrab.exe` (the shortcut then said the item had been changed or moved): the installer wiped the folder without waiting for the old launcher to close. It now waits for Ocean Crab and the game to close, and asks you to close them if they stay open.
+- Windows: if an antivirus blocks or removes `OceanCrab.exe` while installing, the installer now says so and names the folder to add to its exclusions, instead of leaving a shortcut that does not work.
+
+
 ## 0.20.2 — Launcher fix
 
 Online co-op and the mini games need this same version on every computer.
