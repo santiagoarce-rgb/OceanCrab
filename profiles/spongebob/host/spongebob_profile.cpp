@@ -23,6 +23,7 @@
 #include "spongebob_appearance.hpp"
 #include "spongebob_fly.hpp"
 #include "spongebob_savedata.hpp"
+#include "spongebob_adhoc.hpp"
 #include "spongebob_puppet.hpp"
 #include "spongebob_cut_levels.hpp"
 #include "spongebob_level.hpp"
@@ -2733,6 +2734,7 @@ void register_display_hle(psprecomp::Runtime &rt) {
         coop_tick(rt, frame_present_count);
         discord_tick(rt, frame_present_count);
         cheats_tick(rt, ctx);  // online: both players' cheats, from their controls
+        adhoc_tick(rt, ctx);   // the mini games' wireless
         entity_draw_distance_tick(rt);
         frame_rate_tick(rt);
         player_log_tick(rt);
@@ -3046,6 +3048,7 @@ void install_spongebob_profile(psprecomp::Runtime &rt) {
     register_audio_hle(rt);      // sceAudio (reserve + output + pacing) — Fase E.
 
     savedata_install(rt);        // Memory Stick: save data, presence, folders.
+    adhoc_install(rt);           // ad hoc wireless and the message box (the mini games' Host / Join).
 
     register_game_log(rt);      // PSPRECOMP_GAME_LOG: print the engine's debug messages.
 
