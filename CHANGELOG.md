@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Export models and levels for Blender**: the model viewer's *Export for Blender* saves a `.glb` (glTF 2.0) with the textures and vertex colours inside, in the `exports` folder. Blender opens it with File › Import › glTF 2.0.
+- **Music in the levels** (F1 › Settings › Audio): each level's own, shuffle, or any track of the game. The game still loads its own file and Ocean Crab plays the other one in its place, so levels have the same memory as always.
+- **The launcher plays the game's cutscenes behind its page**, silent and a little faster, and its music can be any of the game's tracks.
+
+
 ## 0.19.0 — Mini games together
 
 Playing together needs this same version on every computer.

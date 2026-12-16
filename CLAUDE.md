@@ -56,6 +56,10 @@ Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --di
 FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de `packaging/ffmpeg/build.sh`). Probar:
 `OCEANCRAB_MOVIE=<bik>`, `OCEANCRAB_SHOT_MOVIES=1`, con `SDL_AUDIODRIVER=dummy`.
 **Visor de modelos** (`launcher/models.*`, botón Models): todos los `.msh` del disco; `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed]`.
+*Export for Blender* (`launcher/export.*`) escribe `.glb` en `<datos>/exports`; `OCEANCRAB_SHOT_EXPORT=1` exporta lo que muestra
+`OCEANCRAB_SHOT_MODEL`/`_LEVEL`. Fondo del launcher: cinemáticas sin audio a 1.25× (`launcher.ini` `MovieBackground`) y música
+elegible (`MusicTrack`, VAG decodificado sin FFmpeg). Probar el launcher: `OCEANCRAB_DATA=<carpeta>` con `game/PSP_GAME` y
+`game/EBOOT.ELF` como enlaces y `out/appimage/OceanCrab.AppDir/AppRun` (el binario suelto de `out/launcher` no arranca).
 **Actualizador** (`launcher/update.*`): "Check for updates" consulta el último release de GitHub con el `curl` del sistema
 (CMake `OCEANCRAB_UPDATE_REPO`, `off` lo quita), verifica el SHA-256 que publica GitHub y reemplaza `$APPIMAGE` o abre
 `OceanCrab-Setup.exe`; sin AppImage solo enlaza la página. Probar con un release falso: `OCEANCRAB_UPDATE_URL=file://<json>`
@@ -236,7 +240,9 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Chara
   textura de 16 colores de Bob; a qué jugador toca cada draw se sabe por la posición.
 - Developer › Fly (F6, `host/spongebob_fly.cpp`, `PSPRECOMP_FLY=<cuadro>`): vuelo sin colisiones.
 - Settings › Audio: volumen maestro / juego / cinemáticas (`[Audio] Volume, GameVolume, VideoVolume,
-  MuteWhenUnfocused`), aplicado en `audio_output_submit`.
+  MuteWhenUnfocused`), aplicado en `audio_output_submit`. Música de los niveles (`[Audio] LevelMusic` = vacío | `shuffle` |
+  `SL05_bgm2.wav`; `host/spongebob_music.*`): el juego sigue leyendo **su** archivo (uno más grande deja al siguiente nivel sin
+  memoria: "problem reading the disc") y el SAS cambia los datos de la voz que lo toca. Log `[music]`. No en co-op en línea.
 - Settings › Controls: cámara con stick derecho/mouse (`[Controls] CameraStick`, `CameraStickSpeed`, `InvertCameraY`) y remapeo de teclado (`host/spongebob_keymap.cpp`, `[Keyboard]
   cross = Space, K`; teclas raras como `Scancode 51`).
 - Game: pausa (bucle en el HLE de `WaitVblank`), avanzar cuadro, velocidad 25–300 % (el pacer ancla tiempo

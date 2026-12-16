@@ -1468,3 +1468,17 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
 - **Probado** con dos copias en la misma PC por 127.0.0.1: anfitrión crea, el otro escanea y se une, lista de jugadores,
   menú de los tres minijuegos, selección de personaje sincronizada y un partido de Check Please! con goles en las dos.
   El menú admite hasta 4 jugadores (falta: más de un compañero).
+
+## 2026-12-15 (10) — Exportar a Blender, música elegible, fondo del launcher
+
+- **Plankton volador en sl05** (el usuario lo vio siguiéndolo): es del juego. `lvlcmn/plankton.ent` (clase `CPlanktonFollow`)
+  se crea en cada nivel (`CModeMainGame`, "---MEM: post plankton"); los scripts (`scripts.pkg`, Lua 5.1 de 32 bits: convertir a
+  64 bits para `luac -l`) hacen `Ent.SetEnabled("planktonfollow", true)` al cargar sl01, sl02, sl04, sl05 y sl08, y
+  `awayPlankton()` (de `fx.lua`; `herePlankton()` lo hace aparecer) lo despide. En sl05 sigue al jugador aun tras morir.
+  El usuario dijo que lo deje así.
+- **Música de los niveles**: `sound/music/*.wav` son VAG mono a 16 kHz que el juego carga enteros en su heap. Darle otro archivo
+  más grande (incluso 756 KB en vez de 305 KB) deja al nivel siguiente sin memoria → "There is a problem reading the disc".
+  Solución: el juego siempre lee su archivo; `level_music_replacement` reconoce en `sceSasSetVoice` los datos de ese archivo
+  (primeros 64 bytes de ADPCM) y la voz decodifica los de la pista elegida (`SasVoiceState::replacement`).
+- Launcher: `.glb` con PNG sin compresión (deflate stored) por textura; las tiras se pasan a triángulos alternando el orden y
+  quitando las degeneradas; el "stand" del visor nunca se exporta. Verificado leyendo el `.glb` y dibujándolo con sus texturas.

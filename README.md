@@ -113,6 +113,12 @@ Its **Levels** tab builds every scene on the disc (28: the story levels, the hub
 
 ![Four levels as scale models: the cut level st01, SpongeBob's house with the roof cut away, Bikini Bottom and Rock Bottom's beta scenery](docs/assets/screenshots/level-models.jpg)
 
+**Export for Blender** saves the model, or the level as shown, as a `.glb` (glTF 2.0) with its textures and vertex colours, in the `exports` folder next to your game files. In Blender: File › Import › glTF 2.0. Skinned characters come out in their bind pose, without bones.
+
+### The launcher's look
+
+The game's cutscenes play behind the launcher, silent and a little faster (untick **Movies**, bottom right, for the XMB picture). Next to **Music**, a list plays the PSP menu theme or any of the game's level tracks.
+
 ## Why
 
 Ocean Crab takes your own decrypted copy of the game and turns its executable into a standalone native program. A small runtime stands in for the PSP's operating system and hardware. Graphics go through Vulkan, input and audio through SDL2.
@@ -167,6 +173,7 @@ Press **F1** in game. Settings are saved to `SpongebobNative.ini` next to the ex
 | **Right-stick camera** | live | Orbit the camera with the right stick or the mouse; speed and inverted Y in *Settings › Controls* |
 | Discord Rich Presence | live | Shows your level and co-op on Discord (F1 → Ocean Crab) |
 | Volume, keyboard mapping, game speed, pause | live | |
+| **Music in the levels** | next level | Each level's own, shuffle, or any track of the game (Settings › Audio) |
 | **Ambient occlusion and light rays** | live | F1 → Settings → Graphics: soft shade in corners and where things touch, and shafts of light from the surface. Worked out from the depth of each pixel, under the HUD, for about 1 ms of GPU |
 | **Post-processing** | live | F1 → Settings → Graphics: bloom, motion blur, FXAA, color, vignette, scanlines, tint, warp, heartbeat… with looks (Vivid, Cinematic, Retro TV, Noir) and **scary ones** (Nightmare, Haunted VHS, Ashen Fog, Blood Moon, Drowned, Night Vision) |
 
