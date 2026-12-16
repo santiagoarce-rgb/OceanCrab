@@ -59,6 +59,7 @@ struct ModelTexture {
     int width{};
     int height{};
     std::vector<std::uint32_t> rgba;  // R in the low byte
+    std::string name;                 // "sb01.rtf"
 };
 
 struct Model {

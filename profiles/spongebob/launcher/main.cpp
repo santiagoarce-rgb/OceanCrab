@@ -3,6 +3,7 @@
 
 #include "media.hpp"
 #include "models.hpp"
+#include "export.hpp"
 #include "platform.hpp"
 #include "setup.hpp"
 #include "update.hpp"
@@ -203,6 +204,11 @@ private:
     void levels_tab();
     void show_level(const LevelEntry &level);
     void view_canvas(const Model &model, ModelView &view);
+    // Export for Blender (export.hpp): to <data>/exports.
+    void export_model(const Model &model, const std::string &name, unsigned hidden);
+    void export_note();
+    std::string export_message_;
+    fs::path export_file_;
     [[nodiscard]] fs::path psp_game() const { return where_.game() / "PSP_GAME"; }
     SDL_Texture *texture_of(const Image &image);
 
@@ -1004,7 +1010,12 @@ void Window::models_tab() {
             model_view_ = ModelView{0.6f, 0.3f, 1.f, {0.f, 0.f}, model_view_.textured, model_view_.lighting, model_view_.wireframe};
             changed = true;
         }
+        if (ImGui::Button("Export for Blender")) export_model(*model_, model_name_, 0u);
+        ImGui::SetItemTooltip("Saves it as a .glb (glTF) with its textures: in Blender, File > Import > glTF 2.0.");
         if (changed) model_dirty_ = true;
+        ImGui::SameLine();
+        export_note();
+        if (export_message_.empty()) ImGui::NewLine();
         std::size_t triangles = 0u;
         for (const Model::Strip &strip : model_->strips) triangles += strip.count > 2u ? strip.count - 2u : 0u;
         ImGui::TextDisabled("%s   %zu vertices, %zu triangles%s", model_name_.c_str(), model_->vertices.size(), triangles,
@@ -1090,6 +1101,34 @@ void Window::view_canvas(const Model &model, ModelView &view) {
     if (model_texture_ != nullptr)
         ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(model_texture_), corner,
                                              {corner.x + width, corner.y + height});
+}
+
+void Window::export_model(const Model &model, const std::string &name, unsigned hidden) {
+    std::string stem = name;
+    for (char &c : stem)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
+    if (stem.size() > 4u && stem.ends_with("_msh")) stem.resize(stem.size() - 4u);
+    const fs::path file = where_.data / "exports" / (stem + ".glb");
+    const std::string error = export_glb(model, name, hidden, file);
+    export_file_ = error.empty() ? file : fs::path();
+    export_message_ = error.empty() ? "Saved " + file.string() : error;
+}
+
+// Where the last export went, with a button to open its folder.
+void Window::export_note() {
+    if (export_message_.empty()) return;
+    ImGui::TextColored(export_file_.empty() ? ImVec4(1.f, 0.6f, 0.4f, 1.f) : ImVec4(0.6f, 0.9f, 0.6f, 1.f), "%s",
+                       export_message_.c_str());
+    if (!export_file_.empty()) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Open folder")) {
+#ifdef _WIN32
+            open_url(export_file_.parent_path().string());
+#else
+            open_url("file://" + export_file_.parent_path().string());
+#endif
+        }
+    }
 }
 
 void Window::show_level(const LevelEntry &level) {
@@ -1212,7 +1251,13 @@ void Window::levels_tab() {
             level_view_.hidden = kept.hidden, level_view_.textured = kept.textured, level_view_.lighting = kept.lighting;
             changed = true;
         }
+        if (ImGui::Button("Export for Blender")) export_model(*level_, level_name_, level_view_.hidden | (1u << 3));  // never the stand
+        ImGui::SetItemTooltip("Saves the level as shown (the groups ticked above) as a .glb with its textures:\n"
+                              "in Blender, File > Import > glTF 2.0. Big levels take a few seconds.");
         if (changed) model_dirty_ = true;
+        ImGui::SameLine();
+        export_note();
+        if (export_message_.empty()) ImGui::NewLine();
         ImGui::TextDisabled("%s   %zu scenery pieces, %zu objects, %zu enemies%s", level_name_.c_str(), level_->pieces,
                             level_->objects, level_->enemies,
                             level_->skipped != 0u ? (", " + std::to_string(level_->skipped) + " not drawn").c_str() : "");
@@ -1434,6 +1479,11 @@ int Window::run() {
             for (const ModelEntry &entry : models_->entries())
                 if (entry.name == wanted) show_model(entry);
             if (model_name_.empty()) model_name_ = wanted;
+        }
+        // OCEANCRAB_SHOT_EXPORT: export what OCEANCRAB_SHOT_MODEL / _LEVEL shows (tests).
+        if (static bool exported = false; !exported && std::getenv("OCEANCRAB_SHOT_EXPORT") != nullptr) {
+            if (shot_model != nullptr && model_) export_model(*model_, model_name_, 0u), exported = true;
+            if (shot_level != nullptr && level_) export_model(*level_, level_name_, level_view_.hidden | (1u << 3)), exported = true;
         }
         frame();
         ImGui::Render();

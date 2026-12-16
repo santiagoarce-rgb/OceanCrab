@@ -348,6 +348,7 @@ std::optional<Model> ModelLibrary::load(const ModelEntry &entry, std::size_t whi
             int index = -1;
             if (texture) {
                 index = static_cast<int>(model->textures.size());
+                texture->name = name;
                 model->textures.push_back(std::move(*texture));
             } else {
                 model->missing.push_back(name);
@@ -430,7 +431,10 @@ std::optional<Model> ModelLibrary::load_level(const LevelEntry &level, std::stri
                             rtf = cache.file(other->second.front(), texture);
                     std::optional<ModelTexture> decoded_texture = rtf ? decode_texture(*rtf) : std::nullopt;
                     texture_index[texture] = decoded_texture ? static_cast<int>(out.textures.size()) : -1;
-                    if (decoded_texture) out.textures.push_back(std::move(*decoded_texture));
+                    if (decoded_texture) {
+                        decoded_texture->name = texture;
+                        out.textures.push_back(std::move(*decoded_texture));
+                    }
                 }
             }
             auto &slot = decoded[key] = std::move(model);
