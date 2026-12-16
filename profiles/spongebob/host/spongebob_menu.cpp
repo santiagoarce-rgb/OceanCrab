@@ -16,6 +16,8 @@
 #include "spongebob_menu_tools.hpp"
 #include "display_window.hpp"
 #include "spongebob_coop.hpp"
+#include "spongebob_adhoc.hpp"
+#include "spongebob_rooms.hpp"
 #include "spongebob_shared_world.hpp"
 #include "spongebob_discord.hpp"
 
@@ -29,6 +31,7 @@
 #include <unordered_map>
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -400,6 +403,74 @@ void game_menu() {
     ImGui::TextDisabled("Hold Tab for a quick turbo (Cheats).");
 }
 
+// The main menu's Mini Games > Host a Game / Join a Game: with a second window
+// on this computer, or with someone else through a room code.
+void minigames_menu() {
+    ImGui::SeparatorText("Mini games (Host a Game / Join a Game)");
+    const AdhocStatus s = adhoc_status();
+    const ImVec4 red(1.0f, 0.45f, 0.4f, 1.0f);
+    if (adhoc_seat() == 2) {
+        ImGui::TextUnformatted("This is player 2's window: choose Mini Games > Join a Game.");
+        return;
+    }
+    if (s.mode != AdhocMode::Off) {
+        if (adhoc_seat() == 1) ImGui::TextUnformatted("Local: player 2 has the window on the right.");
+        else if (s.mode == AdhocMode::Host) ImGui::TextUnformatted(s.online ? "Hosting online." : "Hosting on this network.");
+        else ImGui::Text("Joining %s.", s.target.c_str());
+        if (s.online && s.mode == AdhocMode::Host) {
+            if (!s.code.empty()) {
+                ImGui::Text("Room code: %s", s.code.c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Copy##minicode")) ImGui::SetClipboardText(s.code.c_str());
+            } else if (s.waiting_for_code) {
+                ImGui::TextDisabled("Getting a room code...");
+            }
+        }
+        if (s.mode == AdhocMode::Join && !s.host_found && s.error.empty()) ImGui::TextDisabled("Looking for the host...");
+        if (!s.error.empty()) ImGui::TextColored(red, "%s", s.error.c_str());
+        if (s.players.empty()) ImGui::TextDisabled("Nobody else is here yet.");
+        else {
+            std::string names;
+            for (const std::string &name : s.players) names += (names.empty() ? "" : ", ") + name;
+            ImGui::Text("Here: %s", names.c_str());
+        }
+        ImGui::TextDisabled(s.mode == AdhocMode::Host ? "In the game: Mini Games > Host a Game."
+                                                      : "In the game: Mini Games > Join a Game.");
+        if (ImGui::Button("Stop##mini")) {
+            adhoc_stop_local();
+            adhoc_set(AdhocMode::Off, "", false);
+        }
+        return;
+    }
+    static std::string error;
+    static char code[64] = "";
+    ImGui::BeginDisabled(coop_online());  // online co-op plays the main game
+    if (ImGui::Button("Two players here")) error = adhoc_start_local();
+    ImGui::SameLine();
+    ImGui::TextDisabled("Opens player 2's window (second controller).");
+    if (ImGui::Button("Host online")) {
+        error.clear();
+        adhoc_set(AdhocMode::Host, "", true);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("Gives a room code to pass on (up to 4 players).");
+    ImGui::SetNextItemWidth(160.0f);
+    ImGui::InputText("##minijoin", code, sizeof code);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(code[0] == '\0');
+    if (ImGui::Button("Join with code or address")) {
+        error.clear();
+        std::string target = code;
+        if (looks_like_room_code(target))
+            for (char &c : target) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        adhoc_set(AdhocMode::Join, target, false);
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (!error.empty()) ImGui::TextColored(red, "%s", error.c_str());
+    ImGui::TextDisabled("No restart needed. Each player sees their own screen, as on two PSPs.");
+}
+
 void coop_menu() {
     CoopConfiguration &cfg = spongebob_render_configuration_mutable().coop;
     const CoopStatus &s = coop_status();
@@ -694,6 +765,7 @@ void draw_menu_bar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Co-op")) {
+        minigames_menu();
         coop_menu();
         ImGui::EndMenu();
     }

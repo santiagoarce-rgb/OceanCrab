@@ -1,3 +1,4 @@
+#include "spongebob_adhoc.hpp"
 #include "spongebob_photo.hpp"
 #include "spongebob_keymap.hpp"
 #include "display_window.hpp"
@@ -116,6 +117,12 @@ void open_pad(int device_index) noexcept {
 SDL_GameController *pad_for_player(int player) noexcept {
     SDL_GameController *first = g_pads[0] != nullptr ? g_pads[0] : g_pads[1];
     SDL_GameController *second = g_pads[0] != nullptr ? g_pads[1] : nullptr;
+    if (const int seat = adhoc_seat(); seat != 0) {  // local mini games: a window per player
+        if (player != 1) return nullptr;
+        if (second == nullptr) return seat == 2 ? first : nullptr;  // one controller: player 1 has the keyboard
+        const bool swap = spongebob_render_configuration().coop.swap_pads;
+        return (seat == 1) != swap ? first : second;
+    }
     if (coop_status().role != CoopRole::Local) return player == 1 ? first : nullptr;
     if (second == nullptr) return player == 2 ? first : nullptr;
     const bool swap = spongebob_render_configuration().coop.swap_pads;
@@ -142,7 +149,24 @@ void toggle_fullscreen() noexcept {
     SDL_SetWindowFullscreen(g_window, fullscreen ? 0u : SDL_WINDOW_FULLSCREEN_DESKTOP);
 }
 
+// Local mini games: the two windows side by side, each half the screen wide.
+std::atomic<int> g_seat_layout{0};
+
+void apply_seat_layout(int seat) noexcept {
+    if (g_window == nullptr || seat == 0) return;
+    if ((SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0) SDL_SetWindowFullscreen(g_window, 0);
+    SDL_Rect bounds{};
+    const int display = std::max(0, SDL_GetWindowDisplayIndex(g_window));
+    if (SDL_GetDisplayUsableBounds(display, &bounds) != 0) return;
+    const int width = bounds.w / 2;
+    const int height = std::min(bounds.h - 40, width * 272 / 480);
+    SDL_SetWindowSize(g_window, width, height);
+    SDL_SetWindowPosition(g_window, bounds.x + (seat == 2 ? width : 0), bounds.y + std::max(0, (bounds.h - height) / 2));
+    SDL_SetWindowTitle(g_window, seat == 2 ? "Ocean Crab - Player 2 (mini games)" : "Ocean Crab - Player 1 (mini games)");
+}
+
 void pump_events() noexcept {
+    if (const int seat = g_seat_layout.exchange(0); seat != 0) apply_seat_layout(seat);
     SDL_Event event;
     while (SDL_PollEvent(&event) == 1) {
         menu_handle_event(event);
@@ -352,6 +376,8 @@ void display_window_init() {
     if (g_window != nullptr) return;
     g_window_thread = std::this_thread::get_id();
     SDL_SetMainReady();
+    // Local mini games: each window reads its own controller, whichever has the focus.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::cerr << "[window] SDL_Init failed: " << SDL_GetError() << "\n";
         return;
@@ -374,9 +400,10 @@ void display_window_init() {
     }
     if (!g_vulkan_window && !create_sdl_renderer()) return;
     SDL_ShowWindow(g_window);
-    SDL_RaiseWindow(g_window);
+    if (adhoc_seat() == 2) g_seat_layout = 2;
+    else SDL_RaiseWindow(g_window);
     pump_events();
-    if (spongebob_render_configuration().display.fullscreen) toggle_fullscreen();
+    if (spongebob_render_configuration().display.fullscreen && adhoc_seat() != 2) toggle_fullscreen();
     for (int index = 0; index < SDL_NumJoysticks(); ++index) {
         open_pad(index);
     }
@@ -429,6 +456,7 @@ bool display_window_profile_key_pressed() {
 bool display_window_closed() { return g_closed || menu_quit_requested(); }
 
 bool display_window_focused() { return g_window == nullptr || g_focused; }
+void display_window_seat_layout(int seat) { g_seat_layout = seat; }
 
 void display_window_redraw() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
@@ -600,7 +628,7 @@ HostInputState display_window_input() {
         input.buttons |= wheel_button;
     }
     SDL_GameController *const pad = pad_for_player(1);
-    if (!focused || pad == nullptr) return publish();
+    if ((!focused && adhoc_seat() == 0) || pad == nullptr) return publish();
     input.buttons |= pad_buttons(pad);
 
     const auto axis = [&](SDL_GameControllerAxis id) {

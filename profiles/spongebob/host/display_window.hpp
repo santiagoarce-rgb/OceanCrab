@@ -12,6 +12,8 @@ void display_window_attach_gpu_backend();
 [[nodiscard]] bool display_window_profile_key_pressed();
 [[nodiscard]] bool display_window_closed();
 [[nodiscard]] bool display_window_focused();
+// Local mini games: this window takes the left (1) or right (2) half of the screen.
+void display_window_seat_layout(int seat);
 void display_window_pump();
 // Re-show the last game image with the menu on top and handle events (used
 // while the game is paused and no new frames arrive).

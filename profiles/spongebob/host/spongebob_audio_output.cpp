@@ -1,3 +1,4 @@
+#include "spongebob_adhoc.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_audio_mixer.hpp"
 #include "display_window.hpp"
@@ -122,7 +123,8 @@ void audio_output_submit(std::span<const std::int16_t> pcm, std::uint32_t frames
     const AudioConfiguration &audio = spongebob_render_configuration().audio;
     std::uint64_t percent = static_cast<std::uint64_t>(audio.volume) *
                             (channel == kAudioVideoChannel ? audio.video_volume : audio.game_volume);
-    if (audio.mute_when_unfocused && !display_window_focused()) percent = 0u;
+    if (audio.mute_when_unfocused && !display_window_focused() && adhoc_seat() == 0) percent = 0u;
+    if (adhoc_seat() == 2) percent = 0u;  // local mini games: player 2's window is silent (the sound is the same)
     left = static_cast<std::uint32_t>(left * percent / 10000u);
     right = static_cast<std::uint32_t>(right * percent / 10000u);
     AudioHost &host = audio_host();

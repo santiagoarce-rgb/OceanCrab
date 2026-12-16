@@ -4,6 +4,7 @@
 
 #include "display_window.hpp"
 #include "ge_gpu_backend.hpp"
+#include "spongebob_adhoc.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_coop.hpp"
 #include "spongebob_discord.hpp"
@@ -118,6 +119,7 @@ std::uint64_t configured_max_dispatches() {
 } // namespace
 
 int main(int argc, char **argv) {
+    spongebob::adhoc_set_command_line(argc, argv);
     try {
         const std::filesystem::path executable_directory =
             native_executable_directory(argc > 0 ? argv[0] : nullptr);
@@ -204,6 +206,7 @@ int main(int argc, char **argv) {
         runtime.report_hle_histogram(100u);
 
         // 7. Cleanup.
+        spongebob::adhoc_shutdown();
         spongebob::coop_shutdown();
         spongebob::discord_shutdown();
         spongebob::audio_output_shutdown();
