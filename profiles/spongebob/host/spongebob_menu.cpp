@@ -506,7 +506,7 @@ void coop_menu() {
         ImGui::TextDisabled("%s", cfg.split_screen ? own_text : "One camera frames both players.");
         if (std::getenv("PSPRECOMP_COOP_CAMERA") != nullptr) ImGui::TextDisabled("PSPRECOMP_COOP_CAMERA overrides this.");
     };
-    ImGui::SeparatorText("Same screen (2 players)");
+    ImGui::SeparatorText("Story co-op: same screen (2 players)");
     bool local = s.role == CoopRole::Local;
     ImGui::BeginDisabled(coop_online());
     if (ImGui::Checkbox("Local co-op", &local)) {
@@ -532,7 +532,7 @@ void coop_menu() {
         if (puppet_status().entity == 0u) ImGui::TextDisabled("Player 2 joins at the next level load.");
         return;
     }
-    ImGui::SeparatorText("Online (2 players)");
+    ImGui::SeparatorText("Story co-op: online (2 players)");
     const bool in_session = s.phase == CoopPhase::Playing || s.phase == CoopPhase::Connecting;
     if (in_session) {
         ImGui::Text("%s: %s", s.role == CoopRole::Host ? "You are the host, player 1" : "You are the guest, player 2",
@@ -982,7 +982,10 @@ bool menu_build() {
             else if (g_debug_panel == "audio") audio_menu();
             else if (g_debug_panel == "controls") controls_menu();
             else if (g_debug_panel == "game") game_menu();
-            else if (g_debug_panel == "coop") coop_menu();
+            else if (g_debug_panel == "coop") {
+                minigames_menu();
+                coop_menu();
+            }
             else if (g_debug_panel == "cheats") cheats_menu();
             else if (g_debug_panel == "character") character_menu();
             else if (g_debug_panel == "developer") tools_menu();
