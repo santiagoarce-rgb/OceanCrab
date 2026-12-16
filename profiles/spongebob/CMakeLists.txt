@@ -184,7 +184,7 @@ set(oceancrab_discord_app_id "${OCEANCRAB_DISCORD_APP_ID}")
 if(oceancrab_discord_app_id STREQUAL "off")
     set(oceancrab_discord_app_id "")
 endif()
-set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/spongebob_discord.cpp PROPERTIES
+set_source_files_properties(host/spongebob_menu.cpp host/spongebob_coop.cpp host/spongebob_rooms.cpp host/spongebob_discord.cpp host/spongebob_adhoc.cpp PROPERTIES
     COMPILE_DEFINITIONS "OCEANCRAB_VERSION=\"${OCEANCRAB_VERSION}\";OCEANCRAB_ROOM_SERVER=\"${oceancrab_room_server}\";OCEANCRAB_DISCORD_APP_ID=\"${oceancrab_discord_app_id}\"")
 
 # SPONGEBOB_LAUNCHER: the distributable build (packaging/appimage). Nothing from

@@ -1,14 +1,23 @@
 #include "spongebob_adhoc.hpp"
 
 #include "spongebob_guest_call.hpp"
+#include "spongebob_render_config.hpp"
+#include "spongebob_rooms.hpp"
+#include "spongebob_savedata.hpp"
 #include "psprecomp/common.hpp"
 #include "psprecomp/guest_memory.hpp"
 
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <deque>
+#include <filesystem>
+#include <future>
+#include <random>
+#include <thread>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -32,8 +41,12 @@ constexpr socket_t kNoSocket = INVALID_SOCKET;
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
+extern char **environ;
 using socket_t = int;
 constexpr socket_t kNoSocket = -1;
 #endif
@@ -45,7 +58,7 @@ using Clock = std::chrono::steady_clock;
 using Mac = std::array<std::uint8_t, 6>;
 using Group = std::array<char, 8>;
 
-constexpr std::uint16_t kDefaultPort = 27313u;
+constexpr std::uint16_t kDefaultPort = kAdhocDefaultPort;
 constexpr std::uint32_t kMagic = 0x4841434Fu;  // "OCAH"
 constexpr std::uint8_t kVersion = 1u;
 
@@ -107,24 +120,47 @@ struct Event {
     std::uint32_t error{};
 };
 
+// Another game in reach: what its beacons say, and where its packets come from
+// (the host itself, for the others behind it).
+struct Peer {
+    Mac mac{};
+    Group group{};
+    bool connected{};
+    bool hosting{};
+    std::string nickname;
+    Endpoint via{};
+    Clock::time_point seen{};
+};
+
+enum class RoomStep { None, Resolving, Asking, Registering, Ready, Failed };
+
 struct State {
     std::mutex mutex;
     bool configured{};
-    bool hosting{};
-    std::string peer_name;
+    AdhocMode mode{AdhocMode::Off};
+    bool online{};            // through a room code
+    std::string target;       // join: address or code
     std::uint16_t port{kDefaultPort};
+    std::string name;
     socket_t socket{kNoSocket};
-    sockaddr_in peer{};
-    bool peer_known{};
+    // join: where the host may be (all its addresses, until one answers), then where it is
+    std::vector<Endpoint> host_candidates;
+    std::optional<Endpoint> host_at;
+    // host: the guests' addresses (from the room server, until they talk; then from their packets)
+    std::vector<Endpoint> guest_candidates;
+    std::map<std::uint32_t, Endpoint> guests;  // by the last bytes of their address
+    std::vector<Peer> peers;
     Clock::time_point last_beacon{};
-    // What the other game said about itself.
-    bool peer_seen{};
-    Mac peer_mac{};
-    Group peer_group{};
-    bool peer_connected{};
-    bool peer_hosting{};
-    std::string peer_nickname;
-    // This game.
+    // Room codes.
+    RoomStep room_step{RoomStep::None};
+    std::string code, token, room_note;
+    StunId stun_id{};
+    std::vector<Endpoint> stun_servers;
+    std::optional<Endpoint> public_endpoint;
+    std::future<std::vector<Endpoint>> resolving;
+    std::future<RoomReply> request;
+    Clock::time_point step_at{}, last_stun{}, last_poll{};
+    // This game, as the PSP sees it.
     Mac mac{};
     Group group{};
     bool connected{};
@@ -137,6 +173,8 @@ struct State {
     std::map<std::uint32_t, PdpSocket> sockets;
     std::uint32_t next_socket{1u};
     std::uint64_t sent{}, received{};
+    std::string error;
+    bool pending_local{};
     // Message box.
     std::uint32_t dialog_status{kDialogNone};
     std::uint32_t dialog_params{};
@@ -180,35 +218,48 @@ bool is_broadcast(const Mac &mac) {
     return true;
 }
 
-// --- configuration and the socket ---------------------------------------------------------------
+std::uint32_t mac_key(const Mac &mac) {
+    return (std::uint32_t{mac[2]} << 24u) | (std::uint32_t{mac[3]} << 16u) | (std::uint32_t{mac[4]} << 8u) | mac[5];
+}
 
-void configure(State &s) {
-    if (s.configured) return;
-    s.configured = true;
-    const char *text = std::getenv("PSPRECOMP_ADHOC");
-    std::string mode = text != nullptr ? text : "";
-    if (mode.empty() || mode == "off" || mode == "0") return;
-    std::string address;
-    if (mode.rfind("host", 0) == 0) {
-        s.hosting = true;
-        if (const auto colon = mode.find(':'); colon != std::string::npos)
-            s.port = static_cast<std::uint16_t>(std::atoi(mode.c_str() + colon + 1));
-    } else if (mode.rfind("join:", 0) == 0) {
-        address = mode.substr(5);
-        if (const auto colon = address.find(':'); colon != std::string::npos) {
-            s.port = static_cast<std::uint16_t>(std::atoi(address.c_str() + colon + 1));
-            address.resize(colon);
-        }
-    } else {
-        std::cerr << "[adhoc] PSPRECOMP_ADHOC=" << mode << ": expected host[:port] or join:<address>[:port]\n";
-        return;
-    }
+Endpoint endpoint_of(const sockaddr_in &address) { return {address.sin_addr.s_addr, address.sin_port}; }
+
+// --- the socket -----------------------------------------------------------------------------------
+
+void close_socket(State &s) {
+    if (s.socket == kNoSocket) return;
+#ifdef _WIN32
+    closesocket(s.socket);
+#else
+    close(s.socket);
+#endif
+    s.socket = kNoSocket;
+}
+
+void send_to(State &s, const Endpoint &to, const void *bytes, std::size_t size) {
+    if (s.socket == kNoSocket) return;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = to.address;
+    address.sin_port = to.port;
+    (void)sendto(s.socket, static_cast<const char *>(bytes), static_cast<int>(size), 0,
+                 reinterpret_cast<const sockaddr *>(&address), sizeof address);
+}
+
+std::uint16_t bound_port(State &s) {
+    sockaddr_in local{};
+    socklen_t size = sizeof local;
+    if (s.socket == kNoSocket || getsockname(s.socket, reinterpret_cast<sockaddr *>(&local), &size) != 0) return 0u;
+    return ntohs(local.sin_port);
+}
+
+bool open_socket(State &s, std::uint16_t port) {
 #ifdef _WIN32
     static const bool wsa = [] { WSADATA data; return WSAStartup(MAKEWORD(2, 2), &data) == 0; }();
-    if (!wsa) return;
+    if (!wsa) return false;
 #endif
     s.socket = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (s.socket == kNoSocket) return;
+    if (s.socket == kNoSocket) return false;
 #ifdef _WIN32
     u_long nonblocking = 1;
     ioctlsocket(s.socket, FIONBIO, &nonblocking);
@@ -218,103 +269,344 @@ void configure(State &s) {
     sockaddr_in local{};
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(INADDR_ANY);
-    local.sin_port = htons(s.hosting ? s.port : 0u);
-    if (bind(s.socket, reinterpret_cast<const sockaddr *>(&local), sizeof local) != 0) {
-        std::cerr << "[adhoc] cannot use port " << s.port << "\n";
-#ifdef _WIN32
-        closesocket(s.socket);
-#else
-        close(s.socket);
-#endif
-        s.socket = kNoSocket;
+    local.sin_port = htons(port);
+    if (bind(s.socket, reinterpret_cast<const sockaddr *>(&local), sizeof local) == 0) return true;
+    close_socket(s);
+    return false;
+}
+
+std::optional<Endpoint> resolve(const std::string &host, std::uint16_t port) {
+    if (auto parsed = parse_endpoint(host + ":" + std::to_string(port))) return parsed;
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo *result = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) return std::nullopt;
+    sockaddr_in address{};
+    std::memcpy(&address, result->ai_addr, sizeof address);
+    freeaddrinfo(result);
+    return Endpoint{address.sin_addr.s_addr, htons(port)};
+}
+
+void reset_network(State &s) {
+    close_socket(s);
+    s.host_candidates.clear();
+    s.host_at.reset();
+    s.guest_candidates.clear();
+    s.guests.clear();
+    s.peers.clear();
+    s.room_step = RoomStep::None;
+    s.code.clear();
+    s.token.clear();
+    s.room_note.clear();
+    s.public_endpoint.reset();
+    s.error.clear();
+}
+
+void leave_room(State &s) {
+    if (s.token.empty()) return;
+    const std::string path = "/leave?code=" + s.code + "&token=" + s.token;
+    s.token.clear();
+    std::thread([path] { (void)room_request(path); }).detach();
+}
+
+void start(State &s) {
+    reset_network(s);
+    if (s.mode == AdhocMode::Off) return;
+    // A made-up address: the host is always ...:01, a guest something else.
+    std::random_device random;
+    s.mac = {0x02, 0x0C, 0xAB, static_cast<std::uint8_t>(random()), static_cast<std::uint8_t>(random()),
+             static_cast<std::uint8_t>(s.mode == AdhocMode::Host ? 1u : 2u + random() % 250u)};
+    if (s.mode == AdhocMode::Host) s.mac[3] = s.mac[4] = 0u;
+    if (!open_socket(s, s.mode == AdhocMode::Host ? s.port : 0u) && !open_socket(s, 0u)) {
+        s.error = "Could not open a network port.";
+        std::cerr << "[adhoc] " << s.error << "\n";
         return;
     }
-    if (!s.hosting) {
-        addrinfo hints{};
-        hints.ai_family = AF_INET;
-        hints.ai_socktype = SOCK_DGRAM;
-        addrinfo *result = nullptr;
-        if (getaddrinfo(address.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) {
-            std::cerr << "[adhoc] cannot find " << address << "\n";
+    if (s.mode == AdhocMode::Host && bound_port(s) != s.port)
+        std::cerr << "[adhoc] port " << s.port << " is taken; using " << bound_port(s) << "\n";
+    const bool code = s.mode == AdhocMode::Join && looks_like_room_code(s.target);
+    if (s.online || code) {
+        if (room_server().empty()) {
+            s.error = "There is no room server.";
             return;
         }
-        std::memcpy(&s.peer, result->ai_addr, sizeof s.peer);
-        s.peer.sin_port = htons(s.port);
-        freeaddrinfo(result);
-        s.peer_known = true;
+        if (code) {
+            s.code = s.target;
+            for (char &c : s.code) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        for (std::uint8_t &byte : s.stun_id) byte = static_cast<std::uint8_t>(random());
+        s.resolving = std::async(std::launch::async, stun_servers);
+        s.room_step = RoomStep::Resolving;
+        s.step_at = Clock::now();
+    } else if (s.mode == AdhocMode::Join) {
+        std::string host = s.target;
+        std::uint16_t port = s.port;
+        if (const auto colon = host.find(':'); colon != std::string::npos) {
+            port = static_cast<std::uint16_t>(std::atoi(host.c_str() + colon + 1));
+            host.resize(colon);
+        }
+        const auto at = resolve(host, port);
+        if (!at) {
+            s.error = "Cannot find " + host + ".";
+            std::cerr << "[adhoc] " << s.error << "\n";
+            return;
+        }
+        s.host_candidates.push_back(*at);
     }
-    // A made-up address, different on each side.
-    s.mac = {0x02, 0x0C, 0xAB, 0x00, 0x00, static_cast<std::uint8_t>(s.hosting ? 1u : 2u)};
-    s.peer_name = s.hosting ? "host" : address;
-    std::cerr << "[adhoc] " << (s.hosting ? "hosting on port " + std::to_string(s.port) : "joining " + address + ":" + std::to_string(s.port))
-              << " as " << mac_text(s.mac) << "\n";
+    std::cerr << "[adhoc] " << (s.mode == AdhocMode::Host ? "hosting" : "joining " + s.target) << " on port "
+              << bound_port(s) << " as " << mac_text(s.mac) << (s.online ? " (room code)" : "") << "\n";
 }
 
-void transmit(State &s, const void *bytes, std::size_t size) {
-    if (s.socket == kNoSocket || !s.peer_known) return;
-    (void)sendto(s.socket, static_cast<const char *>(bytes), static_cast<int>(size), 0,
-                 reinterpret_cast<const sockaddr *>(&s.peer), sizeof s.peer);
+void configure(State &s) {
+    if (s.configured) return;
+    s.configured = true;
+    s.name = spongebob_render_configuration().coop.name;
+    const char *text = std::getenv("PSPRECOMP_ADHOC");
+    const std::string mode = text != nullptr ? text : "";
+    if (mode.empty() || mode == "off" || mode == "0") return;
+    if (mode == "local") {  // headless tests: open player 2's window at once
+        s.pending_local = true;
+        return;
+    }
+    if (mode.rfind("host", 0) == 0) {
+        s.mode = AdhocMode::Host;
+        s.online = mode.rfind("host-online", 0) == 0;
+        if (const auto colon = mode.find(':'); colon != std::string::npos)
+            s.port = static_cast<std::uint16_t>(std::atoi(mode.c_str() + colon + 1));
+    } else if (mode.rfind("join:", 0) == 0) {
+        s.mode = AdhocMode::Join;
+        s.target = mode.substr(5);
+    } else {
+        std::cerr << "[adhoc] PSPRECOMP_ADHOC=" << mode << ": expected host[:port], host-online or join:<address|code>\n";
+        return;
+    }
+    start(s);
 }
 
-void send_beacon(State &s) {
+// --- room codes (as online co-op does, spongebob_coop.cpp) ----------------------------------------
+
+template <typename T> bool ready(const std::future<T> &future) {
+    return future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+void room_failed(State &s, const std::string &why) {
+    s.room_step = RoomStep::Failed;
+    s.error = why;
+    std::cerr << "[adhoc] room: " << why << "\n";
+}
+
+void room_poll(State &s) {
+    const auto now = Clock::now();
+    switch (s.room_step) {
+    case RoomStep::None:
+    case RoomStep::Failed: return;
+    case RoomStep::Resolving:
+        if (!ready(s.resolving)) return;
+        s.stun_servers = s.resolving.get();
+        s.room_step = RoomStep::Asking;
+        s.step_at = now;
+        [[fallthrough]];
+    case RoomStep::Asking: {
+        const bool waited = now - s.step_at > std::chrono::milliseconds(2500) || s.stun_servers.empty();
+        if (!waited && !(s.public_endpoint && now - s.step_at > std::chrono::milliseconds(300))) {
+            if (now - s.last_stun > std::chrono::milliseconds(300)) {
+                const auto request = stun_request(s.stun_id);
+                for (const Endpoint &server : s.stun_servers) send_to(s, server, request.data(), request.size());
+                s.last_stun = now;
+            }
+            return;
+        }
+        const std::uint16_t port = bound_port(s);
+        std::string endpoints;
+        if (s.public_endpoint) endpoints = endpoint_text(*s.public_endpoint);
+        if (const auto lan = local_address()) endpoints += (endpoints.empty() ? "" : ",") + endpoint_text({*lan, htons(port)});
+        const std::string self = "eps=" + endpoints + "&port=" + std::to_string(port);
+        // Its own "version": a mini games room is not a co-op one.
+        const std::string who = "v=" + url_encode(std::string(OCEANCRAB_VERSION) + "+mini") + "&name=" + url_encode(s.name) + "&";
+        const std::string path = s.mode == AdhocMode::Host ? "/host?" + who + self : "/join?code=" + s.code + "&" + who + self;
+        s.request = std::async(std::launch::async, [path] { return room_request(path); });
+        s.room_step = RoomStep::Registering;
+        return;
+    }
+    case RoomStep::Registering: {
+        if (!ready(s.request)) return;
+        const RoomReply reply = s.request.get();
+        if (const std::string why = reply.error(); !why.empty()) return room_failed(s, why);
+        if (s.mode == AdhocMode::Host) {
+            s.code = reply.get("code");
+            s.token = reply.get("token");
+            std::cerr << "[adhoc] room code " << s.code << "\n";
+        } else {
+            s.host_candidates = parse_endpoints(reply.get("host"));
+            if (s.host_candidates.empty()) return room_failed(s, "The room server gave no address for the host.");
+            std::cerr << "[adhoc] room: the host is at " << reply.get("host") << "\n";
+        }
+        s.room_step = RoomStep::Ready;
+        s.last_poll = now;
+        return;
+    }
+    case RoomStep::Ready:
+        if (s.mode != AdhocMode::Host) return;
+        if (ready(s.request)) {
+            const RoomReply reply = s.request.get();
+            if (reply.status == 404) {  // the code expired: get another
+                s.code.clear();
+                s.token.clear();
+                s.room_step = RoomStep::Asking;
+                s.step_at = now - std::chrono::seconds(3);
+                return;
+            }
+            for (const auto &[key, value] : reply.lines) {
+                if (key != "guest") continue;
+                const std::size_t a = value.find(' '), b = value.find(' ', a + 1u);
+                if (a == std::string::npos) continue;
+                for (const Endpoint &endpoint : parse_endpoints(value.substr(a + 1u, b - a - 1u)))
+                    if (std::find(s.guest_candidates.begin(), s.guest_candidates.end(), endpoint) == s.guest_candidates.end())
+                        s.guest_candidates.push_back(endpoint);
+            }
+        }
+        if (!s.request.valid() && now - s.last_poll > std::chrono::seconds(1)) {
+            const std::string path = "/poll?code=" + s.code + "&token=" + s.token;
+            s.request = std::async(std::launch::async, [path] { return room_request(path); });
+            s.last_poll = now;
+        }
+        return;
+    }
+}
+
+// --- beacons and datagrams ------------------------------------------------------------------------
+
+Beacon make_beacon(const State &s) {
     Beacon beacon{};
     beacon.header = {kMagic, kVersion, 1u};
     beacon.mac = s.mac;
     beacon.group = s.group;
     beacon.connected = s.connected ? 1u : 0u;
     beacon.hosting = s.group_hosting ? 1u : 0u;
-    std::snprintf(beacon.nickname, sizeof beacon.nickname, "%s", s.hosting ? "Player 1" : "Player 2");
-    transmit(s, &beacon, sizeof beacon);
+    std::snprintf(beacon.nickname, sizeof beacon.nickname, "%s", s.name.c_str());
+    return beacon;
+}
+
+// Everything goes to the host, which passes it on; the host sends to the guests.
+void send_out(State &s, const void *bytes, std::size_t size, const Mac *to = nullptr, const Endpoint *except = nullptr) {
+    if (s.mode == AdhocMode::Join) {
+        if (s.host_at) send_to(s, *s.host_at, bytes, size);
+        else
+            for (const Endpoint &candidate : s.host_candidates) send_to(s, candidate, bytes, size);
+        return;
+    }
+    if (to != nullptr && !is_broadcast(*to)) {
+        if (const auto found = s.guests.find(mac_key(*to)); found != s.guests.end()) send_to(s, found->second, bytes, size);
+        return;
+    }
+    for (const auto &[key, at] : s.guests)
+        if (except == nullptr || !(at == *except)) send_to(s, at, bytes, size);
+}
+
+void send_beacon(State &s) {
+    const Beacon beacon = make_beacon(s);
+    send_out(s, &beacon, sizeof beacon);
+    // The host also knocks on the doors of guests that have not talked yet (opens their routers).
+    if (s.mode == AdhocMode::Host)
+        for (const Endpoint &candidate : s.guest_candidates) send_to(s, candidate, &beacon, sizeof beacon);
     s.last_beacon = Clock::now();
+}
+
+Peer *peer_of(State &s, const Mac &mac) {
+    for (Peer &peer : s.peers)
+        if (peer.mac == mac) return &peer;
+    return nullptr;
+}
+
+void on_beacon(State &s, const Beacon &beacon, const Endpoint &from) {
+    if (beacon.mac == s.mac) return;
+    Peer *peer = peer_of(s, beacon.mac);
+    if (peer == nullptr) {
+        s.peers.push_back({});
+        peer = &s.peers.back();
+        peer->mac = beacon.mac;
+        std::cerr << "[adhoc] " << std::string(beacon.nickname, strnlen(beacon.nickname, sizeof beacon.nickname)) << " is there ("
+                  << mac_text(beacon.mac) << ", " << endpoint_text(from) << ")\n";
+    }
+    peer->group = beacon.group;
+    peer->connected = beacon.connected != 0u;
+    peer->hosting = beacon.hosting != 0u;
+    peer->nickname.assign(beacon.nickname, strnlen(beacon.nickname, sizeof beacon.nickname));
+    peer->via = from;
+    peer->seen = Clock::now();
+}
+
+void deliver_datagram(State &s, const Datagram &datagram, const std::uint8_t *payload, std::size_t size) {
+    for (auto &[id, socket] : s.sockets) {
+        if (socket.port != datagram.destination_port) continue;
+        Packet packet;
+        packet.source = datagram.source;
+        packet.port = datagram.source_port;
+        packet.data.assign(payload, payload + size);
+        if (socket.queue.size() < 256u) socket.queue.push_back(std::move(packet));
+        ++s.received;
+        return;
+    }
 }
 
 void pump(State &s) {
     configure(s);
     if (s.socket == kNoSocket) return;
-    if (Clock::now() - s.last_beacon > std::chrono::milliseconds(200)) send_beacon(s);
+    room_poll(s);
+    const auto now = Clock::now();
+    if (now - s.last_beacon > std::chrono::milliseconds(200)) send_beacon(s);
     std::array<std::uint8_t, 2048> buffer{};
     for (;;) {
-        sockaddr_in from{};
-        socklen_t from_size = sizeof from;
+        sockaddr_in address{};
+        socklen_t address_size = sizeof address;
         const auto got = recvfrom(s.socket, reinterpret_cast<char *>(buffer.data()), static_cast<int>(buffer.size()), 0,
-                                  reinterpret_cast<sockaddr *>(&from), &from_size);
+                                  reinterpret_cast<sockaddr *>(&address), &address_size);
         if (got <= 0) break;
         const auto size = static_cast<std::size_t>(got);
-        if (size < sizeof(Header)) continue;
+        const Endpoint from = endpoint_of(address);
         Header header{};
-        std::memcpy(&header, buffer.data(), sizeof header);
-        if (header.magic != kMagic || header.version != kVersion) continue;
-        if (!s.peer_known || s.hosting) {  // the host answers whoever talks to it
-            s.peer = from;
-            s.peer_known = true;
+        if (size >= sizeof header) std::memcpy(&header, buffer.data(), sizeof header);
+        if (size < sizeof header || header.magic != kMagic) {
+            if (const auto mine = stun_answer(buffer.data(), size, s.stun_id); mine && !s.public_endpoint) {
+                s.public_endpoint = *mine;
+                std::cerr << "[adhoc] room: the internet sees this computer at " << endpoint_text(*mine) << "\n";
+            }
+            continue;
         }
+        if (header.version != kVersion) continue;
+        if (s.mode == AdhocMode::Join && !s.host_at) {
+            s.host_at = from;  // the first of the host's addresses to answer
+            std::cerr << "[adhoc] the host answered from " << endpoint_text(from) << "\n";
+        }
+        if (s.mode == AdhocMode::Join && !(from == *s.host_at)) continue;
         if (header.type == 1u && size >= sizeof(Beacon)) {
             Beacon beacon{};
             std::memcpy(&beacon, buffer.data(), sizeof beacon);
-            if (!s.peer_seen) std::cerr << "[adhoc] the other game is there (" << mac_text(beacon.mac) << ")\n";
-            s.peer_seen = true;
-            s.peer_mac = beacon.mac;
-            s.peer_group = beacon.group;
-            s.peer_connected = beacon.connected != 0u;
-            s.peer_hosting = beacon.hosting != 0u;
-            s.peer_nickname.assign(beacon.nickname, strnlen(beacon.nickname, sizeof beacon.nickname));
+            if (s.mode == AdhocMode::Host && beacon.mac != s.mac) {
+                if (s.guests.size() < 3u || s.guests.count(mac_key(beacon.mac)) != 0u) s.guests[mac_key(beacon.mac)] = from;
+                send_out(s, buffer.data(), size, nullptr, &from);  // the other guests learn about this one
+            }
+            on_beacon(s, beacon, from);
         } else if (header.type == 2u && size >= sizeof(Datagram)) {
             Datagram datagram{};
             std::memcpy(&datagram, buffer.data(), sizeof datagram);
-            if (!is_broadcast(datagram.destination) && datagram.destination != s.mac) continue;
-            for (auto &[id, socket] : s.sockets) {
-                if (socket.port != datagram.destination_port) continue;
-                Packet packet;
-                packet.source = datagram.source;
-                packet.port = datagram.source_port;
-                packet.data.assign(buffer.begin() + sizeof(Datagram), buffer.begin() + static_cast<std::ptrdiff_t>(size));
-                if (socket.queue.size() < 256u) socket.queue.push_back(std::move(packet));
-                ++s.received;
-                break;
-            }
+            if (s.mode == AdhocMode::Host && datagram.destination != s.mac) send_out(s, buffer.data(), size, &datagram.destination, &from);
+            if (is_broadcast(datagram.destination) || datagram.destination == s.mac)
+                deliver_datagram(s, datagram, buffer.data() + sizeof(Datagram), size - sizeof(Datagram));
         }
     }
-    if (s.scanning && Clock::now() >= s.scan_done) {
+    // Games that went quiet have left.
+    for (auto it = s.peers.begin(); it != s.peers.end();) {
+        if (now - it->seen > std::chrono::seconds(6)) {
+            std::cerr << "[adhoc] " << it->nickname << " left\n";
+            s.guests.erase(mac_key(it->mac));
+            it = s.peers.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (s.scanning && now >= s.scan_done) {
         s.scanning = false;
         s.events.push_back({kEventScan, 0u});
     }
@@ -396,16 +688,17 @@ void adhoc_install(psprecomp::Runtime &rt) {
             const auto found = s.sockets.find(ctx.gpr[4]);
             if (found == s.sockets.end()) return ctx.set_gpr(2, kErrorInvalidSocket);
             const std::uint32_t length = std::min<std::uint32_t>(ctx.gpr[8], 1400u);
+            const Mac to = read_mac(r.memory(), ctx.gpr[5]);
             std::vector<std::uint8_t> bytes(sizeof(Datagram) + length);
             Datagram datagram{};
             datagram.header = {kMagic, kVersion, 2u};
             datagram.source = s.mac;
-            datagram.destination = read_mac(r.memory(), ctx.gpr[5]);
+            datagram.destination = to;
             datagram.source_port = found->second.port;
             datagram.destination_port = static_cast<std::uint16_t>(ctx.gpr[6]);
             std::memcpy(bytes.data(), &datagram, sizeof datagram);
             if (length != 0u) r.memory().copy_out(ctx.gpr[7], std::span(bytes.data() + sizeof datagram, length));
-            transmit(s, bytes.data(), bytes.size());
+            send_out(s, bytes.data(), bytes.size(), &to);
             ++s.sent;
             ok(ctx);
         });
@@ -465,30 +758,32 @@ void adhoc_install(psprecomp::Runtime &rt) {
             s.scan_done = Clock::now() + std::chrono::milliseconds(800);
             ok(ctx);
         });
-    // sceNetAdhocctlGetScanInfo(length*, buffer*): the networks in reach (the other game's, if it made one).
+    // sceNetAdhocctlGetScanInfo(length*, buffer*): the networks in reach (the host's).
     reg(rt, "sceNetAdhocctl", 0x81AEE1BEu, "sceNetAdhocctlGetScanInfo",
         [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
             auto &mem = r.memory();
             constexpr std::uint32_t kEntry = 0x1Cu;
-            const bool found = s.peer_seen && s.peer_hosting && s.peer_connected;
-            const std::uint32_t needed = found ? kEntry : 0u;
+            std::vector<const Peer *> found;
+            for (const Peer &peer : s.peers)
+                if (peer.hosting && peer.connected) found.push_back(&peer);
             if (ctx.gpr[4] == 0u) return ctx.set_gpr(2, 0x80410B12u);  // invalid argument
             if (ctx.gpr[5] == 0u) {
-                mem.store32(ctx.gpr[4], needed);
+                mem.store32(ctx.gpr[4], static_cast<std::uint32_t>(found.size()) * kEntry);
                 return ok(ctx);
             }
-            if (found && mem.load32(ctx.gpr[4]) >= kEntry) {
-                const std::uint32_t at = ctx.gpr[5];
+            const std::uint32_t room = mem.load32(ctx.gpr[4]) / kEntry;
+            const std::uint32_t count = std::min<std::uint32_t>(room, static_cast<std::uint32_t>(found.size()));
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const std::uint32_t at = ctx.gpr[5] + i * kEntry;
                 mem.zero(at, kEntry);
-                mem.store32(at + 0x00u, 0u);   // next
-                mem.store32(at + 0x04u, 1u);   // channel
-                for (std::size_t i = 0; i < 8u; ++i) mem.store8(at + 0x08u + static_cast<std::uint32_t>(i), static_cast<std::uint8_t>(s.peer_group[i]));
-                write_mac(mem, at + 0x10u, s.peer_mac);
-                mem.store32(at + 0x18u, 1u);   // mode
-                mem.store32(ctx.gpr[4], kEntry);
-            } else {
-                mem.store32(ctx.gpr[4], 0u);
+                mem.store32(at + 0x00u, i + 1u < count ? at + kEntry : 0u);  // next
+                mem.store32(at + 0x04u, 1u);                                 // channel
+                for (std::size_t k = 0; k < 8u; ++k)
+                    mem.store8(at + 0x08u + static_cast<std::uint32_t>(k), static_cast<std::uint8_t>(found[i]->group[k]));
+                write_mac(mem, at + 0x10u, found[i]->mac);
+                mem.store32(at + 0x18u, 1u);  // mode
             }
+            mem.store32(ctx.gpr[4], count * kEntry);
             ok(ctx);
         });
     // sceNetAdhocctlJoin(scanInfo*)
@@ -512,32 +807,33 @@ void adhoc_install(psprecomp::Runtime &rt) {
             send_beacon(s);
             ok(ctx);
         });
-    // sceNetAdhocctlGetPeerList(length*, buffer*): the other game, once it is in the same network.
+    // sceNetAdhocctlGetPeerList(length*, buffer*): the other games in the same network.
     reg(rt, "sceNetAdhocctl", 0xE162CB14u, "sceNetAdhocctlGetPeerList",
         [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
             auto &mem = r.memory();
             constexpr std::uint32_t kEntry = 152u;
-            const bool found = s.connected && s.peer_seen && s.peer_connected && s.peer_group == s.group;
-            if (trace() && ctx.gpr[5] != 0u)
-                std::cerr << "[adhoc] peer list: found " << found << " (connected " << s.connected << ", seen " << s.peer_seen
-                          << ", peer in a network " << s.peer_connected << ", \"" << group_text(s.peer_group) << "\" vs \""
-                          << group_text(s.group) << "\", room " << mem.load32(ctx.gpr[4]) << ")\n";
+            std::vector<const Peer *> found;
+            if (s.connected)
+                for (const Peer &peer : s.peers)
+                    if (peer.connected && peer.group == s.group) found.push_back(&peer);
             if (ctx.gpr[4] == 0u) return ctx.set_gpr(2, 0x80410B12u);
             if (ctx.gpr[5] == 0u) {
-                mem.store32(ctx.gpr[4], found ? kEntry : 0u);
+                mem.store32(ctx.gpr[4], static_cast<std::uint32_t>(found.size()) * kEntry);
                 return ok(ctx);
             }
-            if (found && mem.load32(ctx.gpr[4]) >= kEntry) {
-                const std::uint32_t at = ctx.gpr[5];
+            const std::uint32_t room = mem.load32(ctx.gpr[4]) / kEntry;
+            const std::uint32_t count = std::min<std::uint32_t>(room, static_cast<std::uint32_t>(found.size()));
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const std::uint32_t at = ctx.gpr[5] + i * kEntry;
                 mem.zero(at, kEntry);
-                for (std::size_t i = 0; i < s.peer_nickname.size() && i < 127u; ++i)
-                    mem.store8(at + 4u + static_cast<std::uint32_t>(i), static_cast<std::uint8_t>(s.peer_nickname[i]));
-                write_mac(mem, at + 132u, s.peer_mac);
+                mem.store32(at, i + 1u < count ? at + kEntry : 0u);  // next
+                const std::string &name = found[i]->nickname;
+                for (std::size_t k = 0; k < name.size() && k < 127u; ++k)
+                    mem.store8(at + 4u + static_cast<std::uint32_t>(k), static_cast<std::uint8_t>(name[k]));
+                write_mac(mem, at + 132u, found[i]->mac);
                 mem.store32(at + 140u, 0x400u);  // flags
-                mem.store32(ctx.gpr[4], kEntry);
-            } else {
-                mem.store32(ctx.gpr[4], 0u);
             }
+            mem.store32(ctx.gpr[4], count * kEntry);
             ok(ctx);
         });
 
@@ -547,7 +843,7 @@ void adhoc_install(psprecomp::Runtime &rt) {
     reg(rt, "sceUtility", 0x34B78343u, "sceUtilityGetSystemParamString",
         [](psprecomp::Runtime &r, psprecomp::AllegrexContext &ctx, State &s) {
             configure(s);
-            const std::string text = ctx.gpr[4] == 1u ? (s.hosting ? "Player 1" : "Player 2") : "";
+            const std::string text = ctx.gpr[4] == 1u ? s.name : "";
             const std::uint32_t length = ctx.gpr[6];
             if (ctx.gpr[5] != 0u && length != 0u) {
                 const std::uint32_t n = std::min<std::uint32_t>(static_cast<std::uint32_t>(text.size()), length - 1u);
@@ -596,6 +892,13 @@ void adhoc_install(psprecomp::Runtime &rt) {
 void adhoc_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) {
     State &s = state();
     std::unique_lock lock(s.mutex);
+    configure(s);
+    if (s.pending_local) {
+        s.pending_local = false;
+        lock.unlock();
+        if (const std::string why = adhoc_start_local(); !why.empty()) std::cerr << "[adhoc] " << why << "\n";
+        lock.lock();
+    }
     if (s.socket == kNoSocket && s.configured) return;
     pump(s);
     deliver(rt, ctx, s, lock);
@@ -604,15 +907,178 @@ void adhoc_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) {
 AdhocStatus adhoc_status() {
     State &s = state();
     std::lock_guard lock(s.mutex);
+    configure(s);
     AdhocStatus status;
+    status.mode = s.mode;
+    status.online = s.online;
+    status.target = s.target;
     status.enabled = s.socket != kNoSocket;
-    status.hosting = s.hosting;
-    status.peer_seen = s.peer_seen;
+    status.code = s.code;
+    status.waiting_for_code = s.mode == AdhocMode::Host && s.online && s.code.empty() && s.room_step != RoomStep::Failed;
+    status.error = s.error;
+    status.host_found = s.mode == AdhocMode::Host || s.host_at.has_value();
+    for (const Peer &peer : s.peers) status.players.push_back(peer.nickname);
     status.group = group_text(s.group);
     status.sent = s.sent;
     status.received = s.received;
     status.message = s.message;
+    status.port = bound_port(s);
     return status;
+}
+
+// --- local mini games: the second copy ---------------------------------------------------------------
+
+namespace {
+std::vector<std::string> g_arguments;
+int g_seat = -1;
+#ifdef _WIN32
+HANDLE g_second = nullptr;
+#else
+pid_t g_second = 0;
+#endif
+
+bool second_running() {
+#ifdef _WIN32
+    return g_second != nullptr && WaitForSingleObject(g_second, 0) == WAIT_TIMEOUT;
+#else
+    return g_second > 0 && waitpid(g_second, nullptr, WNOHANG) == 0;
+#endif
+}
+}  // namespace
+
+void adhoc_set_command_line(int argc, char **argv) {
+    g_arguments.assign(argv, argv + argc);
+}
+
+int adhoc_seat() {
+    if (g_seat < 0) {
+        const char *text = std::getenv("PSPRECOMP_SEAT");
+        g_seat = text != nullptr && std::atoi(text) == 2 ? 2 : 0;
+    }
+    if (g_seat == 1 && !second_running()) g_seat = 0;  // player 2 closed their window
+    return g_seat;
+}
+
+std::string adhoc_start_local() {
+    if (adhoc_seat() == 2) return "This is already player 2's window.";
+    adhoc_stop_local();
+    adhoc_set(AdhocMode::Host, "", false, kAdhocDefaultPort);
+    const AdhocStatus status = adhoc_status();
+    if (!status.enabled) return status.error.empty() ? "Could not open a network port." : status.error;
+    // Player 2 plays on a copy of the memory stick: two games must not write one save.
+    std::string stick = "off";
+    if (const auto &root = memory_stick_root(); !root.empty()) {
+        std::error_code ec;
+        const std::filesystem::path copy = root.parent_path() / (root.filename().string() + "-player2");
+        std::filesystem::remove_all(copy, ec);
+        std::filesystem::copy(root, copy, std::filesystem::copy_options::recursive, ec);
+        if (!ec) stick = copy.string();
+    }
+    std::vector<std::pair<std::string, std::string>> overrides = {
+        {"PSPRECOMP_ADHOC", "join:127.0.0.1:" + std::to_string(status.port)},
+        {"PSPRECOMP_SEAT", "2"},
+        {"PSPRECOMP_MEMORY_STICK", stick},
+        {"PSPRECOMP_DISCORD", "0"},
+        {"PSPRECOMP_COOP", "off"},
+    };
+    // PSPRECOMP_SEAT2_<NAME>=value: PSPRECOMP_<NAME> for player 2's copy only (tests).
+#ifdef _WIN32
+    for (char **entry = _environ; entry != nullptr && *entry != nullptr; ++entry) {
+#else
+    for (char **entry = environ; *entry != nullptr; ++entry) {
+#endif
+        const std::string text = *entry;
+        if (text.rfind("PSPRECOMP_SEAT2_", 0) != 0) continue;
+        const auto equals = text.find('=');
+        if (equals == std::string::npos) continue;
+        overrides.emplace_back("PSPRECOMP_" + text.substr(16u, equals - 16u), text.substr(equals + 1u));
+    }
+#ifdef _WIN32
+    std::string block;
+    if (char *strings = GetEnvironmentStringsA()) {
+        for (const char *entry = strings; *entry != '\0'; entry += std::strlen(entry) + 1u) {
+            const std::string text = entry;
+            bool replaced = false;
+            for (const auto &[key, value] : overrides)
+                if (_strnicmp(text.c_str(), (key + "=").c_str(), key.size() + 1u) == 0) replaced = true;
+            if (!replaced) block += text + '\0';
+        }
+        FreeEnvironmentStringsA(strings);
+    }
+    for (const auto &[key, value] : overrides) block += key + "=" + value + '\0';
+    block += '\0';
+    STARTUPINFOA startup{};
+    startup.cb = sizeof startup;
+    PROCESS_INFORMATION process{};
+    std::string command = GetCommandLineA();
+    if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, 0, block.data(), nullptr, &startup, &process))
+        return "Could not start player 2's window.";
+    CloseHandle(process.hThread);
+    g_second = process.hProcess;
+#else
+    std::vector<std::string> environment;
+    for (char **entry = environ; *entry != nullptr; ++entry) {
+        const std::string text = *entry;
+        bool replaced = false;
+        for (const auto &[key, value] : overrides)
+            if (text.rfind(key + "=", 0) == 0) replaced = true;
+        if (!replaced) environment.push_back(text);
+    }
+    for (const auto &[key, value] : overrides) environment.push_back(key + "=" + value);
+    std::vector<char *> envp, argv;
+    for (std::string &text : environment) envp.push_back(text.data());
+    envp.push_back(nullptr);
+    std::vector<std::string> arguments = g_arguments;
+    if (arguments.empty()) arguments.push_back("SpongeBobNative");
+    for (std::string &text : arguments) argv.push_back(text.data());
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    if (posix_spawn(&pid, "/proc/self/exe", nullptr, nullptr, argv.data(), envp.data()) != 0)
+        return "Could not start player 2's window.";
+    g_second = pid;
+#endif
+    g_seat = 1;
+    std::cerr << "[adhoc] local mini games: player 2's window started (joins port " << status.port << ")\n";
+    return {};
+}
+
+void adhoc_stop_local() {
+    if (second_running()) {
+#ifdef _WIN32
+        TerminateProcess(g_second, 0);
+#else
+        kill(g_second, SIGTERM);
+#endif
+    }
+#ifdef _WIN32
+    if (g_second != nullptr) CloseHandle(g_second);
+    g_second = nullptr;
+#else
+    if (g_second > 0) (void)waitpid(g_second, nullptr, WNOHANG);
+    g_second = 0;
+#endif
+    if (g_seat == 1) g_seat = 0;
+}
+
+void adhoc_shutdown() {
+    adhoc_stop_local();
+    State &s = state();
+    std::lock_guard lock(s.mutex);
+    leave_room(s);
+    close_socket(s);
+}
+
+void adhoc_set(AdhocMode mode, const std::string &target, bool online, std::uint16_t port) {
+    State &s = state();
+    std::lock_guard lock(s.mutex);
+    configure(s);
+    leave_room(s);
+    s.mode = mode;
+    s.target = target;
+    s.online = online;
+    s.port = port != 0u ? port : kDefaultPort;
+    s.name = spongebob_render_configuration().coop.name;
+    start(s);
 }
 
 }  // namespace spongebob
