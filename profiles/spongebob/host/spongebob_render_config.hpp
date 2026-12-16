@@ -106,6 +106,7 @@ struct AudioConfiguration {
     std::uint32_t game_volume{100u};   // game channels (sound effects, music), percent
     std::uint32_t video_volume{100u};  // Bink cutscenes (sceAudioOutput2), percent
     bool mute_when_unfocused{false};
+    std::string level_music;  // spongebob_music.hpp: "" each level's own, "shuffle", or a file
     bool diagnostics{true};
     std::uint32_t prebuffer_blocks{6u};
     std::uint32_t recovery_prebuffer_blocks{12u};

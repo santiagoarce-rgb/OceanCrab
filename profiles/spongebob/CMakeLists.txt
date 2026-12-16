@@ -27,6 +27,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_camera_stick.cpp
     host/spongebob_savedata.cpp
     host/spongebob_adhoc.cpp
+    host/spongebob_music.cpp
     host/spongebob_frame_limit.cpp
     host/spongebob_audio_output.cpp
     host/spongebob_sas.cpp

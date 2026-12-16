@@ -339,6 +339,10 @@ void apply_audio_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Audio.VideoVolume must be between 0 and 200 (percent)");
         return;
     }
+    if (key == "levelmusic") {
+        config.audio.level_music = value;
+        return;
+    }
     if (key == "mutewhenunfocused") {
         if (!parse_bool(value, config.audio.mute_when_unfocused))
             warning(config, line, "Audio.MuteWhenUnfocused expects true/false");

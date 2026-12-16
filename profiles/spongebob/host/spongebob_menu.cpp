@@ -17,6 +17,7 @@
 #include "display_window.hpp"
 #include "spongebob_coop.hpp"
 #include "spongebob_adhoc.hpp"
+#include "spongebob_music.hpp"
 #include "spongebob_rooms.hpp"
 #include "spongebob_shared_world.hpp"
 #include "spongebob_discord.hpp"
@@ -202,6 +203,33 @@ void audio_menu() {
     if (ImGui::Checkbox("Mute when the window is in the background", &audio.mute_when_unfocused))
         save_spongebob_setting("Audio", "MuteWhenUnfocused", audio.mute_when_unfocused ? "true" : "false");
     ImGui::TextDisabled("Changes are heard after a short delay (queued audio).");
+
+    ImGui::SeparatorText("Level music");
+    static const std::vector<std::string> no_tracks;
+    psprecomp::Runtime *const music_rt = world_runtime();
+    const auto &tracks = music_rt != nullptr ? level_music_tracks(*music_rt) : no_tracks;
+    const auto label = [](const std::string &choice) {
+        if (choice.empty()) return std::string("Each level's own");
+        if (choice == "shuffle") return std::string("Shuffle (another at each level)");
+        return level_music_title(choice);
+    };
+    ImGui::BeginDisabled(coop_online());
+    ImGui::SetNextItemWidth(320.0f);
+    if (ImGui::BeginCombo("Music in the levels", label(audio.level_music).c_str())) {
+        std::vector<std::string> choices{"", "shuffle"};
+        choices.insert(choices.end(), tracks.begin(), tracks.end());
+        for (const std::string &choice : choices)
+            if (ImGui::Selectable(label(choice).c_str(), choice == audio.level_music)) {
+                audio.level_music = choice;
+                save_spongebob_setting("Audio", "LevelMusic", choice);
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (coop_online()) ImGui::TextDisabled("Online co-op plays each level's own music (both games must match).");
+    else ImGui::TextDisabled("Starts with the next level or checkpoint (F3).");
+    if (const std::string playing = level_music_playing(); !playing.empty())
+        ImGui::TextDisabled("Playing: %s", level_music_title(playing).c_str());
 }
 
 void controls_menu() {

@@ -1,9 +1,11 @@
 #include "spongebob_sas.hpp"
+#include "spongebob_music.hpp"
 
 #include "psprecomp/common.hpp"
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -74,6 +76,8 @@ struct SasVoiceState {
     std::uint32_t noise_lfsr{0x13579BDFu};
     std::uint32_t noise_phase{};
     std::int16_t noise_sample{};
+    // The player's level music (spongebob_music.hpp): ADPCM read instead of guest memory.
+    std::shared_ptr<const std::string> replacement;
 };
 struct SasReverbState {
     std::int32_t type{-1};
@@ -359,22 +363,29 @@ constexpr std::int32_t kVagFilter1[16] = {
 
 bool sas_decode_next_block(const psprecomp::GuestMemory &memory, SasVoiceState &voice) {
     if (voice.data_address == 0u || voice.data_size <= 0 || voice.finished) return false;
+    const std::string *const other = voice.replacement.get();
+    const std::uint32_t data_size = other != nullptr ? static_cast<std::uint32_t>(other->size() & ~std::size_t{15})
+                                                     : static_cast<std::uint32_t>(voice.data_size);
+    const auto load8 = [&](std::uint32_t address) -> std::uint32_t {
+        if (other != nullptr) return static_cast<unsigned char>((*other)[address - voice.data_address]);
+        return memory.aot_load8(address);
+    };
 
     const auto rewind_loop = [&]() {
         voice.decode_offset = voice.loop_start_valid ? voice.loop_start_offset : 0u;
         voice.remaining_samples = voice.total_samples;
     };
 
-    if (voice.decode_offset + 16u > static_cast<std::uint32_t>(voice.data_size)) {
+    if (voice.decode_offset + 16u > data_size) {
         if (!voice.loop) return false;
         rewind_loop();
     }
     const std::uint32_t relative_offset = voice.decode_offset;
     const std::uint32_t base = voice.data_address + relative_offset;
-    if (!memory.contains(base, 16u)) return false;
+    if (other == nullptr && !memory.contains(base, 16u)) return false;
 
-    const std::uint32_t header = memory.aot_load8(base);
-    const std::uint32_t flags = memory.aot_load8(base + 1u);
+    const std::uint32_t header = load8(base);
+    const std::uint32_t flags = load8(base + 1u);
     const std::int32_t history_before_1 = voice.history1;
     const std::int32_t history_before_2 = voice.history2;
     std::int32_t shift = static_cast<std::int32_t>(header & 0x0Fu);
@@ -388,7 +399,7 @@ bool sas_decode_next_block(const psprecomp::GuestMemory &memory, SasVoiceState &
     }
 
     for (std::uint32_t index = 0u; index < 28u; ++index) {
-        const std::uint32_t byte = memory.aot_load8(base + 2u + index / 2u);
+        const std::uint32_t byte = load8(base + 2u + index / 2u);
         const std::uint32_t nibble = (index & 1u) != 0u ? (byte >> 4u) : (byte & 0x0Fu);
         std::int32_t sample = static_cast<std::int32_t>(nibble << 12u);
         if (sample & 0x8000) sample = static_cast<std::int32_t>(sample | 0xFFFF0000u);
@@ -704,6 +715,7 @@ void register_sas_hle(psprecomp::Runtime &runtime) {
             voice->data_address = address;
             voice->data_size = size;
             voice->loop = loop != 0;
+            voice->replacement = level_music_replacement(rt.memory(), address, size);
             sas_reset_decoder(*voice);
             if (voice->on) voice->playing = true;
             set_success(ctx);

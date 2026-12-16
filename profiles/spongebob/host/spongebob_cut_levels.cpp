@@ -1,6 +1,7 @@
 #include "spongebob_cut_levels.hpp"
 
 #include "spongebob_level.hpp"
+#include "spongebob_music.hpp"
 #include "spongebob_pkg.hpp"
 
 #include <algorithm>
@@ -457,6 +458,7 @@ std::filesystem::path cut_level_file(const psprecomp::Runtime &rt, const std::st
             std::filesystem::path(override_folder) / lower.substr(lower.find_last_of("/:") + 1u);
         if (std::filesystem::is_regular_file(path, error)) return path;
     }
+    if (std::filesystem::path music = level_music_file(rt, guest_path); !music.empty()) return music;
     if (!lower.ends_with(".pkg") && !lower.ends_with(".lua")) return {};
 
     static std::mutex mutex;
