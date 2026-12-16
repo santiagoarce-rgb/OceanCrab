@@ -289,6 +289,20 @@ void apply_rendering_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Rendering.DrawDistance must be between 1 and 64");
         return;
     }
+    if (key == "objectdistance") {
+        if (!parse_u32(value, 0u, 64u, config.rendering.object_distance_scale))
+            warning(config, line, "Rendering.ObjectDistance must be between 0 (same as DrawDistance) and 64");
+        return;
+    }
+    if (key == "distantdetail") {
+        const std::string lowered = lowercase_copy(trim_copy(value));
+        if (lowered == "full") config.rendering.distant_detail = 0u;
+        else if (lowered == "balanced") config.rendering.distant_detail = 1u;
+        else if (lowered == "low") config.rendering.distant_detail = 2u;
+        else if (!parse_u32(value, 0u, 2u, config.rendering.distant_detail))
+            warning(config, line, "Rendering.DistantDetail expects full, balanced or low");
+        return;
+    }
     if (key == "anisotropicfiltering" || key == "anisotropy") {
         if (!parse_u32(value, 1u, 16u, config.rendering.anisotropic_filtering))
             warning(config, line, "Rendering.AnisotropicFiltering must be between 1 and 16");

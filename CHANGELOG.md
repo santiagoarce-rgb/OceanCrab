@@ -9,6 +9,10 @@ Online co-op and the mini games need this same version on every computer.
 - *Original experience* (F1 › Settings › Graphics): one button to play it as the PSP showed it. 480×272 with sharp pixels, the original 38.5 fps and draw distance, no effects or custom shader, and the PSP's screen grid. Every option can still be changed afterwards; the resolution applies after a restart.
 - *PSP screen grid* (F1 › Settings › Graphics › Screen, `[Display] LcdGrid = 0–100`): each of the PSP's 480×272 pixels is drawn as a cell with a dark gap, like its LCD up close. It shows once the window is at least twice the PSP's size (best with integer scaling), and needs the Vulkan window.
 - Cut levels (F1 › Game › Level select › Unused levels): you can walk on the whole level. Their old collision only covered a few paths (in *st01*, about 0.5% of the ground); now everything there is to stand on in the scenery becomes collision too, simplified to fit the game's format. *dbb1* and *level3* gain it as well.
+- Draw distance, split in two (F1 › Settings › Graphics › Draw distance): *Scenery* (`[Rendering] DrawDistance`) and *Objects* (`ObjectDistance`, default *Same as scenery*) for pickups and enemies. *Distant detail* (`DistantDetail = full | balanced | low`) leaves out the smallest far pieces, for slower graphics cards or processors.
+
+### Fixed
+- Draw distance now draws the level itself farther. Until now it only moved the far plane and the fog, while the engine kept leaving out the scenery past its own distance, so the far ground stayed black. At 64x a whole level is visible (the cut level *st01* from the air, for example).
 
 ## 0.20.3 — Windows installer fix
 

@@ -85,6 +85,7 @@ void coop_cheats(PlayerCheats &player1, PlayerCheats &player2);
 // The host's settings that change the simulation; only when coop_online().
 [[nodiscard]] std::uint32_t coop_frame_rate() noexcept;
 [[nodiscard]] std::uint32_t coop_draw_distance() noexcept;
+[[nodiscard]] std::uint32_t coop_object_distance() noexcept;
 
 // Something to tell the player over the game ("" = nothing).
 [[nodiscard]] std::string coop_message();

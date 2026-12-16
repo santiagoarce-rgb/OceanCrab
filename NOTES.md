@@ -1500,3 +1500,22 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   Probado en headless en st01: camina por el pasto sin hundirse. `PSPRECOMP_CUT_COLLISION_LOG` traza cada intento.
 - Pendiente del pedido del usuario: distancia de dibujo extendida (escenario y objetos por separado, LoD) y truco de los
   carros del minijuego en los niveles.
+
+## 2026-12-16 (2) — distancia de dibujo de verdad: el far del viewport (0.50.0)
+
+- Síntoma: con `DrawDistance=64` el suelo lejano de st01 seguía negro, y desde el aire solo se veía a Bob. El far del GE y la
+  niebla sí se extendían, pero el motor recorta las mallas del escenario por su cuenta.
+- El recorte usa el far del `CPSPViewport` (`0x08D57B54`, el mismo en el hub y en st01; near `+0x30` = 0.2, far `+0x34` = 85).
+  Hay un puntero estable en `0x08BC573C`. Multiplicarlo ×64 (y el GE ×64) muestra el nivel entero. El campo se lee en cada
+  cuadro para recortar, pero la proyección que llega al GE solo se reconstruye en `CPSPViewport` slot 18
+  (`0x0898A664`, lee near/far en `0x0898AC98`), así que la extensión del GE sigue haciendo falta. Si la proyección llega con
+  far ≈ al valor que escribimos, no se extiende otra vez.
+- Descartados: `0x0895D134` (prueba de proximidad de 15 unidades, CSBWorld), los candidatos far² de `PSPRECOMP_FIND_FAR`. El
+  juego **no usa `BBOX`/`BJUMP`** del GE (0 pruebas en st01), y el ejecutable no tiene LoD propio (ninguna cadena "lod").
+- Opciones: `DrawDistance` (escenario), `ObjectDistance` (entidades, 0 = igual), `DistantDetail` (full/balanced/low = 0/4/10 px
+  de radio a 272 líneas). El LoD guarda en caché la esfera de cada malla (clave: dirección de vértices/índices + firma), la
+  pasa a vista con world·view y salta el draw (avanzando las direcciones del GE) si queda entera más allá del far original y
+  mide menos que el umbral. En st01 las piezas de terreno miden decenas de px, así que solo caen los adornos: Low salta ~32 %
+  de los draws lejanos, GPU 0.65→0.37 ms y listas GE 2.4→1.85 ms. Balanced casi no cambia nada.
+- En línea viajan `draw_distance` y `object_distance` en el `Welcome` (`kProtocol` 19). Distant detail es solo de render.
+- Herramientas: `PSPRECOMP_POKE_FLOATS=...:<factor>@<cuadro>` y `PSPRECOMP_FIND_FAR=<cuadro>` (con `PSPRECOMP_PLAYER_LOG`).

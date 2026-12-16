@@ -87,7 +87,9 @@ struct RenderingConfiguration {
     std::uint32_t internal_width{960u};
     std::uint32_t internal_height{544u};
     std::uint32_t anisotropic_filtering{1u};
-    std::uint32_t draw_distance_scale{1u};  // multiplies the far plane of 3D projections
+    std::uint32_t draw_distance_scale{1u};  // scenery: the engine's view distance, the far plane and the fog
+    std::uint32_t object_distance_scale{0u};  // objects and enemies; 0 = same as the scenery
+    std::uint32_t distant_detail{0u};  // 0 full, 1 balanced, 2 low: small far meshes are skipped (draw distance > 1)
     std::uint32_t msaa{1u};  // off by default: it costs a slow GPU a lot at high resolution
     std::uint32_t depth_precision{24u};
     std::uint32_t texture_cache_entries{8192u};

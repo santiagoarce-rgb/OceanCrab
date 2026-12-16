@@ -113,11 +113,13 @@ void apply_original_experience(SpongebobConfiguration &config) {
     rendering.msaa = 1u;
     rendering.anisotropic_filtering = 1u;
     rendering.draw_distance_scale = 1u;
+    rendering.object_distance_scale = 0u;
     save_spongebob_setting("Rendering", "InternalResolutionMode", "PSP");
     save_spongebob_setting("Rendering", "InternalScale", "1");
     save_spongebob_setting("Rendering", "MSAA", "1");
     save_spongebob_setting("Rendering", "AnisotropicFiltering", "1");
     save_spongebob_setting("Rendering", "DrawDistance", "1");
+    save_spongebob_setting("Rendering", "ObjectDistance", "0");
 
     DisplayConfiguration &display = config.display;
     display.upscale_filter = DisplayUpscaleFilter::Nearest;
@@ -178,13 +180,35 @@ void graphics_menu() {
                                std::to_string(rendering.anisotropic_filtering));
     restart_marker();
 
+    ImGui::SeparatorText("Draw distance");
     ImGui::SetNextItemWidth(200.0f);
-    if (value_combo("Draw distance", rendering.draw_distance_scale,
+    if (value_combo("Scenery", rendering.draw_distance_scale,
                     std::array<std::uint32_t, 7>{1u, 2u, 4u, 8u, 16u, 32u, 64u},
-                    std::array<const char *, 7>{"1x  (original)", "2x", "4x", "8x", "16x", "32x", "64x"}))
+                    std::array<const char *, 7>{"1x  (original)", "2x", "4x", "8x", "16x", "32x", "64x  (whole level)"}))
         save_spongebob_setting("Rendering", "DrawDistance", std::to_string(rendering.draw_distance_scale));
     ImGui::SameLine();
     ImGui::TextDisabled("(live)");
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+        ImGui::SetTooltip("How far the level itself is drawn. Online, the host's settings apply.");
+    ImGui::SetNextItemWidth(200.0f);
+    if (value_combo("Objects", rendering.object_distance_scale,
+                    std::array<std::uint32_t, 8>{0u, 1u, 2u, 4u, 8u, 16u, 32u, 64u},
+                    std::array<const char *, 8>{"Same as scenery", "1x  (original)", "2x", "4x", "8x", "16x", "32x", "64x"}))
+        save_spongebob_setting("Rendering", "ObjectDistance", std::to_string(rendering.object_distance_scale));
+    ImGui::SameLine();
+    ImGui::TextDisabled("(live)");
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+        ImGui::SetTooltip("How far objects, pickups and enemies are drawn.");
+    ImGui::SetNextItemWidth(200.0f);
+    if (value_combo("Distant detail", rendering.distant_detail, std::array<std::uint32_t, 3>{0u, 1u, 2u},
+                    std::array<const char *, 3>{"Full", "Balanced", "Low"}))
+        save_spongebob_setting("Rendering", "DistantDetail",
+                               rendering.distant_detail == 0u ? "full" : rendering.distant_detail == 1u ? "balanced" : "low");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(live)");
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+        ImGui::SetTooltip("Past the original distance, leave out the smallest far pieces.\n"
+                          "Lower it on a slower graphics card or processor.");
 
     ImGui::SeparatorText("Screen");
     bool smooth = display.upscale_filter == DisplayUpscaleFilter::Bilinear;

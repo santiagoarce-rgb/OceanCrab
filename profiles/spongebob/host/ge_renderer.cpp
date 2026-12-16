@@ -10,6 +10,7 @@
 
 #include "psprecomp/common.hpp"
 
+#include <unordered_map>
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -3931,6 +3932,88 @@ bool test_ge_bounding_box(const psprecomp::GuestMemory &memory,
             }
         }
     }
+    return true;
+}
+
+// Distant detail (Rendering.DistantDetail): with the draw distance extended, the far
+// scenery is thousands of small meshes the PSP never drew. Each mesh's bounding sphere
+// (model space, read once and cached by its vertex data) is moved into view space; one
+// that lies wholly beyond the engine's own view distance and would cover fewer than
+// `min_pixels` (radius, at 272 lines) is skipped before any vertex is decoded. Rendering
+// only: nothing the game sees changes.
+bool ge_draw_is_distant_detail(const psprecomp::GuestMemory &memory,
+                               const std::array<std::uint32_t, 256> &commands,
+                               const GeTransformState &transform,
+                               std::uint32_t vertex_address,
+                               std::uint32_t index_address,
+                               std::uint32_t primitive_data,
+                               float base_far,
+                               float min_pixels,
+                               std::uint32_t &next_vertex_address,
+                               std::uint32_t &next_index_address) {
+    const std::uint32_t count = primitive_data & 0xFFFFu;
+    if (count == 0u || base_far <= 0.0f || min_pixels <= 0.0f) return false;
+    VertexLayout layout{};
+    std::string error;
+    if (!build_vertex_layout_cached(data24(commands[0x12u]), layout, error)) return false;
+    if (layout.through || layout.weight_type != 0u || layout.morph_count != 1u) return false;
+    const std::uint32_t isize = index_size(layout.index_type);
+    if (isize != 0u && !memory.contains(index_address, static_cast<std::size_t>(count) * isize)) return false;
+
+    // The sphere of the vertices this draw uses, keyed by where they are and what they look like.
+    struct Bounds { std::uint32_t signature{}; Vec3 center{}; float radius{}; };
+    static thread_local std::unordered_map<std::uint64_t, Bounds> cache;
+    const std::uint64_t key = (static_cast<std::uint64_t>(vertex_address) << 32u) ^
+                              (static_cast<std::uint64_t>(index_address) * 0x9E3779B1u) ^
+                              (static_cast<std::uint64_t>(count) << 8u) ^ layout.type;
+    if (!memory.contains(vertex_address, layout.stride)) return false;
+    std::uint32_t signature = memory.aot_load32(vertex_address + layout.position_offset) * 31u + count;
+    if (isize != 0u) signature = signature * 31u + memory.aot_load16(index_address) +
+                                 (memory.aot_load16(index_address + (count - 1u) * isize) << 16u);
+    Bounds bounds{};
+    if (const auto found = cache.find(key); found != cache.end() && found->second.signature == signature) {
+        bounds = found->second;
+    } else {
+        const IndexStreamReader indices = make_index_reader(memory, index_address, layout.index_type, count);
+        Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        Vec3 hi{-lo.x, -lo.y, -lo.z};
+        for (std::uint32_t i = 0u; i < count; ++i) {
+            const std::uint32_t index = isize != 0u ? indices(i) : i;
+            const std::uint32_t address = vertex_address + index * layout.stride + layout.position_offset;
+            if (!memory.contains(address, 12u)) return false;
+            const Vec3 p = read_vector3(memory, address, layout.position_type);
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        bounds.signature = signature;
+        bounds.center = (lo + hi) * 0.5f;
+        const Vec3 half = (hi - lo) * 0.5f;
+        bounds.radius = std::sqrt(dot(half, half));
+        if (!std::isfinite(bounds.radius)) return false;
+        if (cache.size() > 200000u) cache.clear();
+        cache[key] = bounds;
+    }
+
+    const Vec3 eye = transform_4x3(transform.view, transform_4x3(transform.world, bounds.center));
+    const auto column = [&](int c) {
+        const Vec3 v{transform.world[c * 3], transform.world[c * 3 + 1], transform.world[c * 3 + 2]};
+        return std::sqrt(dot(v, v));
+    };
+    const float radius = bounds.radius * std::max({column(0), column(1), column(2)});
+    const float depth = -eye.z;
+    if (!std::isfinite(depth) || depth - radius <= base_far) return false;
+    const float pixels = radius / depth * std::fabs(transform.projection[5]) * 136.0f;
+    // PSPRECOMP_DISTANT_DETAIL_LOG: how many far draws are tested and skipped.
+    static const bool log = std::getenv("PSPRECOMP_DISTANT_DETAIL_LOG") != nullptr;
+    static std::uint64_t far_draws = 0u, skipped = 0u;
+    if (log && ++far_draws % 20000u == 0u)
+        std::fprintf(stderr, "[distant-detail] far draws %llu, skipped %llu (under %.1f px past %.1f)\n",
+                     static_cast<unsigned long long>(far_draws), static_cast<unsigned long long>(skipped), min_pixels, base_far);
+    if (pixels >= min_pixels) return false;
+    ++skipped;
+    // What the GE would have done with the draw: walk past its vertices or indices.
+    next_vertex_address = isize == 0u ? vertex_address + count * layout.stride : vertex_address;
+    next_index_address = isize == 0u ? index_address : index_address + count * isize;
     return true;
 }
 

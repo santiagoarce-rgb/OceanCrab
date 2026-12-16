@@ -59,7 +59,7 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 18u;  // 18: Rock Bottom's beta scenery in the level select (17: the mini games join the level select (16: the cut levels join the level select (15: photo mode freezes the world (14: checkpoint and level select events (13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads)))))))
+constexpr std::uint16_t kProtocol = 19u;  // 19: the object distance joins the Welcome, the scenery distance moves the engine's view distance (18: Rock Bottom's beta scenery in the level select (17: the mini games join the level select (16: the cut levels join the level select (15: photo mode freezes the world (14: checkpoint and level select events (13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads))))))))
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {
@@ -88,6 +88,7 @@ struct Welcome {  // host -> guest
     std::uint32_t frame_rate{}, draw_distance{};
     std::uint32_t save_bytes{};
     std::uint32_t own_cameras{};  // 1: each player has a camera ([Coop] Camera = split); 0: one shared
+    std::uint32_t object_distance{};  // the host's Rendering.ObjectDistance, resolved (never 0)
 };
 
 constexpr std::size_t kChunkBytes = 1024u;
@@ -155,7 +156,7 @@ std::uint16_t g_port = kCoopDefaultPort;
 std::uint64_t g_session = 0u;
 std::uint64_t g_peer_time = 0u, g_peer_time_at = 0u;  // last send_time received, and when
 Clock::time_point g_last_receive{}, g_last_send{}, g_ended_at{};
-std::uint32_t g_frame_rate = 60u, g_draw_distance = 1u;
+std::uint32_t g_frame_rate = 60u, g_draw_distance = 1u, g_object_distance = 1u;
 bool g_own_cameras = true;  // online: the host's [Coop] Camera
 fs::path g_guest_stick;
 
@@ -752,6 +753,8 @@ private:
             save_ = pack_save();
             g_frame_rate = config.timing.frame_rate;
             g_draw_distance = config.rendering.draw_distance_scale;
+            g_object_distance = config.rendering.object_distance_scale != 0u ? config.rendering.object_distance_scale
+                                                                             : g_draw_distance;
             g_own_cameras = config.coop.split_screen;
             if (const char *forced = std::getenv("PSPRECOMP_COOP_CAMERA")) g_own_cameras = std::string_view(forced) != "shared";
             use_colors(config.appearance.players[0], hello.colors);
@@ -767,6 +770,7 @@ private:
         welcome.delay = delay_;
         welcome.frame_rate = g_frame_rate;
         welcome.draw_distance = g_draw_distance;
+        welcome.object_distance = g_object_distance;
         welcome.own_cameras = g_own_cameras ? 1u : 0u;
         welcome.save_bytes = static_cast<std::uint32_t>(save_.size());
         send(welcome);
@@ -818,6 +822,7 @@ public:
             }
             g_frame_rate = welcome_.frame_rate;
             g_draw_distance = std::clamp(welcome_.draw_distance, 1u, 1000u);
+            g_object_distance = std::clamp(welcome_.object_distance, 1u, 1000u);
             g_own_cameras = welcome_.own_cameras != 0u;
             use_colors(welcome_.colors, config.appearance.players);
             start_playing(std::clamp(welcome_.delay, kMinDelay, kMaxDelay));
@@ -883,6 +888,7 @@ bool coop_online() noexcept { return g_online; }
 bool coop_restart_requested() noexcept { return g_restart; }
 std::uint32_t coop_frame_rate() noexcept { return g_frame_rate; }
 std::uint32_t coop_draw_distance() noexcept { return g_draw_distance; }
+std::uint32_t coop_object_distance() noexcept { return g_object_distance; }
 
 void coop_start_local() {
     coop_stop();

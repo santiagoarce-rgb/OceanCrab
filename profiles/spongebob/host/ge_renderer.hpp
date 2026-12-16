@@ -85,6 +85,19 @@ bool test_ge_bounding_box(const psprecomp::GuestMemory &memory,
                           GeBoundingBoxResult &result,
                           std::string &error);
 
+// Rendering.DistantDetail: true when the draw lies wholly beyond `base_far` (view space)
+// and its bounding sphere would cover fewer than `min_pixels` lines (of 272).
+[[nodiscard]] bool ge_draw_is_distant_detail(const psprecomp::GuestMemory &memory,
+                                             const std::array<std::uint32_t, 256> &commands,
+                                             const GeTransformState &transform,
+                                             std::uint32_t vertex_address,
+                                             std::uint32_t index_address,
+                                             std::uint32_t primitive_data,
+                                             float base_far,
+                                             float min_pixels,
+                                             std::uint32_t &next_vertex_address,
+                                             std::uint32_t &next_index_address);
+
 bool render_ge_primitive(psprecomp::GuestMemory &memory,
                          const std::array<std::uint32_t, 256> &commands,
                          const GeTransformState &transform,

@@ -298,7 +298,10 @@ sale de `ge_gpu_backend_observe_camera`; ~1 ms de GPU. No en pantalla dividida. 
 **Shaders propios** (`host/spongebob_user_shader.*`, F1 › Settings › Graphics › Custom shader, `[PostProcess] Shader`,
 `ShaderParam1..4`): GLSL de `<datos>/shaders` (`PSPRECOMP_SHADERS`; se crea con 4 ejemplos y un README) compilado al vuelo con
 glslang (FetchContent, estático) y dibujado como pasada extra tras el posprocesado (`record_user`); se recompila al guardar
-(revisa el archivo cada 0.5 s), acepta `mainImage` de Shadertoy. Log `[shader]`. **Colisión de los niveles cortados**: se genera desde el escenario (`scenery_triangles`/`merge_collision` en `host/spongebob_cut_levels.cpp`, NOTES 2026-12-16; `PSPRECOMP_CUT_COLLISION_LOG`). **Niveles y checkpoint** (`host/spongebob_level.*`, F1 › Game): F3 vuelve
+(revisa el archivo cada 0.5 s), acepta `mainImage` de Shadertoy. Log `[shader]`. **Distancia de dibujo** (F1 › Settings › Graphics): `[Rendering] DrawDistance` = escenario (far del `CPSPViewport` `+0x34`,
+puntero en `0x08BC573C`, + far/niebla del GE), `ObjectDistance` = entidades (globales `0x08A7D514/24`; 0 = igual), ambas del
+anfitrión en línea; `DistantDetail` salta mallas lejanas pequeñas antes de decodificarlas (`ge_draw_is_distant_detail`,
+`PSPRECOMP_DISTANT_DETAIL_LOG`). **Colisión de los niveles cortados**: se genera desde el escenario (`scenery_triangles`/`merge_collision` en `host/spongebob_cut_levels.cpp`, NOTES 2026-12-16; `PSPRECOMP_CUT_COLLISION_LOG`). **Niveles y checkpoint** (`host/spongebob_level.*`, F1 › Game): F3 vuelve
 al último checkpoint, "Level select" carga cualquier nivel; online van como eventos de truco
 (`PSPRECOMP_CHEAT_EVENT=<cuadro>:checkpoint|level=<índice>`). **Modo foto** (`host/spongebob_photo.*`, F2): cámara libre en el
 renderer (no toca la memoria), sin HUD, mundo congelado (online viaja en `kCheatFreeze`), filtros propios y PNG en

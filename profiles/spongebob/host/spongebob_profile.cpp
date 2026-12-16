@@ -358,6 +358,18 @@ float split_hud_shift(const psprecomp::GuestMemory &mem, const std::array<std::u
     return centre < screen / 3.0f ? screen / 4.0f : centre > screen * 2.0f / 3.0f ? -screen / 4.0f : 0.0f;
 }
 
+// Rendering.DrawDistance / ObjectDistance as they apply now (online: the host's).
+std::uint32_t scenery_distance_scale() {
+    return coop_online() ? coop_draw_distance() : spongebob_render_configuration().rendering.draw_distance_scale;
+}
+std::uint32_t object_distance_scale() {
+    if (coop_online()) return coop_object_distance();
+    const RenderingConfiguration &rendering = spongebob_render_configuration().rendering;
+    return rendering.object_distance_scale != 0u ? rendering.object_distance_scale : rendering.draw_distance_scale;
+}
+float scenery_base_far();
+float scenery_written_far();
+
 bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
     struct JoinVertexJobs { ~JoinVertexJobs() { join_ge_vertex_jobs(); } } join_on_return;
     constexpr std::uint32_t kMaximumCommandsPerRun = 4'000'000u;
@@ -440,10 +452,23 @@ bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
             // Draw distance (Rendering.DrawDistance / F1 menu): push the far plane of
             // perspective projections out by an integer factor, for rendering only.
             // The projection is OpenGL-style: m22 = -(f+n)/(f-n), m32 = -2fn/(f-n).
-            const std::uint32_t far_scale = spongebob_render_configuration().rendering.draw_distance_scale;
+            const std::uint32_t far_scale = scenery_distance_scale();
             const auto &projection = ge_state.transform.projection;
-            const bool extend_far = far_scale > 1u && projection[11] != 0.0f && projection[10] != -1.0f &&
-                                    projection[10] != 1.0f;
+            const bool perspective = projection[11] != 0.0f && projection[10] != -1.0f && projection[10] != 1.0f;
+            bool extend_far = far_scale > 1u && perspective;
+            // Distant detail: skip small meshes beyond the engine's own view distance.
+            if (extend_far && spongebob_render_configuration().rendering.distant_detail != 0u) {
+                static constexpr std::array<float, 3> kMinPixels{0.0f, 4.0f, 10.0f};
+                const float min_pixels = kMinPixels[std::min(spongebob_render_configuration().rendering.distant_detail, 2u)];
+                std::uint32_t next_vertex = 0u, next_index = 0u;
+                if (ge_draw_is_distant_detail(rt.memory(), ge_state.commands, ge_state.transform, ge_state.vertex_address,
+                                              ge_state.index_address, data, scenery_base_far(), min_pixels,
+                                              next_vertex, next_index)) {
+                    ge_state.vertex_address = next_vertex;
+                    ge_state.index_address = next_index;
+                    break;
+                }
+            }
             GeTransformState extended;
             // Fog hides the original far cut (geometry reaches full fog right at
             // the old far plane), so stretch it by the same factor:
@@ -472,7 +497,11 @@ bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
                 extended = ge_state.transform;
                 const float a = projection[10], b = projection[14];
                 const float near_plane = b / (a - 1.0f), far_plane = b / (a + 1.0f);
-                if (near_plane > 0.0f && far_plane > near_plane && std::isfinite(far_plane)) {
+                // A projection the viewport rebuilt after its far plane was moved is extended already.
+                const float written = scenery_written_far();
+                const bool extended_already = written > 0.0f && std::fabs(far_plane - written) <= written * 0.01f &&
+                                              written > scenery_base_far() * 1.01f;
+                if (near_plane > 0.0f && far_plane > near_plane && std::isfinite(far_plane) && !extended_already) {
                     const float new_far = far_plane * static_cast<float>(far_scale);
                     extended.projection[10] = -(new_far + near_plane) / (new_far - near_plane);
                     extended.projection[14] = -2.0f * new_far * near_plane / (new_far - near_plane);
@@ -2170,10 +2199,13 @@ void player_log_tick(psprecomp::Runtime &rt) {
     std::snprintf(line, sizeof line, "[player]   projection m00=%.3f m11=%.3f m22=%.4f m23=%.4f m32=%.4f m33=%.4f",
                   p[0], p[5], p[10], p[11], p[14], p[15]);
     std::cerr << line << "\n";
-    // PSPRECOMP_POKE_FLOATS=<addr,addr,...>:<factor>: experiment, multiply those
-    // guest floats once (to test candidate engine cull/far distances).
+    // PSPRECOMP_POKE_FLOATS=<addr,addr,...>:<factor>[@<frame>]: experiment, multiply those
+    // guest floats once, at the first perspective draw from that presented frame on
+    // (to test candidate engine cull/far distances).
     static bool poked = false;
-    if (const char *poke = std::getenv("PSPRECOMP_POKE_FLOATS"); poke != nullptr && !poked) {
+    const char *poke = std::getenv("PSPRECOMP_POKE_FLOATS");
+    const char *poke_at = poke != nullptr ? std::strchr(poke, '@') : nullptr;
+    if (poke != nullptr && !poked && (poke_at == nullptr || frame_present_count >= std::strtoull(poke_at + 1, nullptr, 10))) {
         poked = true;
         const char *colon = std::strchr(poke, ':');
         const float factor = colon != nullptr ? std::strtof(colon + 1, nullptr) : 8.0f;
@@ -2192,11 +2224,11 @@ void player_log_tick(psprecomp::Runtime &rt) {
             q = (*end == ',') ? end + 1 : end;
         }
     }
-    // PSPRECOMP_FIND_FAR=1: once, find guest floats equal to the current near/far
-    // planes (where the engine keeps its camera planes / cull distances).
-    static const bool find_far = std::getenv("PSPRECOMP_FIND_FAR") != nullptr;
+    // PSPRECOMP_FIND_FAR=<frame>: once, from that presented frame on (1 = at once), find guest
+    // floats equal to the current near/far planes (where the engine keeps its camera planes / cull distances).
+    static const char *find_far = std::getenv("PSPRECOMP_FIND_FAR");
     static bool searched = false;
-    if (find_far && !searched && p[11] != 0.0f) {
+    if (find_far != nullptr && !searched && p[11] != 0.0f && frame_present_count >= std::strtoull(find_far, nullptr, 10)) {
         searched = true;
         const float near_plane = p[14] / (p[10] - 1.0f), far_plane = p[14] / (p[10] + 1.0f);
         std::cerr << "[find-far] near=" << near_plane << " far=" << far_plane << "\n";
@@ -2315,33 +2347,54 @@ void object_record_tick(psprecomp::Runtime &rt) {
 // 1.5 units to the side (+z). If it follows SpongeBob on screen, a remote player can
 // be shown the same way. Animation is still the NPC's own.
 
-// Draw distance, part 2: the engine stops drawing entities (objects, enemies)
-// beyond two globals that hold the base view distance (85 in the hub). Found
-// with PSPRECOMP_FIND_FAR / PSPRECOMP_POKE_FLOATS and confirmed in level 1 by
-// the player. Keep them at base * Rendering.DrawDistance; if the game writes a
-// new value (e.g. on a level load), take it as the new base.
-void entity_draw_distance_tick(psprecomp::Runtime &rt) {
-    static constexpr std::array<std::uint32_t, 2> kEntityCullDistance = {0x08A7D514u, 0x08A7D524u};
-    static std::array<float, 2> base{};
-    static std::array<std::uint32_t, 2> written{};
-    static std::array<bool, 2> known{};
-    const float scale = static_cast<float>(coop_online() ? coop_draw_distance()
-                                                         : spongebob_render_configuration().rendering.draw_distance_scale);
-    for (std::size_t i = 0u; i < kEntityCullDistance.size(); ++i) {
-        const std::uint32_t current = rt.memory().load32(kEntityCullDistance[i]);
-        if (!known[i] || current != written[i]) {
-            std::memcpy(&base[i], &current, sizeof(float));
-            known[i] = true;
+// Draw distance, part 2: the engine's own view distances. Each is kept at its base * the
+// scale; if the game writes a new value (a level load, a camera), that is the new base.
+//  - Objects (Rendering.ObjectDistance): the engine stops drawing entities (objects,
+//    enemies) beyond two globals that hold the base view distance (85 in the hub). Found
+//    with PSPRECOMP_FIND_FAR / PSPRECOMP_POKE_FLOATS and confirmed in level 1 by the player.
+//  - Scenery (Rendering.DrawDistance): the far plane of the CPSPViewport (+0x34; near at
+//    +0x30) is where the world culls its scene meshes, every frame. The viewport is made
+//    once at boot and the engine keeps a pointer to it at 0x08BC573C. The projection the
+//    GE gets is built from it only when the viewport is rebuilt (CPSPViewport slot 18), so
+//    the far plane of the GE is extended apart, in execute_ge_list.
+// Online both come from the host (coop_draw_distance / coop_object_distance): a culled
+// entity may update differently.
+struct ViewDistance {
+    float base{};
+    std::uint32_t written{};
+    bool known{};
+    void keep(psprecomp::Runtime &rt, std::uint32_t address, float scale) {
+        const std::uint32_t current = rt.memory().load32(address);
+        if (!known || current != written) {
+            std::memcpy(&base, &current, sizeof(float));
+            known = true;
         }
-        const float wanted = base[i] * scale;
+        const float wanted = base * scale;
         std::uint32_t bits;
         std::memcpy(&bits, &wanted, sizeof bits);
-        if (bits != current) rt.memory().store32(kEntityCullDistance[i], bits);
-        written[i] = bits;
+        if (bits != current) rt.memory().store32(address, bits);
+        written = bits;
     }
+};
+ViewDistance g_scenery_distance;
+float scenery_base_far() { return g_scenery_distance.known ? g_scenery_distance.base : 0.0f; }
+float scenery_written_far() {
+    float value = 0.0f;
+    if (g_scenery_distance.known) std::memcpy(&value, &g_scenery_distance.written, sizeof value);
+    return value;
 }
+constexpr std::uint32_t kViewportPointer = 0x08BC573Cu, kViewportVtable = 0x08A7B610u, kViewportFar = 0x34u;
 
-
+void entity_draw_distance_tick(psprecomp::Runtime &rt) {
+    static constexpr std::array<std::uint32_t, 2> kEntityCullDistance = {0x08A7D514u, 0x08A7D524u};
+    static std::array<ViewDistance, 2> objects{};
+    const float objects_scale = static_cast<float>(object_distance_scale());
+    for (std::size_t i = 0u; i < kEntityCullDistance.size(); ++i)
+        objects[i].keep(rt, kEntityCullDistance[i], objects_scale);
+    const std::uint32_t viewport = rt.memory().load32(kViewportPointer);
+    if (viewport >= 0x08800000u && viewport < 0x09FFFF00u && rt.memory().load32(viewport) == kViewportVtable)
+        g_scenery_distance.keep(rt, viewport + kViewportFar, static_cast<float>(scenery_distance_scale()));
+}
 
 // 60 fps (Timing.FrameRate >= 60). The engine caps itself at 38.5 fps:
 // CApplication's frame function (0x08804CCC) spins on the system time until
