@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.2 — Launcher fix
+
+Online co-op and the mini games need this same version on every computer.
+
+### Fixed
+- The launcher showed a "Programmer error: 2 visible items with conflicting ID!" box over its page: the *Movies* button and the *Movies* tick box (bottom right) shared a name.
+
+
 ## 0.20.1 — The game's story
 
 Online co-op and the mini games need this same version on every computer.
