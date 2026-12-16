@@ -579,7 +579,11 @@ void pump(State &s) {
             s.host_at = from;  // the first of the host's addresses to answer
             std::cerr << "[adhoc] the host answered from " << endpoint_text(from) << "\n";
         }
-        if (s.mode == AdhocMode::Join && !(from == *s.host_at)) continue;
+        if (s.mode == AdhocMode::Join && !(from == *s.host_at)) {
+            // The host may answer from another of its addresses (its public one, its LAN one).
+            if (std::find(s.host_candidates.begin(), s.host_candidates.end(), from) == s.host_candidates.end()) continue;
+            s.host_at = from;
+        }
         if (header.type == 1u && size >= sizeof(Beacon)) {
             Beacon beacon{};
             std::memcpy(&beacon, buffer.data(), sizeof beacon);
