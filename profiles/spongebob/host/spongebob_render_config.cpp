@@ -191,6 +191,11 @@ void apply_display_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Display.VSync expects true/false");
         return;
     }
+    if (key == "lcdgrid") {
+        if (!parse_u32(value, 0u, 100u, config.display.lcd_grid))
+            warning(config, line, "Display.LcdGrid must be between 0 and 100");
+        return;
+    }
     if (key == "hudscale") {
         if (!parse_float(value, 0.25f, 1.0f, config.display.hud_scale))
             warning(config, line, "Display.HudScale must be between 0.25 and 1.0");

@@ -104,10 +104,50 @@ bool value_combo(const char *label, std::uint32_t &value, const std::array<std::
     return changed;
 }
 
+// The game as a PSP showed it: 480x272, sharp pixels with the screen's grid, the engine's own frame rate and
+// draw distance, and no effects. Every option stays where the player can change it again.
+void apply_original_experience(SpongebobConfiguration &config) {
+    RenderingConfiguration &rendering = config.rendering;
+    rendering.internal_resolution_mode = InternalResolutionMode::PspNative;
+    rendering.internal_scale = 1u;
+    rendering.msaa = 1u;
+    rendering.anisotropic_filtering = 1u;
+    rendering.draw_distance_scale = 1u;
+    save_spongebob_setting("Rendering", "InternalResolutionMode", "PSP");
+    save_spongebob_setting("Rendering", "InternalScale", "1");
+    save_spongebob_setting("Rendering", "MSAA", "1");
+    save_spongebob_setting("Rendering", "AnisotropicFiltering", "1");
+    save_spongebob_setting("Rendering", "DrawDistance", "1");
+
+    DisplayConfiguration &display = config.display;
+    display.upscale_filter = DisplayUpscaleFilter::Nearest;
+    display.aspect_mode = DisplayAspectMode::Preserve;
+    display.integer_scale = true;
+    display.lcd_grid = 50u;
+    apply_texture_filter();
+    save_spongebob_setting("Display", "UpscaleFilter", "Nearest");
+    save_spongebob_setting("Display", "AspectRatio", "Preserve");
+    save_spongebob_setting("Display", "IntegerScale", "true");
+    save_spongebob_setting("Display", "LcdGrid", "50");
+
+    config.post = PostProcessConfiguration{};  // no effects, no custom shader
+    post_process_save(config.post);
+
+    config.timing.frame_rate = 30u;  // the engine's own cap, 38.5 fps
+    save_spongebob_setting("Timing", "FrameRate", "30");
+}
+
 void graphics_menu() {
     SpongebobConfiguration &config = spongebob_render_configuration_mutable();
     DisplayConfiguration &display = config.display;
     RenderingConfiguration &rendering = config.rendering;
+
+    ImGui::SeparatorText("Original experience");
+    ImGui::TextWrapped("Play it as the PSP showed it: 480x272 with sharp pixels and the screen's grid, the original "
+                       "38.5 fps and draw distance, no effects.");
+    if (ImGui::Button("Use the original experience")) apply_original_experience(config);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(restart for the resolution)");
 
     ImGui::SeparatorText("Rendering");
     if (!ge_gpu_backend_device_name().empty()) ImGui::TextDisabled("GPU: %s", ge_gpu_backend_device_name().c_str());
@@ -162,6 +202,17 @@ void graphics_menu() {
     if (ImGui::Checkbox("Integer scaling", &display.integer_scale))
         save_spongebob_setting("Display", "IntegerScale", display.integer_scale ? "true" : "false");
     ImGui::EndDisabled();
+    int lcd = static_cast<int>(display.lcd_grid);
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::SliderInt("PSP screen grid", &lcd, 0, 100, lcd == 0 ? "Off" : "%d%%"))
+        display.lcd_grid = static_cast<std::uint32_t>(lcd);
+    if (ImGui::IsItemDeactivatedAfterEdit()) save_spongebob_setting("Display", "LcdGrid", std::to_string(display.lcd_grid));
+    ImGui::SetItemTooltip("The pixels of the PSP's screen, each with its dark rim and color stripes.\n"
+                          "Shows when the window is at least twice the PSP's size (best with integer scaling).");
+    if (!ge_gpu_backend_presents_directly() && display.lcd_grid != 0u) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(Vulkan window only)");
+    }
     bool fullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
     if (ImGui::Checkbox("Fullscreen (F11)", &fullscreen)) {
         SDL_SetWindowFullscreen(g_window, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);

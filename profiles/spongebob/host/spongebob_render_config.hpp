@@ -50,6 +50,9 @@ struct DisplayConfiguration {
     bool integer_scale{false};
     bool vsync{false};
     float hud_scale{1.0f};
+    // 0-100: the PSP screen's pixel grid (480x272 cells) over the picture, when each cell is big enough
+    // to show it. Drawn by the Vulkan window (ge_gpu_backend_vulkan.cpp, LcdGrid).
+    std::uint32_t lcd_grid{0u};
 };
 
 struct PresentationRectangle {

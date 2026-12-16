@@ -159,6 +159,12 @@ struct Presenter {
     std::vector<VkFramebuffer> framebuffers;
     std::vector<VkSemaphore> rendered;  // per image
     VkRenderPass render_pass{};         // the menu, over the blitted frame
+    // The PSP screen's pixel grid ([Display] LcdGrid), multiplied over the blitted frame in render_pass.
+    VkShaderModule lcd_vertex{};
+    VkShaderModule lcd_fragment{};
+    VkPipelineLayout lcd_layout{};
+    VkPipeline lcd_pipeline{};
+    bool lcd_failed{};
     static constexpr std::uint32_t kInFlight = 2u;
     std::array<VkCommandBuffer, kInFlight> commands{};
     std::array<VkFence, kInFlight> fences{};
@@ -1651,6 +1657,10 @@ void destroy_presenter(VulkanState &s) noexcept {
         drop_swapchain_images(s);
         if (p.swapchain) vkDestroySwapchainKHR(s.device, p.swapchain, nullptr);
         if (p.render_pass) vkDestroyRenderPass(s.device, p.render_pass, nullptr);
+        if (p.lcd_pipeline) vkDestroyPipeline(s.device, p.lcd_pipeline, nullptr);
+        if (p.lcd_layout) vkDestroyPipelineLayout(s.device, p.lcd_layout, nullptr);
+        if (p.lcd_vertex) vkDestroyShaderModule(s.device, p.lcd_vertex, nullptr);
+        if (p.lcd_fragment) vkDestroyShaderModule(s.device, p.lcd_fragment, nullptr);
         for (std::uint32_t i = 0u; i < Presenter::kInFlight; ++i) {
             if (p.fences[i]) vkDestroyFence(s.device, p.fences[i], nullptr);
             if (p.acquired[i]) vkDestroySemaphore(s.device, p.acquired[i], nullptr);
@@ -1900,6 +1910,7 @@ struct FullscreenOptions {
     VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
     bool depth_attachment{};  // the pass has one: leave it untested and unwritten
     bool blend_over{};        // color = src + dst * src.alpha, alpha kept (the depth effects)
+    bool blend_multiply{};    // color = dst * src, alpha kept (the LCD grid)
 };
 
 bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipelineLayout layout, VkPipeline &out,
@@ -1946,6 +1957,16 @@ bool create_fullscreen_pipeline(VulkanState &s, VkShaderModule fragment, VkPipel
         blend.blendEnable = VK_TRUE;
         blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blend.colorBlendOp = VK_BLEND_OP_ADD;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    }
+    if (options.blend_multiply) {
+        blend.blendEnable = VK_TRUE;
+        blend.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
         blend.colorBlendOp = VK_BLEND_OP_ADD;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -2395,6 +2416,102 @@ GpuImage *record_user(VulkanState &s, VkCommandBuffer command, std::uint32_t fra
                      VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     user.history_valid = true;
     return &target.image;
+}
+
+// ---- The PSP's LCD (LcdGrid) ----
+
+// In window pixels: each of the PSP's 480x272 pixels becomes a cell with a dark
+// rim and its red, green and blue stripes. The result multiplies the picture.
+// It fades in as the cells grow, so a small window shows no moire.
+constexpr const char *kLcdGridShader = R"(#version 450
+layout(location = 0) out vec4 o_color;
+layout(push_constant) uniform Lcd {
+    vec4 rect;       // the picture in the window: x, y, width, height (pixels)
+    vec2 cells;      // 480, 272
+    float strength;  // 0..1
+} pc;
+void main() {
+    vec2 size = pc.rect.zw / pc.cells;  // window pixels per cell
+    vec2 at = (gl_FragCoord.xy - pc.rect.xy) / size;
+    vec2 f = fract(at);
+    // The gap after each pixel (right and below): a sixth of a cell, at least one window pixel,
+    // as the share of this window pixel it covers.
+    vec2 gap = max(size / 6.0, vec2(1.0));
+    vec2 open = clamp((1.0 - f) * size - gap + 0.5, 0.0, 1.0);
+    float grid = 1.0 - 0.55 * (1.0 - open.x * open.y);
+    // The stripes, where a cell is wide enough for three.
+    float third = f.x * 3.0;
+    vec3 stripe = third < 1.0 ? vec3(1.0, 0.72, 0.72) : third < 2.0 ? vec3(0.72, 1.0, 0.72) : vec3(0.72, 0.72, 1.0);
+    vec3 shade = grid * mix(vec3(1.0), stripe, smoothstep(3.0, 6.0, size.x) * 0.6);
+    float amount = pc.strength * smoothstep(1.6, 3.0, min(size.x, size.y));
+    o_color = vec4(mix(vec3(1.0), shade, amount), 1.0);
+}
+)";
+
+struct LcdConstants {
+    float rect[4];
+    float cells[2];
+    float strength;
+};
+
+bool create_lcd_pipeline(VulkanState &s) {
+    Presenter &p = s.present;
+    VkShaderModuleCreateInfo vertex{};
+    vertex.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    vertex.codeSize = sizeof(kVulkanPostVertexSpirv);
+    vertex.pCode = kVulkanPostVertexSpirv;
+    if (vkCreateShaderModule(s.device, &vertex, nullptr, &p.lcd_vertex) != VK_SUCCESS) return false;
+    std::vector<std::uint32_t> spirv;
+    std::string log;
+    if (!compile_glsl_fragment(kLcdGridShader, spirv, log)) {
+        std::cerr << "[vulkan] LCD grid shader: " << log << "\n";
+        return false;
+    }
+    VkShaderModuleCreateInfo fragment{};
+    fragment.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    fragment.codeSize = spirv.size() * sizeof(std::uint32_t);
+    fragment.pCode = spirv.data();
+    if (vkCreateShaderModule(s.device, &fragment, nullptr, &p.lcd_fragment) != VK_SUCCESS) return false;
+    VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(LcdConstants)};
+    VkPipelineLayoutCreateInfo layout{};
+    layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layout.pushConstantRangeCount = 1u;
+    layout.pPushConstantRanges = &range;
+    if (vkCreatePipelineLayout(s.device, &layout, nullptr, &p.lcd_layout) != VK_SUCCESS) return false;
+    FullscreenOptions options{};
+    options.vertex = p.lcd_vertex;
+    options.render_pass = p.render_pass;
+    options.blend_multiply = true;
+    return create_fullscreen_pipeline(s, p.lcd_fragment, p.lcd_layout, p.lcd_pipeline, options);
+}
+
+// Inside the presenter's render pass, over the picture at x, y, width, height.
+void record_lcd_grid(VulkanState &s, VkCommandBuffer command, std::int32_t x, std::int32_t y, std::int32_t width,
+                     std::int32_t height, std::uint32_t strength) {
+    Presenter &p = s.present;
+    if (strength == 0u || width <= 0 || height <= 0 || p.lcd_failed) return;
+    if (p.lcd_pipeline == VK_NULL_HANDLE && !create_lcd_pipeline(s)) {
+        p.lcd_failed = true;  // said once; the picture stays as it is
+        return;
+    }
+    LcdConstants constants{};
+    constants.rect[0] = static_cast<float>(x);
+    constants.rect[1] = static_cast<float>(y);
+    constants.rect[2] = static_cast<float>(width);
+    constants.rect[3] = static_cast<float>(height);
+    constants.cells[0] = 480.0f;
+    constants.cells[1] = 272.0f;
+    constants.strength = static_cast<float>(std::min(strength, 100u)) / 100.0f;
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(p.extent.width), static_cast<float>(p.extent.height),
+                              0.0f, 1.0f};
+    const VkRect2D scissor{{std::max(x, 0), std::max(y, 0)},
+                           {static_cast<std::uint32_t>(std::min<std::int64_t>(width, p.extent.width - std::max(x, 0))),
+                            static_cast<std::uint32_t>(std::min<std::int64_t>(height, p.extent.height - std::max(y, 0)))}};
+    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, p.lcd_pipeline);
+    vkCmdSetViewport(command, 0u, 1u, &viewport);
+    vkCmdSetScissor(command, 0u, 1u, &scissor);
+    vkCmdPushConstants(command, p.lcd_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(LcdConstants), &constants);
+    vkCmdDraw(command, 3u, 1u, 0u, 0u);
 }
 
 // ---- Ambient occlusion and light rays (DepthEffects) ----
@@ -4251,6 +4368,7 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
         source_width = s.target_width;
         source_height = s.target_height;
     }
+    std::int32_t lcd_x = 0, lcd_y = 0, lcd_width = 0, lcd_height = 0;  // the picture, for the LCD grid
     if (source != nullptr) {
         const VkImageLayout restore = source == &s.split ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
                                       : source == &p.cpu_image || source->layout == VK_IMAGE_LAYOUT_UNDEFINED
@@ -4308,6 +4426,12 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
         if (x1 > x0 && y1 > y0)
             vkCmdBlitImage(command, shown->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &blit, filter);
+        if (x1 > x0 && y1 > y0) {  // the whole picture, even past the window's edge: the cells line up with it
+            lcd_x = rect.width > 0 ? rect.x : x0;
+            lcd_y = rect.height > 0 ? rect.y : y0;
+            lcd_width = rect.width > 0 ? rect.width : x1 - x0;
+            lcd_height = rect.height > 0 ? rect.height : y1 - y0;
+        }
         transition_image(command, source->image, source->layout, restore, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     }
     VkRenderPassBeginInfo pass{};
@@ -4316,6 +4440,8 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
     pass.framebuffer = p.framebuffers[index];
     pass.renderArea.extent = p.extent;
     vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    record_lcd_grid(s, command, lcd_x, lcd_y, lcd_width, lcd_height,
+                    spongebob_render_configuration().display.lcd_grid);
     if (overlay != nullptr) overlay(command);
     vkCmdEndRenderPass(command);
     // PSPRECOMP_WINDOW_SHOT: read the composed image back once.
