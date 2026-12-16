@@ -2987,6 +2987,7 @@ void register_game_log(psprecomp::Runtime &rt) {
             if (line.empty()) { ctx.pc = ctx.gpr[31]; return; }
             if (!caller.empty()) line += "  (" + caller + ")";
             if (print) std::cerr << "[game] " << line << "\n";
+            if (line.find("Post AllAssetClear") != std::string::npos) world_dump_heap_blocks(rt.memory(), "after AllAssetClear");
             world_log_line("[" + std::to_string(frame_present_count) + "] " + std::move(line));
             ctx.pc = ctx.gpr[31];
         },

@@ -13,6 +13,9 @@
 
 namespace spongebob {
 
+// PSPRECOMP_ENGINE_HEAP_BLOCKS: list the engine heap's blocks in use (see spongebob_world.cpp).
+void world_dump_heap_blocks(psprecomp::GuestMemory &mem, const char *when);
+
 // Called once per VBlank wait by the profile.
 void world_tick(psprecomp::Runtime &rt, std::uint64_t frame);
 

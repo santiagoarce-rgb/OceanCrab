@@ -78,6 +78,7 @@ void engine_heap_diag(psprecomp::GuestMemory &mem, std::uint64_t frame) {
     const std::uint32_t player = game::find_player(mem);
     static std::uint64_t next = 0u;
     if (player == last_player && (every == 0u || frame < next)) return;
+    const bool level_changed = player != last_player;
     last_player = player;
     if (every != 0u) next = frame + every;
     if (heaps.empty()) {
@@ -100,6 +101,7 @@ void engine_heap_diag(psprecomp::GuestMemory &mem, std::uint64_t frame) {
             largest = std::max(largest, size);
             ++holes;
         }
+        if (heap == heaps.front() && level_changed) world_dump_heap_blocks(mem, "level change");
         std::cerr << "[engine-heap] frame " << frame << " player=" << psprecomp::hex32(player) << " heap "
                   << psprecomp::hex32(heap) << " used=" << mem.load32(heap + 0x40u) / 1024u << "K blocks="
                   << mem.load32(heap + 0x48u) << " free=" << free_bytes / 1024u << "K in " << holes
@@ -108,6 +110,59 @@ void engine_heap_diag(psprecomp::GuestMemory &mem, std::uint64_t frame) {
 }
 
 }  // namespace
+
+// PSPRECOMP_ENGINE_HEAP_BLOCKS=<min bytes>: each block in use of the main heap of at least that
+// size, with where it is and its first bytes (what stays after a level is gone). Printed at
+// every level change (with PSPRECOMP_ENGINE_HEAP_DIAG) and after the engine's
+// AllAssetClear (with PSPRECOMP_GAME_LOG).
+void world_dump_heap_blocks(psprecomp::GuestMemory &mem, const char *when) {
+    const char *blocks = std::getenv("PSPRECOMP_ENGINE_HEAP_BLOCKS");
+    if (blocks == nullptr) return;
+    const std::uint32_t min_size = static_cast<std::uint32_t>(std::strtoul(blocks, nullptr, 0));
+    const std::uint8_t *ram = mem.raw_pointer(kHeapBegin, kHeapEnd - kHeapBegin);
+    std::cerr << "[engine-heap] blocks (" << when << ")\n";
+    // Walk the heap block by block from its first header: +0 magic (0xABCDEF01 in use, 0xABCDEF02 free),
+    // +8 size. The next header is found after the data (its padding varies), so stale headers left
+    // inside free space are never listed.
+    std::uint32_t off = 0u;
+    while (ram != nullptr && off + 0x40u < kHeapEnd - kHeapBegin) {
+        std::uint32_t word;
+        std::memcpy(&word, ram + off, 4u);
+        if (word == 0xABCDEF01u || word == 0xABCDEF02u) break;
+        off += 4u;
+    }
+    std::uint64_t used = 0u, count = 0u;
+    while (ram != nullptr && off + 0x40u < kHeapEnd - kHeapBegin) {
+        std::uint32_t word, size;
+        std::memcpy(&word, ram + off, 4u);
+        std::memcpy(&size, ram + off + 8u, 4u);
+        if ((word != 0xABCDEF01u && word != 0xABCDEF02u) || size > 0x02000000u) break;
+        if (word == 0xABCDEF01u) {
+            used += size;
+            ++count;
+            if (size >= min_size) {
+                const std::uint32_t data = kHeapBegin + off + 0x20u;
+                char text[33]{};
+                for (int i = 0; i < 32; ++i) {
+                    const std::uint8_t c = mem.load8(data + i);
+                    text[i] = c >= 32u && c < 127u ? static_cast<char>(c) : '.';
+                }
+                std::cerr << "[engine-heap]   block " << psprecomp::hex32(data) << " " << size << " first "
+                          << psprecomp::hex32(mem.load32(data)) << " " << text << "\n";
+            }
+        }
+        // The next header: the first magic word after this block's data.
+        std::uint32_t next = off + 0x10u + (size & ~3u);
+        while (next + 0x40u < kHeapEnd - kHeapBegin) {
+            std::uint32_t w;
+            std::memcpy(&w, ram + next, 4u);
+            if (w == 0xABCDEF01u || w == 0xABCDEF02u) break;
+            next += 4u;
+        }
+        off = next;
+    }
+    std::cerr << "[engine-heap]   " << count << " blocks in use, " << used << " bytes\n";
+}
 
 void world_tick(psprecomp::Runtime &rt, std::uint64_t frame) {
     g_rt = &rt;

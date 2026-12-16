@@ -186,6 +186,54 @@ std::vector<WorldTriangle> box_triangles(const float lo[3], const float hi[3]) {
     return out;
 }
 
+std::string lower_name(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+    return name;
+}
+
+// The meshes the level's *_scene.bms places (lower case): the scenery.
+std::set<std::string> scene_mesh_names(const std::vector<PkgFile> &files) {
+    std::set<std::string> names;
+    const auto scene_file = std::find_if(files.begin(), files.end(),
+                                         [](const PkgFile &entry) { return entry.name.ends_with("_scene.bms"); });
+    if (scene_file == files.end()) return names;
+    const std::optional<std::string> scene = pkg_unpack(*scene_file);
+    if (!scene || scene->size() < 0x18u) return names;
+    const std::uint32_t count = get_le32(*scene, 0x14u);
+    if (0x18u + static_cast<std::size_t>(count) * 0xB4u > scene->size()) return names;
+    for (std::uint32_t i = 0u; i < count; ++i) {
+        const char *mesh = scene->c_str() + 0x18u + static_cast<std::size_t>(i) * 0xB4u + 0x6Cu;
+        if (*mesh != '\0') names.insert(lower_name(std::string(mesh, ::strnlen(mesh, 0x20u))));
+    }
+    return names;
+}
+
+// The shipped levels split their files in two packages: <level>_bms.pkg (the scene, its meshes
+// and textures, the world collision), which the engine builds the scene from and removes, then
+// <level>.pkg (entities, their meshes and textures). The cut levels keep everything in one; both
+// of ours used to carry all of it, and the scene meshes the engine loaded twice it never freed:
+// st01 left 2.6 MB behind for good, enough for the next level to run out of memory.
+bool scenery_file(const std::set<std::string> &scene_meshes, const std::string &name) {
+    const std::string lower = lower_name(name);
+    return lower.ends_with(".rtf") || lower.ends_with(".bms") || scene_meshes.contains(lower);
+}
+
+// The scene meshes nothing else names (no entity places them): the level package goes without.
+std::set<std::string> scene_only_meshes(const std::vector<PkgFile> &files, std::set<std::string> meshes) {
+    for (const PkgFile &file : files) {
+        const std::string lower = lower_name(file.name);
+        if (lower.ends_with(".bms") || lower.ends_with(".msh") || lower.ends_with(".rtf")) continue;
+        const std::optional<std::string> bytes = pkg_unpack(file);
+        if (!bytes) continue;
+        const std::string text = lower_name(*bytes);
+        std::erase_if(meshes, [&](const std::string &mesh) {
+            const std::string stem = mesh.substr(0u, mesh.rfind('.'));
+            return text.find(stem) != std::string::npos;
+        });
+    }
+    return meshes;
+}
+
 std::vector<WorldPiece> scenery_triangles(const std::vector<PkgFile> &files) {
     std::vector<WorldPiece> out;
     std::map<std::string, const PkgFile *> by_name;
@@ -595,7 +643,9 @@ std::string scenery_package(const std::string &code, std::vector<PkgFile> files)
     std::string ocs, ocd;
     const bool has_old = old_collision(files, old_vertices, old_triangles);
     // The old collision, then the scenery merged ever more coarsely until the octree fits its 16-bit fields.
-    const std::vector<WorldPiece> scenery = scenery_triangles(files);
+    // PSPRECOMP_CUT_COLLISION_OLD=1: only the collision the level shipped with (to compare).
+    const std::vector<WorldPiece> scenery =
+        std::getenv("PSPRECOMP_CUT_COLLISION_OLD") != nullptr ? std::vector<WorldPiece>{} : scenery_triangles(files);
     std::size_t scenery_count = 0u;
     for (const WorldPiece &piece : scenery) scenery_count += piece.triangles.size();
     // First the least there is to stand on goes (leaves, plants), then detail.
@@ -638,14 +688,55 @@ std::string scenery_package(const std::string &code, std::vector<PkgFile> files)
     }
     // Everything the level has: the .bms names meshes and textures that the
     // shipped levels keep in the _bms package, and this one in its own.
-    files.push_back(std::move(bms));
-    files.push_back(pkg_pack(code + ".ocs", ocs));
-    files.push_back(pkg_pack(code + ".ocd", ocd));
-    return pkg_build(std::move(files));
+    const std::set<std::string> scene_meshes = scene_mesh_names(files);
+    std::vector<PkgFile> scenery_files;
+    for (PkgFile &file : files)
+        if (scenery_file(scene_meshes, file.name) && !file.name.ends_with("_scene.bms")) scenery_files.push_back(std::move(file));
+    scenery_files.push_back(std::move(bms));
+    scenery_files.push_back(pkg_pack(code + ".ocs", ocs));
+    scenery_files.push_back(pkg_pack(code + ".ocd", ocd));
+    return pkg_build(std::move(scenery_files));
 }
 
 std::string level_package(const psprecomp::Runtime &rt, const std::string &folder, const std::string &code,
                           std::vector<PkgFile> files) {
+    // The scene's own meshes (and the scene) stay out of this one; textures stay in both.
+    const std::set<std::string> scene_only = scene_only_meshes(files, scene_mesh_names(files));
+    const std::size_t before = files.size();
+    std::erase_if(files, [&](const PkgFile &file) {
+        const std::string lower = lower_name(file.name);
+        return lower.ends_with(".bms") || scene_only.contains(lower);
+    });
+    std::cerr << "[level] " << code << ".pkg without the " << before - files.size() << " scene files\n";
+    // The engine reads <level>.mnf; level1-3 are other builds of st01, dkf1 and dbb1 and keep theirs (dkf1.mnf).
+    const std::string manifest = code + ".mnf";
+    if (std::none_of(files.begin(), files.end(), [&](const PkgFile &file) { return lower_name(file.name) == manifest; }))
+        for (PkgFile &file : files)
+            if (lower_name(file.name).ends_with(".mnf")) {
+                std::cerr << "[level] " << file.name << " becomes " << manifest << "\n";
+                file.name = manifest;
+                break;
+            }
+    // The cut levels' manifest still names the scene (st01.mnf: st01_scene.bms), so the level
+    // package loaded it a second time; the shipped manifests name entities only.
+    for (PkgFile &file : files) {
+        if (!lower_name(file.name).ends_with(".mnf")) continue;
+        const std::optional<std::string> text = pkg_unpack(file);
+        if (!text) continue;
+        std::string out;
+        std::size_t at = 0u;
+        while (at < text->size()) {
+            std::size_t end = text->find('\n', at);
+            if (end == std::string::npos) end = text->size(); else ++end;
+            std::string line = text->substr(at, end - at);
+            std::string bare = lower_name(line);
+            while (!bare.empty() && (bare.back() == '\n' || bare.back() == '\r' || bare.back() == ' ')) bare.pop_back();
+            if (!bare.empty() && bare.front() != '#' && bare.ends_with(".bms")) line = "#" + line;
+            out += line;
+            at = end;
+        }
+        file = pkg_pack(file.name, out);
+    }
     for (const CutSpawn &spawn : kCutSpawns) {
         if (code != spawn.level) continue;
         for (PkgFile &entry : files)

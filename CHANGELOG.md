@@ -12,6 +12,7 @@ Online co-op and the mini games need this same version on every computer.
 - Draw distance, split in two (F1 › Settings › Graphics › Draw distance): *Scenery* (`[Rendering] DrawDistance`) and *Objects* (`ObjectDistance`, default *Same as scenery*) for pickups and enemies. *Distant detail* (`DistantDetail = full | balanced | low`) leaves out the smallest far pieces, for slower graphics cards or processors.
 
 ### Fixed
+- A level loaded after a cut level could crash or say "problem reading the disc": each cut level loaded its whole scenery twice and kept 2–3 MB of the game's memory after leaving. The cut levels now leave nothing behind, and *level1*–*level3* (other builds of *st01*, *dkf1* and *dbb1*) load at all.
 - Draw distance now draws the level itself farther. Until now it only moved the far plane and the fog, while the engine kept leaving out the scenery past its own distance, so the far ground stayed black. At 64x a whole level is visible (the cut level *st01* from the air, for example).
 
 ## 0.20.3 — Windows installer fix

@@ -1519,3 +1519,22 @@ Hallazgos que se ven con él: `h_squidwrd` (Bob Esponja azul de Incoming!!), `h_
   de los draws lejanos, GPU 0.65→0.37 ms y listas GE 2.4→1.85 ms. Balanced casi no cambia nada.
 - En línea viajan `draw_distance` y `object_distance` en el `Welcome` (`kProtocol` 19). Distant detail es solo de render.
 - Herramientas: `PSPRECOMP_POKE_FLOATS=...:<factor>@<cuadro>` y `PSPRECOMP_FIND_FAR=<cuadro>` (con `PSPRECOMP_PLAYER_LOG`).
+
+## 2026-12-16 (3) — los niveles cortados dejaban memoria ocupada (crash al cargar sl01 después de st01)
+
+- Reporte del usuario: tras jugar st01, al cargar sl01 el juego murió en `CWResource::ctor_or_dtor` con `a0=0` (el heap del
+  motor no tenía memoria). Reproducido: sl01 desde el hub usa 15.0 MB (3.9 MB libres); después de st01, 18.25 MB (714 KB).
+  No era la distancia de dibujo ni la colisión nueva (con `PSPRECOMP_CUT_COLLISION_OLD=1` igual).
+- Pista definitiva en `PSPRECOMP_GAME_LOG`: entre niveles el motor hace `AllAssetClear` e imprime lo que queda
+  (`used: 2407556 blocks: 3` siempre). Tras st01: `used: 5000188 blocks: 5`, 2.6 MB que no se liberan nunca.
+- Causa: el manifiesto de los niveles cortados (`st01.mnf`) nombra `st01_scene.bms`, así que el paquete del nivel cargaba el
+  escenario **otra vez** después de que el motor lo armara desde `<nivel>_bms.pkg` (que además quita ese paquete antes de
+  cargar `<nivel>.pkg`). Los manifiestos de los niveles terminados solo nombran `.ent`. Además los dos paquetes generados
+  llevaban todos los archivos (en los terminados, `sl01.pkg` y `sl01_bms.pkg` comparten 25 de ~4000).
+- Arreglo (`spongebob_cut_levels.cpp`): el `.bms` se comenta en el `.mnf`; `<nivel>_bms.pkg` lleva el `.bms`, sus mallas,
+  las texturas y la colisión; `<nivel>.pkg` todo menos el `.bms` y las mallas que solo usa el escenario (ninguna otra cosa
+  nombra su nombre). Las texturas van en los dos: las entidades las necesitan cuando el `_bms` ya no está.
+- level1–3 nunca cargaban ("problem reading the disc"): el motor busca `<nivel>.mnf` y traen `st01.mnf`/`dkf1.mnf`/`dbb1.mnf`.
+  Se renombra.
+- Verificado: los cinco niveles cortados cargan, se ven igual, y el `AllAssetClear` siguiente vuelve a 2407556/3; st01→sl01
+  deja sl01 en 15.3 MB con 3.98 MB libres.
