@@ -6,7 +6,7 @@
 The game's MIPS code is translated to C++ ahead of time and compiled for your CPU. No emulator, no JIT.
 
 [![CI](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml/badge.svg)](https://github.com/santiagoarce-rgb/OceanCrab/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.18.3-blue)
+![Version](https://img.shields.io/badge/version-0.19.0-blue)
 ![Status](https://img.shields.io/badge/status-completable-brightgreen)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-informational)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
@@ -227,7 +227,12 @@ The game draws with Vulkan, so the usual shader injectors work on top of it, wit
 
 **Same screen.** Turn on F1 → Co-op → *Local co-op*; player 2 joins at the next level load. With one gamepad, player 2 gets it and player 1 uses the keyboard; with two, the first one connected is player 1. The screen is split in two, each player with their own camera (right stick) and HUD; F1 → Co-op → *Camera* switches to one shared camera that keeps both in view. Both players move, fight and collect on their own, and platforms, lasers, electric arcs and other gadgets react to both (trampolines still only to player 1). Player 2 takes damage too: knocked out, they come back next to player 1 two seconds later, without costing a life. They also return to player 1 if left far behind. If a level event leaves a camera stuck, F1 → Co-op → *Reset camera* (**F10**) puts it back behind its player.
 
-**Online.** Both players share one world: enemies, pickups and progress are the same on both PCs. The host presses F1 → Co-op → *Host a game* and gets a six-letter room code; the guest types it and presses *Join* (both games restart). The two games then connect directly, with no port to open ([how](server/rooms/README.md)). Some networks (mobile data, some schools and offices) do not allow that: then join with the host's address instead, over a VPN such as Tailscale (UDP port 27450). The host is player 1 and the guest plays on a copy of the host's save, without touching its own. Both need the same version of Ocean Crab. Each player sees their own camera on the whole screen and turns it with the right stick; the host can pick one shared camera instead (F1 → Co-op → *Camera*, before hosting).
+**Mini games together.** The game's own *Mini Games › Host a Game / Join a Game* (Check Please!, Collide & Conch-er and Incoming!!, up to four players) works: Ocean Crab stands in for the PSP's ad hoc wireless. In F1 → Co-op → *Mini games*:
+- **Two players here** opens a second window for player 2, side by side with the first. Each window reads its own gamepad, even without the focus (with one gamepad, player 1 uses the keyboard). Player 2's window is silent and plays on a copy of your save.
+- **Host online** gives a room code; the others type it and press *Join with code or address*. Up to four players; the host passes everyone's packets along.
+- Then, in the game, the host picks *Host a Game* and the others *Join a Game*. Nothing restarts, and each player sees their own screen, as on separate PSPs.
+
+**Online (story).** Both players share one world: enemies, pickups and progress are the same on both PCs. The host presses F1 → Co-op → *Host a game* and gets a six-letter room code; the guest types it and presses *Join* (both games restart). The two games then connect directly, with no port to open ([how](server/rooms/README.md)). Some networks (mobile data, some schools and offices) do not allow that: then join with the host's address instead, over a VPN such as Tailscale (UDP port 27450). The host is player 1 and the guest plays on a copy of the host's save, without touching its own. Both need the same version of Ocean Crab. Each player sees their own camera on the whole screen and turns it with the right stick; the host can pick one shared camera instead (F1 → Co-op → *Camera*, before hosting).
 
 ## How it works
 

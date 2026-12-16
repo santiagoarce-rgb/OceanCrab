@@ -274,6 +274,14 @@ Llamadas host→guest en
 `host/spongebob_guest_call.hpp`. Depuración: `PSPRECOMP_FIND_STRING`, `PSPRECOMP_OBJECT_STRINGS`,
 `PSPRECOMP_DUMP_WORDS` (ver `host/spongebob_world.cpp`).
 
+**Minijuegos en red** (`host/spongebob_adhoc.*`, NOTES 2026-12-15 (9), F1 › Co-op › Mini games): ad hoc de la PSP emulado
+(sceNet/sceNetAdhoc PDP/sceNetAdhocctl + `sceUtilityMsgDialog` que responde solo) sobre UDP; corre el código de red del propio
+juego (menú Mini Games › Host a Game / Join a Game, hasta 4). El anfitrión reenvía paquetes y balizas entre invitados.
+`PSPRECOMP_ADHOC=host[:port] | host-online | join:<dirección[:port] | código> | local` (27313; códigos con el servidor de salas,
+versión `<ver>+mini`). **Local** = segunda copia del juego (`PSPRECOMP_SEAT=2`: se une por 127.0.0.1, segundo control aunque
+no tenga el foco, sin sonido, tarjeta copiada a `<memstick>-player2`, mitad derecha); `PSPRECOMP_SEAT2_<X>` pasa
+`PSPRECOMP_<X>` solo a esa copia (pruebas: su `INPUT_SCRIPT`, `DUMP_FRAME`). `PSPRECOMP_ADHOC_LOG` traza cada llamada.
+Navegar en headless: `CHEAT_EVENT=4000:level=20` (menú Mini Games), anfitrión abajo+X, invitado abajo×2+X (ver `NOTES`).
 **Post-procesado** (`host/spongebob_post_process.*`, `[PostProcess]`, F1 › Settings › Graphics): motion blur, bloom, FXAA,
 color, viñeta, scanlines, tinte (`TintColor`), ondulación (`Warp`) y latido (`Pulse`)…, con presets normales y de miedo; solo en la ruta Vulkan.
 **Oclusión ambiental y rayos de luz** (`AmbientOcclusion`, `LightRays`; `DepthEffects` en `ge_gpu_backend_vulkan.cpp`): se dibujan

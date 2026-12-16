@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.0 — Mini games together
+
+Playing together needs this same version on every computer.
+
+### New
+- **The mini games' multiplayer works.** *Mini Games › Host a Game / Join a Game* (Check Please!, Collide & Conch-er and Incoming!!) used to freeze the game. Ocean Crab now stands in for the PSP's ad hoc wireless, so the game's own network code runs: up to four players, each on their own screen, with the same match, scores and turns everywhere.
+- **Two players on one computer** (F1 › Co-op › Mini games › *Two players here*): a second window opens for player 2, side by side with the first. Each window reads its own gamepad, even without the focus; player 2's is silent and plays on a copy of your save.
+- **Online with a room code** (F1 › Co-op › Mini games › *Host online*): pass the six-letter code; the others type it and press *Join with code or address*. On the same network, the host's address works too.
+
+
 ## 0.18.3 — Windows build of 0.18.2
 
 Online co-op needs this same version on both computers.
