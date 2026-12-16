@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.50.0 — The Big Preservation
+
+Online co-op and the mini games need this same version on every computer.
+
+### Added
+- Launcher: *Shuffle* in the music list (bottom right). A random track follows each one; the game's music is made to loop, so a short track plays a few times (about two minutes) and fades out at the end of a loop.
+
+
 ## 0.20.3 — Windows installer fix
 
 Online co-op and the mini games need this same version on every computer.

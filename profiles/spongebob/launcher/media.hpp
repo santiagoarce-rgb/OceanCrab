@@ -48,9 +48,11 @@ public:
     ~Mixer();
     [[nodiscard]] bool open() const { return device_ != 0; }
 
-    void set_music(std::vector<float> samples);
+    // `plays` times through, fading out at the end of the last (then music_ended); 0 = for ever.
+    void set_music(std::vector<float> samples, unsigned plays = 0u);
     void set_music_volume(float volume);  // fades towards it
     [[nodiscard]] bool has_music();
+    [[nodiscard]] bool music_ended();
 
     // A movie's audio: pushed as it is decoded.
     void movie_push(const float *samples, std::size_t frames);
@@ -68,6 +70,8 @@ private:
     std::mutex mutex_;
     std::vector<float> music_;
     std::size_t music_at_{};
+    unsigned music_plays_{};  // left, counting this one; 0 = for ever
+    bool music_ended_{};
     float music_volume_{};
     float music_target_{1.f};
     std::deque<float> movie_;

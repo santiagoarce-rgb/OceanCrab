@@ -264,6 +264,11 @@ private:
     std::vector<MusicTrack> tracks_;
     std::size_t track_{};
     std::future<std::vector<float>> track_job_;
+    // Shuffle: a random track after each, played through (several times when short) and faded out.
+    bool shuffle_{};
+    void play_track(std::size_t index);
+    std::size_t random_track() const;
+    [[nodiscard]] unsigned music_plays() const;
     // The disc's cutscenes behind the menu: silent, a little faster.
     bool movie_background_{true};
     std::unique_ptr<Movie> background_movie_;
@@ -619,6 +624,8 @@ void Window::load_media() {
         clip_ = decode_clip(folder / "ICON1.PMF");
         tracks_ = find_music(folder);
         track_ = 0u;
+        shuffle_ = wanted == "shuffle" && tracks_.size() > 1u;
+        if (shuffle_) track_ = random_track();
         for (std::size_t i = 1u; i < tracks_.size(); ++i)
             if (tracks_[i].path.filename().string() == wanted) track_ = i;
         if (track_ != 0u) music_ = decode_vag(tracks_[track_].path);
@@ -655,10 +662,11 @@ void Window::media_frame() {
     }
     if (track_job_.valid() && track_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         music_ = track_job_.get();
-        if (mixer_ && !music_.empty()) mixer_->set_music(music_);
+        if (mixer_ && !music_.empty()) mixer_->set_music(music_, music_plays());
     }
     if (mixer_ && mixer_->open()) {
-        if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_);
+        if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_, music_plays());
+        if (shuffle_ && !track_job_.valid() && mixer_->music_ended()) play_track(random_track());
         mixer_->set_music_volume(music_on_ && movie_ == nullptr ? 0.8f : 0.f);
     }
     background_movie_frame();
@@ -745,6 +753,29 @@ void Window::background() {
                                   clear, clear, dark);
 }
 
+void Window::play_track(std::size_t index) {
+    track_ = index;
+    if (shuffle_) std::cout << "[music] Shuffle: " << tracks_[index].title << std::endl;
+    track_job_ = std::async(std::launch::async, [track = tracks_[index], folder = psp_game()] {
+        return track.path.empty() ? decode_music(folder / "SND0.AT3") : decode_vag(track.path);
+    });
+}
+
+// Any but the one playing.
+std::size_t Window::random_track() const {
+    static std::mt19937 random{std::random_device{}()};
+    if (tracks_.size() < 2u) return 0u;
+    const std::size_t pick = std::uniform_int_distribution<std::size_t>(0u, tracks_.size() - 2u)(random);
+    return pick >= track_ ? pick + 1u : pick;
+}
+
+// Shuffled, the level music (made to loop) plays for two minutes or so, and ends where a loop does.
+unsigned Window::music_plays() const {
+    if (!shuffle_) return 0u;
+    const double seconds = static_cast<double>(music_.size() / 2u) / kMixRate;
+    return seconds <= 0.0 ? 1u : std::max(1u, static_cast<unsigned>(std::ceil(120.0 / seconds)));
+}
+
 // Bottom right, as small as the update buttons: the movies behind, the music
 // on or off, and which.
 void Window::music_controls() {
@@ -752,7 +783,7 @@ void Window::music_controls() {
     const ImGuiStyle &style = ImGui::GetStyle();
     const float box = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
     const bool movies = media_available() && !movies_.empty();
-    const float combo = 210 * scale_;
+    const float combo = (shuffle_ ? 290 : 210) * scale_;
     const float width = (movies ? box + ImGui::CalcTextSize("Movies").x + style.ItemSpacing.x : 0.f) + box +
                         ImGui::CalcTextSize("Music").x + (tracks_.size() > 1u ? style.ItemSpacing.x + combo : 0.f);
     ImGui::SameLine(ImGui::GetWindowWidth() - style.WindowPadding.x - width);
@@ -767,20 +798,28 @@ void Window::music_controls() {
     if (tracks_.size() > 1u) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(combo);
-        if (ImGui::BeginCombo("##track", tracks_[track_].title.c_str(), ImGuiComboFlags_HeightLarge)) {
+        const std::string shown = shuffle_ ? "Shuffle: " + tracks_[track_].title : tracks_[track_].title;
+        if (ImGui::BeginCombo("##track", shown.c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable("Shuffle", shuffle_) && !shuffle_ && !track_job_.valid()) {
+                shuffle_ = true;
+                music_on_ = true;
+                set_launcher_setting(where_, "Music", "true");
+                set_launcher_setting(where_, "MusicTrack", "shuffle");
+                play_track(random_track());
+            }
+            ImGui::Separator();
             for (std::size_t i = 0u; i < tracks_.size(); ++i)
-                if (ImGui::Selectable(tracks_[i].title.c_str(), i == track_) && i != track_ && !track_job_.valid()) {
-                    track_ = i;
+                if (ImGui::Selectable(tracks_[i].title.c_str(), !shuffle_ && i == track_) && (shuffle_ || i != track_) &&
+                    !track_job_.valid()) {
+                    shuffle_ = false;
                     music_on_ = true;
                     set_launcher_setting(where_, "Music", "true");
                     set_launcher_setting(where_, "MusicTrack", tracks_[i].path.filename().string());
-                    track_job_ = std::async(std::launch::async, [track = tracks_[i], folder = psp_game()] {
-                        return track.path.empty() ? decode_music(folder / "SND0.AT3") : decode_vag(track.path);
-                    });
+                    play_track(i);
                 }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("The music of this page: the PSP menu's, or any from the game.");
+        ImGui::SetItemTooltip("The music of this page: the PSP menu's, any from the game, or all of them shuffled.");
     }
     ImGui::PopStyleVar();
 }

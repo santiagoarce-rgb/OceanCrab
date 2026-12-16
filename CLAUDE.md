@@ -59,7 +59,7 @@ FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de
 *Export for Blender* (`launcher/export.*`) escribe `.glb` en `<datos>/exports`; `OCEANCRAB_SHOT_EXPORT=1` exporta lo que muestra
 `OCEANCRAB_SHOT_MODEL`/`_LEVEL`. Página **History** (`launcher/history.*`, texto en capítulos con tablas `@dates`/`@platforms`/
 `@scores`, del documento de investigación del usuario); `OCEANCRAB_SHOT_HISTORY=<capítulo>` la abre en headless. Fondo del launcher: cinemáticas sin audio a 1.25× (`launcher.ini` `MovieBackground`) y música
-elegible (`MusicTrack`, VAG decodificado sin FFmpeg). Probar el launcher: `OCEANCRAB_DATA=<carpeta>` con `game/PSP_GAME` y
+elegible (`MusicTrack`, o `shuffle`: una al azar tras otra, ~2 min cada una, log `[music]`; VAG decodificado sin FFmpeg). Probar el launcher: `OCEANCRAB_DATA=<carpeta>` con `game/PSP_GAME` y
 `game/EBOOT.ELF` como enlaces y `out/appimage/OceanCrab.AppDir/AppRun` (el binario suelto de `out/launcher` no arranca).
 **Actualizador** (`launcher/update.*`): "Check for updates" consulta el último release de GitHub con el `curl` del sistema
 (CMake `OCEANCRAB_UPDATE_REPO`, `off` lo quita), verifica el SHA-256 que publica GitHub y reemplaza `$APPIMAGE` o abre

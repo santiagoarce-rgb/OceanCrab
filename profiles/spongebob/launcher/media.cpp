@@ -73,11 +73,23 @@ void Mixer::mix(float *out, std::size_t frames) {
         float left = 0.f, right = 0.f;
         if (music_volume_ < music_target_) music_volume_ = std::min(music_target_, music_volume_ + step);
         else if (music_volume_ > music_target_) music_volume_ = std::max(music_target_, music_volume_ - step);
-        if (!music_.empty() && music_volume_ > 0.f) {
-            left = music_[music_at_] * music_volume_;
-            right = music_[music_at_ + 1u] * music_volume_;
+        if (!music_.empty() && !music_ended_) {
+            float gain = music_volume_;
+            if (music_plays_ == 1u) {  // the last time through: fade out over its last seconds
+                const float left_frames = static_cast<float>((music_.size() - music_at_) / 2u);
+                gain *= std::min(1.f, left_frames / (2.5f * kMixRate));
+            }
+            if (gain > 0.f) {
+                left = music_[music_at_] * gain;
+                right = music_[music_at_ + 1u] * gain;
+            }
+            music_at_ += 2u;
+            if (music_at_ >= music_.size()) {
+                music_at_ = 0u;
+                if (music_plays_ == 1u) music_ended_ = true;
+                else if (music_plays_ > 1u) --music_plays_;
+            }
         }
-        if (!music_.empty()) music_at_ = (music_at_ + 2u) % music_.size();
         if (!paused && movie_.size() >= 2u) {
             left += movie_.front();
             movie_.pop_front();
@@ -91,11 +103,13 @@ void Mixer::mix(float *out, std::size_t frames) {
     movie_played_ += played;
 }
 
-void Mixer::set_music(std::vector<float> samples) {
+void Mixer::set_music(std::vector<float> samples, unsigned plays) {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (samples.size() % 2u != 0u) samples.pop_back();
     music_ = std::move(samples);
     music_at_ = 0u;
+    music_plays_ = plays;
+    music_ended_ = false;
     music_volume_ = 0.f;  // fade in
 }
 
@@ -107,6 +121,11 @@ void Mixer::set_music_volume(float volume) {
 bool Mixer::has_music() {
     const std::lock_guard<std::mutex> lock(mutex_);
     return !music_.empty();
+}
+
+bool Mixer::music_ended() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return music_ended_;
 }
 
 void Mixer::movie_push(const float *samples, std::size_t frames) {
