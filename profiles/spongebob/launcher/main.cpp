@@ -526,7 +526,7 @@ void Window::updates() {
         ImGui::SameLine();
         ImGui::TextUnformatted(updater_.progress.text().c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Cancel")) updater_.progress.cancel = true;
+        if (ImGui::SmallButton("Cancel##update")) updater_.progress.cancel = true;
         break;
     case UpdateStep::Available: {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.85f, 0.4f, 1.f));
@@ -758,7 +758,7 @@ void Window::music_controls() {
     ImGui::SameLine(ImGui::GetWindowWidth() - style.WindowPadding.x - width);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3 * scale_, 0.f});
     if (movies) {
-        if (ImGui::Checkbox("Movies", &movie_background_))
+        if (ImGui::Checkbox("Movies##background", &movie_background_))
             set_launcher_setting(where_, "MovieBackground", movie_background_ ? "true" : "false");
         ImGui::SetItemTooltip("The game's cutscenes behind this page, silent.");
         ImGui::SameLine();
