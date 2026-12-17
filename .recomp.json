@@ -27,6 +27,6 @@
     "Reverse engineering: naming functions and structures in Ghidra",
     "Testing on Windows and different GPUs"
   ],
-  "tags": ["co-op", "online co-op", "split-screen", "vulkan"],
-  "notes": "Completable start to finish. The launcher compiles the game once from your own disc image (sha1 above) plus its decrypted EBOOT. Adds local and online co-op, a right-stick camera and a settings menu, and makes three levels cut from the game playable."
+  "tags": ["co-op", "online co-op", "split-screen", "vulkan", "preservation"],
+  "notes": "Completable start to finish. The launcher compiles the game once from your own disc image (sha1 above) plus its decrypted EBOOT. Adds local and online co-op, a right-stick camera and a settings menu, makes three levels cut from the game playable, and its launcher is a museum of the disc: models with their animations, levels, sounds, textures, text in four languages, unused content and an extractor."
 }
