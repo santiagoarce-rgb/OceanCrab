@@ -59,7 +59,20 @@ using Clock = std::chrono::steady_clock;
 // --- wire format -------------------------------------------------------------
 // Little-endian plain structs. Bump kProtocol on any change.
 constexpr std::uint32_t kMagic = 0x3243434Fu;  // "OCC2"
-constexpr std::uint16_t kProtocol = 19u;  // 19: the object distance joins the Welcome, the scenery distance moves the engine's view distance (18: Rock Bottom's beta scenery in the level select (17: the mini games join the level select (16: the cut levels join the level select (15: photo mode freezes the world (14: checkpoint and level select events (13: split-screen camera swaps its eye-follow pointer (12: a camera per player and cheats online (11: gadgets react to player 2, who takes damage) (10: right-stick camera in the pads))))))))
+// Version of the messages below. Both computers must use the same one; bump it
+// whenever anything that travels between them, or that changes the game's
+// memory online, changes. History:
+//   10  right-stick camera in the pads
+//   11  gadgets react to player 2, who takes damage
+//   12  a camera per player, and cheats online
+//   13  split-screen camera swaps its eye-follow pointer
+//   14  checkpoint and level select events
+//   15  photo mode freezes the world
+//   16  the cut levels join the level select
+//   17  the mini games join the level select
+//   18  Rock Bottom's beta scenery in the level select
+//   19  the object distance joins the Welcome; the scenery distance moves the engine's view distance
+constexpr std::uint16_t kProtocol = 19u;
 enum Type : std::uint16_t { kHello = 1u, kWelcome, kChunk, kInput, kBye, kPunch };
 
 struct Header {

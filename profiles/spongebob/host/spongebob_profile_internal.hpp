@@ -16,7 +16,7 @@ namespace spongebob {
 // The game's CApplication object (found once by its vtable), or 0.
 [[nodiscard]] std::uint32_t profile_find_application(psprecomp::GuestMemory &mem);
 
-// Once per game frame, from spongebob_profile_tick: applies both players'
+// Once per game frame, from the sceDisplayWaitVblank hook: applies both players'
 // cheats, then runs difficulty, speedrun, achievements and rumble
 // (spongebob_cheats.cpp).
 void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx);
