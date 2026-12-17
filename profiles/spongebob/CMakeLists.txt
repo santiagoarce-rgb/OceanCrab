@@ -199,7 +199,7 @@ set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/spongebob_subtitles
 # Online co-op compares both computers' memory: no fused multiply-add in host code that writes it.
 set_source_files_properties(host/spongebob_camera_stick.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
-set(OCEANCRAB_VERSION "0.80.0")
+set(OCEANCRAB_VERSION "0.80.1")
 # Online co-op's room codes (server/rooms). Empty = the project's server; "off" = join by address only.
 set(OCEANCRAB_ROOM_SERVER "" CACHE STRING "Room server for online co-op codes (empty: the project's; off: none)")
 set(oceancrab_room_server "${OCEANCRAB_ROOM_SERVER}")
