@@ -60,6 +60,9 @@ FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de
 `OCEANCRAB_SHOT_MODEL`/`_LEVEL`. **Museum** (botón junto a History; tarjetas a cada página). **Text** (`launcher/texts.*`): `strdb_<idioma>.pkg` (UTF-16, `@CLAVE<tab>texto`)
 y los Lua 5.1 compilados de `scripts.pkg` como listado (desensamblador propio); voz de cada línea por los pares
 `Sound.PlayLocalized("X.wav")` → `Dialogue.Set("<archivo>_<CLAVE>")` de los scripts. `OCEANCRAB_SHOT_TEXT=<archivo>:<CLAVE> | scripts:<x.lua>[:<filtro>] | museum`.
+**Unused** (`launcher/unused.*`): nombres que ningún otro archivo (ni el EBOOT) menciona; sonidos sueltos y `.rtf`/`.bmp`
+(los textos no: el EBOOT arma sus nombres), niveles cortados (botón al visor), modelos `!named` y cadenas del EBOOT;
+`OCEANCRAB_SHOT_TEXT=unused[:<pestaña 0-4>]`.
 **Your collection** (`launcher/collection.*`): escaneos del usuario en `<datos>/collection` (PNG/JPEG/BMP; `load_png` ahora
 lee JPEG y aplica la orientación EXIF), `OCEANCRAB_SHOT_TEXT=collection[:<n>]`.
 **Sounds** y **Textures** (`launcher/archive.*`): sound test de los 864 VAG (`sound/` y los `.wav` de los paquetes), WAV a

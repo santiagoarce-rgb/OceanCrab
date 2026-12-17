@@ -4,6 +4,7 @@
 #include "archive.hpp"
 #include "texts.hpp"
 #include "collection.hpp"
+#include "unused.hpp"
 #include "media.hpp"
 #include "models.hpp"
 #include "export.hpp"
@@ -154,8 +155,8 @@ ImFont *reading_font = nullptr;  // the History page
 void style(float scale, const fs::path &font) {
     ImGuiIO &io = ImGui::GetIO();
     if (fs::exists(font)) {
-        // Latin-1 and the punctuation the game's text uses (… ™ “ ” – ’).
-        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0x2122, 0x2122, 0};
+        // Latin-1 and the punctuation the game's text and these pages use (… ™ “ ” – ’ ›).
+        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x203A, 0x2122, 0x2122, 0};
         io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale), nullptr, ranges);
         title_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(44.f * scale));
         step_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(24.f * scale));
@@ -234,6 +235,17 @@ private:
     void rich_text(const std::string &text);
     bool sprite_icon(const std::string &sheet, int index, SDL_Texture *&texture, ImVec2 &uv0, ImVec2 &uv1);
     void museum_page();
+    // Unused (unused.hpp).
+    void unused_page();
+    void unused_levels_tab();
+    void unused_sounds_tab();
+    void unused_textures_tab();
+    void unused_leftovers_tab();
+    std::unique_ptr<UnusedLibrary> unused_;
+    int unused_tab_{}, leftover_kind_{1};
+    bool unused_tab_once_{};
+    char leftover_filter_[64]{};
+    std::string pending_level_;  // a level to show once the model viewer has read the disc
     // Your collection (collection.hpp): the player's own scans.
     void collection_page();
     void open_collection_item(int index);
@@ -1045,6 +1057,11 @@ void Window::show_model(const ModelEntry &entry, std::size_t package) {
 // right (drag to turn it, right-drag to move it, wheel to zoom).
 void Window::model_viewer() {
     if (models_ == nullptr) models_ = std::make_unique<ModelLibrary>(psp_game() / "USRDIR" / "pkg", where_.eboot());
+    if (!pending_level_.empty() && models_->ready()) {
+        for (const LevelEntry &level : models_->levels())
+            if (level.name == pending_level_) show_level(level);
+        pending_level_.clear();
+    }
     const ImGuiViewport *view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
@@ -2139,7 +2156,7 @@ void Window::museum_page() {
         {"Sounds", "A sound test: the music, every line of dialogue in English and German, the sound effects.", &sounds_open_, disc},
         {"Textures", "Every picture: loading screens, menus, fonts, stickers, the levels' textures.", &textures_open_, disc},
         {"Text", "Every line of text in four languages, with its voice, and the game's Lua scripts.", &texts_open_, disc},
-        {"Unused", "What the game ships but never shows: cut levels, sounds, pictures, text and the developers' leftovers.", &unused_open_, false},
+        {"Unused", "What the game ships but never shows: cut levels, sounds, pictures, text and the developers' leftovers.", &unused_open_, disc},
         {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, true},
     };
     const float pad = ImGui::GetStyle().ItemSpacing.x;
@@ -2347,6 +2364,242 @@ void Window::collection_page() {
         draw->AddText({origin.x + 12 * scale_, origin.y + 12 * scale_}, IM_COL32(220, 140, 120, 255), "This picture cannot be read.");
     }
     ImGui::End();
+}
+
+// ---- Unused (unused.hpp): what the disc holds but nothing names.
+
+static const char *level_note(const std::string &name);
+
+void Window::unused_page() {
+    if (unused_ == nullptr) unused_ = std::make_unique<UnusedLibrary>(psp_game(), where_.eboot());
+    if (sounds_ == nullptr) sounds_ = std::make_unique<SoundLibrary>(psp_game());
+    if (textures_ == nullptr) textures_ = std::make_unique<TextureLibrary>(psp_game() / "USRDIR" / "pkg");
+    if (models_ == nullptr) models_ = std::make_unique<ModelLibrary>(psp_game() / "USRDIR" / "pkg", where_.eboot());
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Unused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
+        unused_open_ = false;
+        stop_sound();
+    }
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Unused");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (!unused_->ready() || !sounds_->ready() || !textures_->ready() || !models_->ready()) {
+        ImGui::TextDisabled("Reading the whole disc and the game's program, looking for what nothing names...");
+        ImGui::ProgressBar(unused_->progress());
+        ImGui::End();
+        return;
+    }
+    if (sound_playing_ && mixer_ && mixer_->movie_queued() == 0u) sound_playing_ = false;
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("Found by reading every file and the game's program: these are named nowhere on the disc. The game "
+                        "could still build a name as it runs, so a few may play after all.");
+    ImGui::PopTextWrapPos();
+    if (ImGui::BeginTabBar("unused")) {
+        const ImGuiTabItemFlags pick = unused_tab_once_ ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem("Levels", nullptr, unused_tab_ == 0 ? pick : 0)) {
+            unused_levels_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Sounds", nullptr, unused_tab_ == 1 ? pick : 0)) {
+            unused_sounds_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Textures", nullptr, unused_tab_ == 2 ? pick : 0)) {
+            unused_textures_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Models", nullptr, unused_tab_ == 3 ? pick : 0)) {
+            std::size_t count = 0u;
+            for (const ModelEntry &entry : models_->entries()) count += entry.named ? 0u : 1u;
+            ImGui::PushTextWrapPos(std::min(ImGui::GetContentRegionAvail().x, 760 * scale_));
+            ImGui::Text("%zu of the %zu models on the disc are named by no level, entity or the program.", count,
+                        models_->entries().size());
+            ImGui::TextDisabled("Many are pieces of the cut levels or older versions of a prop; some are whole characters "
+                                "or objects the game never shows.");
+            ImGui::PopTextWrapPos();
+            if (ImGui::Button("Show them in Models")) {
+                model_unnamed_only_ = true;
+                models_open_ = true;
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Developers' leftovers", nullptr, unused_tab_ == 4 ? pick : 0)) {
+            unused_leftovers_tab();
+            ImGui::EndTabItem();
+        }
+        unused_tab_once_ = false;
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+void Window::unused_levels_tab() {
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("Levels on the disc that the game never loads. The cut levels and Rock Bottom's beta scenery can "
+                        "also be played: in the game, F1 › Game › Level select › Unused levels.");
+    ImGui::PopTextWrapPos();
+    ImGui::BeginChild("levels");
+    // The playable ones first.
+    std::vector<const LevelEntry *> levels;
+    for (const LevelEntry &level : models_->levels()) levels.push_back(&level);
+    std::stable_sort(levels.begin(), levels.end(), [](const LevelEntry *a, const LevelEntry *b) {
+        const auto playable = [](const LevelEntry *l) {
+            const std::string text = level_note(l->name);
+            return text.starts_with("Cut level") || text.find("beta") != std::string::npos;
+        };
+        return playable(a) && !playable(b);
+    });
+    for (const LevelEntry *entry : levels) {
+        const LevelEntry &level = *entry;
+        const char *note = level_note(level.name);
+        const std::string text = note != nullptr ? note : "";
+        const bool unused = text.starts_with("Cut level") || text.find("unused") != std::string::npos ||
+                            text.find("test track") != std::string::npos || text.find("prototype") != std::string::npos ||
+                            text.find("old main menu") != std::string::npos;
+        if (!unused) continue;
+        ImGui::PushID(level.name.c_str());
+        if (ImGui::Button("Look at it")) {
+            pending_level_ = level.name;
+            open_levels_tab_ = true;
+            models_open_ = true;
+        }
+        ImGui::SameLine();
+        ImGui::Text("%s", text.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s, %u pieces", level.name.c_str(), level.pieces);
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
+
+void Window::unused_sounds_tab() {
+    std::vector<const SoundEntry *> shown;
+    for (const SoundEntry &entry : sounds_->entries())
+        if (entry.file.stored == 0u && unused_->sounds().contains(lower_text(entry.name))) shown.push_back(&entry);
+    ImGui::Text("%zu sounds", shown.size());
+    ImGui::SameLine();
+    ImGui::TextDisabled("among them hint lines nobody says (HM_...) and older versions (..._old)");
+    const fs::path folder = where_.data / "exports" / "unused" / "sounds";
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Save all as WAV")) {
+        std::vector<SoundEntry> list;
+        for (const SoundEntry *e : shown) list.push_back(*e);
+        save_all(list.size(), folder, [list, folder](std::size_t i) {
+            const std::optional<std::string> bytes = read_disc_file(list[i].file);
+            const std::optional<Sound> sound = bytes ? decode_sound(*bytes) : std::nullopt;
+            if (!sound) return;
+            const std::string wave = wave_file(*sound);
+            write_bytes(folder / (file_stem(list[i].name) + " (" + file_stem(list[i].file.path.parent_path().filename().string()) + ").wav"),
+                        wave.data(), wave.size());
+        });
+    }
+    archive_note();
+    ImGui::BeginChild("sounds");
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const SoundEntry &entry = *shown[static_cast<std::size_t>(i)];
+            ImGui::PushID(i);
+            const bool playing = sound_playing_ && sound_name_ == entry.name && sound_where_ == entry.where;
+            if (ImGui::SmallButton(playing ? "Stop" : "Play")) {
+                if (playing) stop_sound();
+                else play_sound(entry);
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(entry.name.c_str());
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s  ·  %s  ·  %.1f s", entry.group.c_str(), entry.where.c_str(), entry.seconds);
+            ImGui::PopID();
+        }
+    ImGui::EndChild();
+}
+
+void Window::unused_textures_tab() {
+    std::vector<const TextureEntry *> shown;
+    for (const TextureEntry &entry : textures_->entries())
+        if (unused_->textures().contains(entry.name)) shown.push_back(&entry);
+    ImGui::Text("%zu pictures no mesh, sprite sheet or script uses", shown.size());
+    ImGui::SameLine();
+    ImGui::TextDisabled("Click one to open it in Textures.");
+    ImGui::BeginChild("gallery");
+    const float cell = 110.f * scale_, pad = ImGui::GetStyle().ItemSpacing.x;
+    const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + pad) / (cell + pad)));
+    int made = 0;
+    for (std::size_t i = 0u; i < shown.size(); ++i) {
+        const TextureEntry &entry = *shown[i];
+        if (i % static_cast<std::size_t>(columns) != 0u) ImGui::SameLine();
+        ImGui::BeginGroup();
+        const ImVec2 corner = ImGui::GetCursorScreenPos();
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::InvisibleButton("thumb", {cell, cell})) {
+            show_texture(entry);
+            textures_open_ = true;
+        }
+        ImGui::PopID();
+        const bool known = thumbnails_.contains(entry.name);
+        SDL_Texture *texture = known ? thumbnails_[entry.name] : made < 12 ? (++made, thumbnail(entry)) : nullptr;
+        int w = 0, h = 0;
+        if (texture != nullptr) SDL_QueryTexture(texture, nullptr, nullptr, &w, &h);
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        if (w > 0 && h > 0) {
+            const float fit = std::min(cell / w, cell / h);
+            const ImVec2 a{corner.x + (cell - w * fit) / 2.f, corner.y + (cell - h * fit) / 2.f};
+            draw->AddImage(reinterpret_cast<ImTextureID>(texture), a, {a.x + w * fit, a.y + h * fit});
+        }
+        if (ImGui::IsItemHovered()) {
+            std::string where;
+            for (const DiscFile &f : entry.files) where += (where.empty() ? "" : ", ") + f.path.filename().string();
+            ImGui::SetTooltip("%s  %dx%d\nin %s", entry.name.c_str(), w, h, where.c_str());
+        }
+        std::string label = entry.name.substr(0u, entry.name.rfind('.'));
+        if (label.size() > 14u) label = label.substr(0u, 13u) + "~";
+        ImGui::TextDisabled("%s", label.c_str());
+        ImGui::EndGroup();
+    }
+    ImGui::EndChild();
+}
+
+void Window::unused_leftovers_tab() {
+    static const char *const kKinds[] = {"Everything", "Messages for the developers", "Source files", "Debug and cheats"};
+    ImGui::SetNextItemWidth(240 * scale_);
+    ImGui::Combo("##kind", &leftover_kind_, kKinds, IM_ARRAYSIZE(kKinds));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(240 * scale_);
+    ImGui::InputTextWithHint("##find", "Search", leftover_filter_, sizeof(leftover_filter_));
+    const std::string filter = lower_text(leftover_filter_);
+    std::vector<const std::string *> shown;
+    for (const std::string &s : unused_->executable_strings()) {
+        if (leftover_kind_ != 0 && executable_string_kind(s) != leftover_kind_) continue;
+        if (!filter.empty() && lower_text(s).find(filter) == std::string::npos) continue;
+        shown.push_back(&s);
+    }
+    ImGui::SameLine();
+    const fs::path folder = where_.data / "exports" / "unused";
+    if (ImGui::Button("Save as text")) {
+        std::string text;
+        for (const std::string *s : shown) text += *s + "\n";
+        const fs::path file = folder / "program strings.txt";
+        if (write_bytes(file, text.data(), text.size())) {
+            archive_folder_ = folder;
+            archive_message_ = "Saved " + file.string();
+        }
+    }
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("%zu lines of text from the game's program: its error messages, the names of its parts, its debug "
+                        "switches. The mini game Collide & Conch-er was once \"Command and Concher\".", shown.size());
+    ImGui::PopTextWrapPos();
+    archive_note();
+    ImGui::BeginChild("strings", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) ImGui::TextUnformatted(shown[static_cast<std::size_t>(i)]->c_str());
+    ImGui::EndChild();
 }
 
 // The game's story to read: chapters on the left, the text on the right in a
@@ -2709,13 +2962,17 @@ void Window::frame() {
         text_page();
         return;
     }
-    stop_sound();
+    if (!unused_open_ || textures_open_ || models_open_) stop_sound();
     if (textures_open_) {
         texture_page();
         return;
     }
     if (history_open_) {
         history_page();
+        return;
+    }
+    if (unused_open_) {
+        unused_page();
         return;
     }
     if (scans_open_) {
@@ -2850,11 +3107,15 @@ int Window::run() {
     const char *shot_sound = std::getenv("OCEANCRAB_SHOT_SOUNDS");
     const char *shot_texture = std::getenv("OCEANCRAB_SHOT_TEXTURES");
     if (shot_sound != nullptr) sounds_open_ = true;
-    // OCEANCRAB_SHOT_TEXT=<file>:<KEY> | scripts:<name.lua>[:<find>] | museum | collection[:<n>].
+    // OCEANCRAB_SHOT_TEXT=<file>:<KEY> | scripts:<name.lua>[:<find>] | museum | collection[:<n>] | unused[:<tab>].
     if (const char *shot_text = std::getenv("OCEANCRAB_SHOT_TEXT")) {
         const std::string what = shot_text;
         if (what == "museum") {
             museum_open_ = true;
+        } else if (what.starts_with("unused")) {
+            unused_open_ = true;
+            unused_tab_once_ = true;
+            if (what.size() > 7u) unused_tab_ = std::atoi(what.c_str() + 7);
         } else if (what.starts_with("collection")) {
             scans_open_ = true;
             if (what.size() > 11u) collection_shot_ = std::atoi(what.c_str() + 11);

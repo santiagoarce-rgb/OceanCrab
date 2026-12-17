@@ -1576,3 +1576,17 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
 - **Museo**: página de tarjetas (History, Models, Sounds, Textures, Text; luego Unused y Your collection); Models salió de la
   fila principal (se encimaba con el logo a 900 px).
 
+## 2026-12-17 — Museo: Your collection y Unused (0.50.0)
+
+- **Your collection**: `<datos>/collection` (PNG/JPEG/BMP, subcarpetas), orden natural por nombre, miniaturas de 320 px en un
+  hilo, visor con zoom/arrastre. `load_png` (stb) ahora lee JPEG/BMP y aplica la orientación EXIF (fotos de celular).
+- **Unused**: tokens `[A-Za-z0-9_.-]{3,}` (con y sin extensión) de todo archivo de los paquetes salvo datos puros
+  (rtf/bmp/wav/ang/fnt) + el EBOOT; ~3 s. Un nombre es "sin usar" si ningún archivo lo menciona. Resultados: 219 sonidos
+  (321 con idiomas: casi todos `HM_*`, frases de pista sin texto ni referencia, y `*_old`), 79 texturas (`sticker_test.bmp`,
+  toldos, interiores), los modelos `!named` del visor. **Falsos positivos conocidos**: `level_<código>.lua` (el EBOOT usa
+  `level_%s.lua`) y las claves de texto (1914 de 2478 "sin usar", incluso `YES`): por eso los textos no entran. Los
+  `GP_*` sí los nombra el EBOOT.
+- Cadenas del EBOOT: 6791 (≥5 caracteres); filtros "mensajes" (ERROR!/assert/errno, 353), "fuentes" (3 `.cpp`) y
+  "debug/trucos" (40: `entity:debug_rendbb`, `lua_debug>`, `CLayerDebug`, `CLayerCheat`, `FIXME.BIN`). Curiosidad: "ERROR!Bad
+  parameters in Command and Concher function" — nombre previo de *Collide & Conch-er*.
+
