@@ -304,16 +304,19 @@ std::uint32_t float24_command(std::uint32_t command, float value) {
     return (command & 0xFF000000u) | (std::bit_cast<std::uint32_t>(value) >> 8u);
 }
 
-float split_hud_shift(const psprecomp::GuestMemory &mem, const std::array<std::uint32_t, 256> &commands,
-                      const GeTransformState &t, std::uint32_t vertex_address, std::uint32_t index_address,
-                      std::uint32_t primitive_data) {
+// Where an orthographic draw (the HUD) lands on screen, from its left to its
+// right edge in pixels. False for 3D draws, 2D "through" draws and vertex
+// formats it cannot read.
+bool ortho_screen_extent(const psprecomp::GuestMemory &mem, const std::array<std::uint32_t, 256> &commands,
+                         const GeTransformState &t, std::uint32_t vertex_address, std::uint32_t index_address,
+                         std::uint32_t primitive_data, float &lo, float &hi) {
     const auto &P = t.projection;
     const std::uint32_t vtype = commands[0x12u] & 0x00FFFFFFu;
-    if (P[3] != 0.0f || P[7] != 0.0f || P[11] != 0.0f || (vtype & (1u << 23u)) != 0u) return 0.0f;  // 3D, or 2D through mode
+    if (P[3] != 0.0f || P[7] != 0.0f || P[11] != 0.0f || (vtype & (1u << 23u)) != 0u) return false;  // 3D, or 2D through mode
     const std::uint32_t tc = vtype & 3u, color = (vtype >> 2u) & 7u, normal = (vtype >> 5u) & 3u;
     const std::uint32_t position = (vtype >> 7u) & 3u, weight = (vtype >> 9u) & 3u, index = (vtype >> 11u) & 3u;
     const std::uint32_t morphs = ((vtype >> 18u) & 7u) + 1u;
-    if (weight != 0u || morphs != 1u || position != 3u || index == 3u) return 0.0f;  // only float positions
+    if (weight != 0u || morphs != 1u || position != 3u || index == 3u) return false;  // only float positions
     std::uint32_t size = 0u, align = 1u;
     const auto field = [&](std::uint32_t bytes, std::uint32_t alignment) {
         size = (size + alignment - 1u) & ~(alignment - 1u);
@@ -332,13 +335,14 @@ float split_hud_shift(const psprecomp::GuestMemory &mem, const std::array<std::u
     // x on screen: clip = P * view * world * position (ortho: w is constant).
     const float cx = commands[0x45u] != 0u ? float24(commands[0x45u]) : 0.0f, sx = float24(commands[0x42u]);
     const float offset = static_cast<float>(commands[0x4Cu] & 0xFFFFu) / 16.0f;
-    float lo = 1e9f, hi = -1e9f;
+    lo = 1e9f;
+    hi = -1e9f;
     for (std::uint32_t i = 0u; i < count; ++i) {
         std::uint32_t n = i;
         if (index == 1u) n = mem.load8(index_address + i);
         else if (index == 2u) n = mem.load16(index_address + i * 2u);
         const std::uint32_t v = vertex_address + n * stride + at;
-        if (mem.raw_pointer(v, 12u) == nullptr) return 0.0f;
+        if (mem.raw_pointer(v, 12u) == nullptr) return false;
         float p[3];
         for (std::uint32_t k = 0u; k < 3u; ++k) p[k] = std::bit_cast<float>(mem.load32(v + k * 4u));
         float w[3];  // world
@@ -349,18 +353,55 @@ float split_hud_shift(const psprecomp::GuestMemory &mem, const std::array<std::u
             e[r] = t.view[r] * w[0] + t.view[3u + r] * w[1] + t.view[6u + r] * w[2] + t.view[9u + r];
         const float clip_x = P[0] * e[0] + P[4] * e[1] + P[8] * e[2] + P[12];
         const float clip_w = P[15];
-        if (clip_w == 0.0f) return 0.0f;
+        if (clip_w == 0.0f) return false;
         const float x = cx + clip_x / clip_w * sx - offset;
         lo = std::min(lo, x);
         hi = std::max(hi, x);
     }
-    if (lo > hi) return 0.0f;
+    return lo <= hi;
+}
+
+// The screen's width in the game's pixels (480 unless the game changed it).
+float logical_screen_width() {
     std::uint32_t width = 480u, height = 272u;
     ge_gpu_backend_display_logical_size(width, height);
-    const float screen = static_cast<float>(width);
+    return static_cast<float>(width);
+}
+
+float split_hud_shift(const psprecomp::GuestMemory &mem, const std::array<std::uint32_t, 256> &commands,
+                      const GeTransformState &t, std::uint32_t vertex_address, std::uint32_t index_address,
+                      std::uint32_t primitive_data) {
+    float lo = 0.0f, hi = 0.0f;
+    if (!ortho_screen_extent(mem, commands, t, vertex_address, index_address, primitive_data, lo, hi)) return 0.0f;
+    const float screen = logical_screen_width();
     if (hi - lo >= 0.9f * screen) return 0.0f;  // full width: a fade or a backdrop
     const float centre = 0.5f * (lo + hi);
     return centre < screen / 3.0f ? screen / 4.0f : centre > screen * 2.0f / 3.0f ? -screen / 4.0f : 0.0f;
+}
+
+// Ultrawide ([Widescreen] wider than 16:9): the frame is that much wider than the
+// game draws it. 3D draws see further to the sides instead of stretching, and the
+// HUD keeps its shape in the middle 16:9 (fades and backdrops still fill the
+// screen). Both divide the x column of the projection by the stretch, for
+// rendering only. Returns false when the draw is left as it is.
+// Limit: the game leaves out scenery a little past its own 16:9 view (it reaches
+// about 1.4x as wide), so 21:9 (1.34x) is whole but 32:9 (2x) shows empty strips
+// at the sides. Widening the game's own aspect (CWViewport slot 9, 0x0899A498, sets
+// it from the pixel size; +0x2C) made it cut the scenery at the top and bottom
+// too: its culling planes are built from FOV and aspect in a way not worked out yet.
+bool widen_for_ultrawide(const psprecomp::GuestMemory &mem, const std::array<std::uint32_t, 256> &commands,
+                         GeTransformState &t, std::uint32_t vertex_address, std::uint32_t index_address,
+                         std::uint32_t primitive_data) {
+    const float stretch = widescreen_render_stretch();
+    if (stretch <= 1.001f || ge_renderer_split_hud()) return false;
+    auto &P = t.projection;
+    if (P[11] == 0.0f) {  // orthographic: the HUD
+        float lo = 0.0f, hi = 0.0f;
+        if (!ortho_screen_extent(mem, commands, t, vertex_address, index_address, primitive_data, lo, hi)) return false;
+        if (hi - lo >= 0.9f * logical_screen_width()) return false;  // full width
+    }
+    for (const std::size_t i : {0u, 4u, 8u, 12u}) P[i] /= stretch;
+    return true;
 }
 
 // Rendering.DrawDistance / ObjectDistance as they apply now (online: the host's).
@@ -550,8 +591,14 @@ bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
                 split_commands = extend_fog ? fog_commands : ge_state.commands;
                 split_commands[0x45u] = float24_command(split_commands[0x45u], float24(split_commands[0x45u]) + split_shift);
             }
+            bool widened = false;
+            if (spongebob_render_configuration().widescreen.enabled) {
+                if (!extend_far) extended = ge_state.transform;
+                widened = widen_for_ultrawide(rt.memory(), ge_state.commands, extended, ge_state.vertex_address,
+                                              ge_state.index_address, data);
+            }
             if (!render_ge_primitive(rt.memory(), split_shift != 0.0f ? split_commands : extend_fog ? fog_commands : ge_state.commands,
-                                     extend_far ? extended : ge_state.transform,
+                                     extend_far || widened ? extended : ge_state.transform,
                                      ge_state.vertex_address, ge_state.index_address,
                                      data, stats, error)) {
                 list.state = GeListState::Error;

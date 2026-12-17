@@ -197,18 +197,20 @@ void graphics_menu() {
     {
         // Widescreen shape ([Widescreen]): the original 16:9, or an ultrawide monitor's.
         WidescreenConfiguration &wide = config.widescreen;
-        static constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 4> kShapes{
-            {{16u, 9u}, {64u, 27u}, {43u, 18u}, {32u, 9u}}};
-        static constexpr std::array<const char *, 5> kNames{"16:9  (original)", "21:9  (2560x1080)",
-                                                            "21:9  (3440x1440)", "32:9  (super ultrawide)", "Custom"};
-        int shape = 4;
+        // 32:9 is left out: the game drops scenery past about 1.4x its 16:9 view, so the
+        // sides would be empty (spongebob_profile.cpp, widen_for_ultrawide). The .ini takes any shape.
+        static constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 3> kShapes{
+            {{16u, 9u}, {64u, 27u}, {43u, 18u}}};
+        static constexpr std::array<const char *, 4> kNames{"16:9  (original)", "21:9  (2560x1080)",
+                                                            "21:9  (3440x1440)", "Custom"};
+        int shape = 3;
         if (!wide.enabled) shape = 0;
         for (std::size_t i = 1; i < kShapes.size(); ++i)
             if (wide.enabled && wide.aspect_x == kShapes[i].first && wide.aspect_y == kShapes[i].second)
                 shape = static_cast<int>(i);
         ImGui::SetNextItemWidth(200.0f);
         if (ImGui::BeginCombo("Screen shape", kNames[static_cast<std::size_t>(shape)])) {
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < static_cast<int>(kShapes.size()); ++i) {
                 if (ImGui::Selectable(kNames[static_cast<std::size_t>(i)], i == shape)) {
                     wide.enabled = i != 0;
                     wide.aspect_x = i == 0 ? 0u : kShapes[static_cast<std::size_t>(i)].first;
