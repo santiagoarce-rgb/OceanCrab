@@ -467,12 +467,25 @@ std::string emit_regular(const psprecomp::DecodedInstruction &d, std::uint32_t p
             << source_length << "u, " << operation << "u);\n";
         break;
     }
-    case psprecomp::OpcodeKind::Mtv:
-        out << "    ctx.set_vfpu_scalar_bits(" << (d.word & 0x7Fu) << "u, " << reg(d.rt) << ");\n";
+    // mtv/mfv move a data register ($0-$127); with bit 7 set (mtvc/mfvc) a control
+    // register ($128-$143). Past those, nothing moves and rt is left alone (as in
+    // PPSSPP); "mfv $zero, $255" is a pipeline interlock some games use.
+    case psprecomp::OpcodeKind::Mtv: {
+        const std::uint32_t vfpu_register = d.word & 0xFFu;
+        if (vfpu_register < 144u)
+            out << "    ctx.set_vfpu_scalar_bits(" << vfpu_register << "u, " << reg(d.rt) << ");\n";
+        else
+            out << "    // mtv to $" << vfpu_register << ": no such register, nothing is written\n";
         break;
-    case psprecomp::OpcodeKind::Mfv:
-        out << "    ctx.set_gpr(" << d.rt << ", ctx.vfpu_scalar_bits(" << (d.word & 0x7Fu) << "u));\n";
+    }
+    case psprecomp::OpcodeKind::Mfv: {
+        const std::uint32_t vfpu_register = d.word & 0xFFu;
+        if (vfpu_register < 144u && d.rt != 0u)
+            out << "    ctx.set_gpr(" << d.rt << ", ctx.vfpu_scalar_bits(" << vfpu_register << "u));\n";
+        else
+            out << "    // mfv $" << d.rt << ", $" << vfpu_register << ": VFPU interlock, no register changes\n";
         break;
+    }
     case psprecomp::OpcodeKind::VmidT: {
         const std::uint32_t size_code = ((d.word >> 7u) & 1u) | (((d.word >> 15u) & 1u) << 1u);
         const std::uint32_t side = size_code + 1u;

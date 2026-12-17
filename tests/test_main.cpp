@@ -845,8 +845,26 @@ static std::vector<std::uint8_t> make_relocation_test_prx() {
     return bytes;
 }
 
+// VFPU control registers: hardware reset values, and what mtvc may change.
+static void test_vfpu_control_registers() {
+    psprecomp::AllegrexContext ctx{};
+    require(ctx.vfpu_ctrl[0] == 0xE4u && ctx.vfpu_ctrl[1] == 0xE4u && ctx.vfpu_ctrl[2] == 0u,
+            "VFPU prefixes must start as pass-through");
+    require(ctx.vfpu_ctrl[7] == 0x7772CEABu && ctx.vfpu_ctrl[8] == 0x3F800001u, "VFPU REV/RCX reset values");
+    ctx.set_vfpu_scalar_bits(128u + 2u, 0xFFFFFFFFu);  // mtvc $130 (D prefix): 12 bits
+    require(ctx.vfpu_scalar_bits(128u + 2u) == 0xFFFu, "mtvc must mask the D prefix");
+    ctx.set_vfpu_scalar_bits(128u + 7u, 0u);  // REV is read-only
+    require(ctx.vfpu_scalar_bits(128u + 7u) == 0x7772CEABu, "mtvc must not change REV");
+    ctx.set_vfpu_scalar_bits(128u + 11u, 0x12345678u);  // RCX3: low 20 bits, top bits forced
+    require(ctx.vfpu_scalar_bits(128u + 11u) == 0x3F845678u, "mtvc must keep the RCX fixed bits");
+    ctx.set_vfpu_scalar_bits(0u, 0x40490FDBu);  // mtv S000 still reaches the data register
+    require(ctx.vfpu_scalar_bits(0u) == 0x40490FDBu && ctx.vfpu_ctrl[0] == 0xE4u,
+            "mtv to S000 must not touch the S prefix");
+}
+
 int main() {
     try {
+        test_vfpu_control_registers();
         test_import_return_context_guard();
         test_chained_call_context_guard();
         test_nested_direct_chain_context_guard();

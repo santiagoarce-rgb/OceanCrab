@@ -52,7 +52,31 @@ struct alignas(16) AllegrexContext {
     // VFPU is represented as 128 scalar lanes for now. The physical PSP
     // register views overlap; the final lowering layer will provide S/V/M views.
     std::array<float, 128> vfpu{};
-    std::array<std::uint32_t, 16> vfpu_ctrl{};
+    // VFPU control registers (mfvc/mtvc $128-$143): 0-2 the S/T/D prefixes, 3 the
+    // vcmp condition codes, 4 INF4, 5-6 reserved, 7 REV, 8-15 the random number
+    // generator state. They start at the hardware's reset values (as PPSSPP's
+    // MIPSState::InitRegisters): with zero, the S/T prefixes would mean "every lane
+    // reads lane x", so a thread's first prefixed VFPU instruction would broadcast.
+    static constexpr std::array<std::uint32_t, 16> kVfpuCtrlReset{
+        0xE4u, 0xE4u, 0u, 0x3Fu, 0u, 0u, 0u, 0x7772CEABu,
+        0x3F800001u, 0x3F800002u, 0x3F800004u, 0x3F800008u,
+        0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u};
+    std::array<std::uint32_t, 16> vfpu_ctrl = kVfpuCtrlReset;
+
+    // mtvc: the bits of each control register a program can change, and the bits
+    // that always read as one (PPSSPP GetVFPUCtrlMask / GetVFPUCtrlSetBits).
+    // Reserved and REV (5-7) are read-only.
+    static constexpr std::uint32_t vfpu_ctrl_write(std::uint32_t index, std::uint32_t old_value,
+                                                   std::uint32_t value) noexcept {
+        switch (index) {
+        case 0u: case 1u: return value & 0x000FFFFFu;
+        case 2u: return value & 0x00000FFFu;
+        case 3u: return value & 0x0000003Fu;
+        case 4u: return value;
+        case 5u: case 6u: case 7u: return old_value;
+        default: return (value & 0x000FFFFFu) | 0x3F800000u;  // 8-15: random number state
+        }
+    }
 
 
     [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE std::uint32_t fpr_bits(std::uint32_t index) const noexcept {
@@ -159,7 +183,8 @@ struct alignas(16) AllegrexContext {
         if (scalar_register < 128u) {
             vfpu[vfpu_scalar_index(scalar_register)] = std::bit_cast<float>(value);
         } else if (scalar_register < 144u) {
-            vfpu_ctrl[scalar_register - 128u] = value;
+            const std::uint32_t index = scalar_register - 128u;
+            vfpu_ctrl[index] = vfpu_ctrl_write(index, vfpu_ctrl[index], value);
         }
     }
 
@@ -183,7 +208,8 @@ struct alignas(16) AllegrexContext {
             constexpr std::size_t index = vfpu_scalar_index(ScalarRegister);
             vfpu[index] = std::bit_cast<float>(value);
         } else {
-            vfpu_ctrl[ScalarRegister - 128u] = value;
+            constexpr std::uint32_t index = ScalarRegister - 128u;
+            vfpu_ctrl[index] = vfpu_ctrl_write(index, vfpu_ctrl[index], value);
         }
     }
 

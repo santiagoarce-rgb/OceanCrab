@@ -1686,3 +1686,11 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
      (todo compila con `-ffp-contract=off`).
 - `PSPRECOMP_COUNT_PC` no imprimía nada: nadie llamaba a `report_counted_pcs()` (ahora `main.cpp` al terminar) y con
   encadenado (`invoke_chained_direct`) no cuenta: usar `PSPRECOMP_NO_CHAIN=1`.
+- **Arreglado (con visto bueno del usuario)**: el codegen emite `d.word & 0xFF` para `Mfv`/`Mtv` (bit 7 = registro de
+  control); `mfv $zero` y los registros > `$143` no generan nada (como PPSSPP). El camino optimizado (`vfpu_scalar_bits_ct`)
+  ya generaba `<8u>` donde debía ser `<136u>`: ahora sale bien. `AllegrexContext::vfpu_ctrl` arranca con los valores de
+  reset del hardware (prefijos `0xE4`, CC `0x3F`, REV `0x7772CEAB`, RCX `0x3F80000x`): antes eran 0, y un prefijo S/T 0
+  significa "todas las lanes leen x". `mtvc` respeta qué bits se pueden escribir (`vfpu_ctrl_write`, REV y reservados de
+  solo lectura). Test `test_vfpu_control_registers`. Corpus regenerado: solo cambian las 85 líneas de `mfv/mtv` (7 unidades).
+  Cuadro 3000 del hub idéntico byte a byte a antes; `hasta_nivel9.bin` corre completo.
+
