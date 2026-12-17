@@ -275,6 +275,17 @@ Barra: Ocean Crab | Settings (Audio, Controls, Graphics) | Game | Cheats | Chara
 - **Pruebas headless sin ventana: `SDL_VIDEODRIVER=offscreen`** (si no, se abre una ventana real en el
   escritorio del usuario).
 - `PSPRECOMP_GAME_SPEED=<porcentaje>`, `PSPRECOMP_PAUSE_TEST=1` (pausa en el VBlank 100, avanza 5, sigue).
+- `PSPRECOMP_TURBO=<primero>-<último>` mantiene Tab (turbo) en esos cuadros: con Tab el juego solo dibuja un cuadro cada
+  16 ms de reloj real (`turbo_skip_next_frame`, `ge_draw_advance` salta los draws), ~3×.
+- `PSPRECOMP_SETTING_AT=<cuadro>:<Sección>.<Clave>=<valor>[,...]` cambia ajustes a mitad de la corrida
+  (`apply_spongebob_setting`, sin guardar). Los gráficos se aplican en vivo: `ge_gpu_backend_apply_live_settings()` rehace
+  targets, readback y (si cambia el MSAA) render pass y pipelines entre cuadros.
+- Reiniciar (F1 › Game › Restart, `game_control().restart`): el VBlank para la corrida y `main.cpp` vuelve a lanzar el
+  programa, como el co-op; no en línea. `PSPRECOMP_RESTART_AT=<cuadro>` lo prueba (se borra al usarse).
+- Dispositivos (F1 › Settings › Controls › Devices, `[Controls] Player1Device/Player2Device = auto|keyboard|controller1-4`):
+  `pad_for_player`/`keyboard_is_player2` en `display_window_sdl.cpp`; hasta 4 controles abiertos.
+- Ultrawide: solo en el renderer (`widen_for_ultrawide`). El juego recorta el escenario a ~1.4× su vista 16:9, así que el menú
+  ofrece hasta 21:9; agrandar el aspecto del viewport (`+0x2C`, slot 9 `0x0899A498`) recortaba arriba y abajo.
 
 **Co-op** (`host/spongebob_coop.cpp`, NOTES 2026-12-10 (6)): un solo mundo, jugador 2 = segundo `CSpongeBobEnt`
 (`spongebob_puppet.cpp` + `spongebob_shared_world.cpp`). `PSPRECOMP_COOP=local[@<frame>] | host[:port] | join:<addr|código>[:port]` o

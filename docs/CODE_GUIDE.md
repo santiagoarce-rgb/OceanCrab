@@ -161,7 +161,16 @@ game calls sceDisplayWaitVblank  ──►  our wait_vblank hook:
 
 Buttons are read the same way: when the game calls `sceCtrlReadBuffer*`, our HLE
 asks the window (`display_window_sdl.cpp`) for the keyboard and gamepad state,
-turns it into PSP buttons, and writes them where the game expects them.
+turns it into PSP buttons, and writes them where the game expects them. Which
+player gets the keyboard and which gamepad is decided by `pad_for_player` and
+`keyboard_is_player2` there (F1 › Settings › Controls › Devices).
+
+Settings change while the game runs: the menu writes the new value into the
+configuration, and right after each frame is shown `spongebob_profile_tick`
+calls `ge_gpu_backend_apply_live_settings()`, which rebuilds the Vulkan render
+targets when the resolution, screen shape or antialiasing changed. To restart
+the whole game (F1 › Game › Restart) the VBlank hook stops the run and
+`main.cpp` launches the program again.
 
 ---
 

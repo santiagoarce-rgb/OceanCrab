@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.80.1
+
+Online co-op and the mini games need this same version on every computer.
+
+### Added
+- *Restart* (F1 › Game › Restart, or Ocean Crab › Restart game): starts the game over from the boot, after asking (anything since your last save is lost). Not in online co-op.
+- *Devices* (F1 › Settings › Controls › Devices, `[Controls] Player1Device`, `Player2Device`): pick what each player plays with: automatic (as before), the keyboard and mouse, or controller 1 to 4 (numbered in the order they were plugged in, with their names). Player 2 can take the keyboard in local co-op; player 1 then plays with a controller. Up to four controllers are kept open (was two).
+
+### Changed
+- Every graphics setting now applies right away: internal resolution, antialiasing (MSAA) and the screen shape no longer need a restart.
+- *Screen shape* offers 16:9 and 21:9. The game leaves out scenery a little past its own view, so 32:9 showed empty strips at the sides; `[Widescreen] AspectRatio` in the `.ini` still takes any shape.
+
+### Fixed
+- Turbo (hold Tab) barely sped the game up (about 1.1×): drawing every frame was the limit. It now draws a frame only every 16 ms of real time while held and runs about three times as fast.
+- Ultrawide (21:9) stretched SpongeBob and the HUD sideways instead of showing more to the sides.
+
 ## 0.80.0
 
 Online co-op and the mini games need this same version on every computer.

@@ -1640,3 +1640,24 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
   `spongebob_cheats.cpp`; lo que comparten está en `spongebob_profile_internal.hpp`. `PSPRECOMP_CHEAT_TEST` da lo mismo.
 - Cada header de `host/` empieza con un comentario de para qué sirve; se borró `ge_present_shader.hpp` (HLSL de DX12 sin uso).
 - Publicada la 0.80.0 (tag `v0.80.0`; CI, AppImage y Windows en verde).
+
+## 2026-12-17 (4) — 0.80.1: turbo, ajustes en vivo, ultrawide, reiniciar y dispositivos (pedido del usuario)
+
+- **Turbo (Tab)**: medía ~1.09× porque cada cuadro se dibujaba (15 ms: juego 5, GE 4, presentar 5.5). Ahora con Tab solo se
+  dibuja un cuadro cada 16 ms de reloj real: en los demás, `kGeCommandPrimitive` solo avanza los punteros de vértices/índices
+  (`ge_draw_advance`) y `present_display_frame` cierra el cuadro sin presentar. ~3× con la máquina cargada. Determinismo
+  verificado (hasta_nivel9 con y sin `PSPRECOMP_TURBO=3000-6000`: mismas posiciones).
+- **Ajustes en vivo**: `ge_gpu_backend_apply_live_settings()` (tras cada presentación) compara resolución/forma/MSAA con lo que
+  corre el backend; si cambió: `vkDeviceWaitIdle`, borra targets, split, efectos de profundidad, recrea el readback y, con MSAA,
+  render pass + pipelines (`choose_samples`, `create_target_pass` extraídos de `create_backend`). Probado con
+  `PSPRECOMP_SETTING_AT` (1920x1088 8x → 480x272 → 960x544 4x → 21:9 → 16:9) sin fallos.
+- **Ultrawide**: la 0.80.0 estiraba el 3D y el HUD (la captura de un monitor 32:9 simulado con gamescope lo mostró).
+  `widen_for_ultrawide` divide la columna x de la proyección por el estiramiento (perspectiva) y deja el HUD en el 16:9 del
+  centro (ortográfico que no ocupa toda la pantalla). El juego recorta el escenario con su propio frustum: a 32:9 quedaban
+  franjas grises a los lados (a 21:9 no). Probé enganchar `CWViewport::SetPerspective` (vtable `0x08A7B610` slot 9 =
+  `0x0899A498`, guarda fov/near/far y aspecto = ancho/alto de los píxeles en `+0x2C`, OR 0x20 en `+0x44`) multiplicando el
+  aspecto: el juego lo usó (proyecciones a 3.53) pero empezó a recortar arriba y abajo; sus planos de recorte salen de FOV y
+  aspecto de otra forma. Descartado: el menú ya no ofrece 32:9. No hay `jal` directos a `0x0899A498`.
+- **Reiniciar**: `game_control().restart` → `rt.stop("starting over")` en el VBlank → `main.cpp` reejecuta (como el co-op).
+- **Dispositivos**: `[Controls] Player1Device/Player2Device`; `g_pads` pasó de 2 a 4. Teclado al jugador 2 = el bloque del
+  teclado escribe en `g_keyboard_player2` y `display_window_input_player2` lo devuelve. Sin probar con controles reales.
