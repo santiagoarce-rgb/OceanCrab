@@ -13,6 +13,7 @@
 #include "game/spongebob_enemy.hpp"
 #include "spongebob_cheats.hpp"
 #include "spongebob_difficulty.hpp"
+#include "spongebob_speedrun.hpp"
 #include "spongebob_game_control.hpp"
 #include "spongebob_world.hpp"
 #include "spongebob_stats.hpp"
@@ -2645,6 +2646,7 @@ void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) 
     }
 
     difficulty_tick(mem, entity, progress, online);
+    speedrun_tick(mem);
 
     // The whole game: lives, enemies, the camera, one player to the other.
     const bool infinite_lives = ((sent[0].flags | sent[1].flags) & kCheatInfiniteLives) != 0u;

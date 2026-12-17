@@ -21,6 +21,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_accessibility.cpp
     host/spongebob_subtitles.cpp
     host/spongebob_difficulty.cpp
+    host/spongebob_speedrun.cpp
     host/spongebob_user_shader.cpp
     host/spongebob_photo.cpp
     host/spongebob_runtime_log.cpp

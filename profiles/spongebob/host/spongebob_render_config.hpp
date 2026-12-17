@@ -215,6 +215,13 @@ struct DifficultyConfiguration {
     bool keep_lives{false};
 };
 
+// [Speedrun] (F1 > Game > Speedrun, spongebob_speedrun.hpp).
+struct SpeedrunConfiguration {
+    bool timer{false};
+    bool splits{true};
+    std::string livesplit;  // LiveSplit Server "host:port", "" = off
+};
+
 struct DiscordConfiguration {
     bool rich_presence{true};  // spongebob_discord.hpp
 };
@@ -233,6 +240,7 @@ struct SpongebobConfiguration {
     PostProcessConfiguration post{};
     AccessibilityConfiguration accessibility{};
     DifficultyConfiguration difficulty{};
+    SpeedrunConfiguration speedrun{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};
