@@ -8,7 +8,10 @@
     "region": "USA",
     "revision": "1.00",
     "serial": "ULUS-10478",
-    "sha1": "a0948ee2e609a110f0eaaa8f9091cc430b5ed3ba"
+    "sha1": "a0948ee2e609a110f0eaaa8f9091cc430b5ed3ba",
+    "files": [
+      {"name": "PSP_GAME/SYSDIR/EBOOT.BIN (decrypted)", "sha1": "f485fffa1bbf51766cfbaa30ed2e4ec4013aaefd"}
+    ]
   },
   "project": "Ocean Crab",
   "status": "playable",
@@ -28,5 +31,5 @@
     "Testing on Windows and different GPUs"
   ],
   "tags": ["co-op", "online co-op", "split-screen", "vulkan", "preservation"],
-  "notes": "Completable start to finish. The launcher compiles the game once from your own disc image (sha1 above) plus its decrypted EBOOT. Adds local and online co-op, a right-stick camera and a settings menu, makes three levels cut from the game playable, and its launcher is a museum of the disc: models with their animations, levels, sounds, textures, text in four languages, unused content and an extractor. Also subtitles from your own files, colorblind and high-contrast filters, difficulty options, a speedrun timer with LiveSplit, achievements, gamepad remapping with rumble and gyro, ultrawide and texture packs."
+  "notes": "Completable start to finish. The launcher compiles the game once from your own disc image plus its decrypted EBOOT.BIN (both SHA-1s above). Adds local and online co-op, a right-stick camera and a settings menu, makes three levels cut from the game playable, and its launcher is a museum of the disc: models with their animations, levels, sounds, textures, text in four languages, unused content and an extractor. Also subtitles from your own files, colorblind and high-contrast filters, difficulty options, a speedrun timer with LiveSplit, achievements, gamepad remapping with rumble and gyro, ultrawide and texture packs."
 }
