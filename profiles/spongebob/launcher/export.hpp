@@ -2,7 +2,8 @@
 // The model viewer's export: a model or a whole level as one glTF 2.0 binary
 // (.glb) that Blender opens (File > Import > glTF 2.0): the mesh as triangles,
 // one material per texture (PNG inside the file, its alpha kept), and the
-// vertex colours. Skinned models are exported in their bind pose, without bones.
+// vertex colours. Skinned models take their skeleton (the bones as nodes, the
+// four heaviest weights per vertex) and every animation of theirs on the disc.
 
 #include "models.hpp"
 

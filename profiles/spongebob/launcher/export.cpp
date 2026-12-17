@@ -168,6 +168,39 @@ std::string export_glb(const Model &model, const std::string &name, unsigned hid
     for (const std::uint32_t i : kept) append(&v[i].colour, 4u);
     const int colour = add_accessor(add_view(offset, bin.size() - offset, 34962), 5121, kept.size(), "VEC4", ",\"normalized\":true");
 
+    // Skinned with a skeleton: each vertex's four heaviest bones, then the bones
+    // as nodes and every animation.
+    const bool rigged = model.skeleton && !model.skeleton->bones.empty() && model.skin.size() == v.size();
+    int joints = -1, weights = -1;
+    if (rigged) {
+        const std::size_t bone_count = model.skeleton->bones.size();
+        offset = bin.size();
+        std::vector<std::array<float, 4>> weight_list;
+        for (const std::uint32_t i : kept) {
+            const Model::Skin &skin = model.skin[i];
+            int order[5] = {0, 1, 2, 3, 4};
+            std::sort(order, order + 5, [&](int a, int b) { return skin.weights[a] > skin.weights[b]; });
+            std::uint16_t bone[4]{};
+            std::array<float, 4> weight{};
+            float total = 0.f;
+            for (int j = 0; j < 4; ++j) {
+                const int k = order[j];
+                if (skin.weights[k] == 0u || skin.bones[k] >= bone_count) continue;
+                bone[j] = skin.bones[k];
+                weight[j] = skin.weights[k];
+                total += weight[j];
+            }
+            if (total <= 0.f) weight = {1.f, 0.f, 0.f, 0.f}, total = 1.f;
+            for (float &w : weight) w /= total;
+            append(bone, sizeof bone);
+            weight_list.push_back(weight);
+        }
+        joints = add_accessor(add_view(offset, bin.size() - offset, 34962), 5123, kept.size(), "VEC4", "");
+        offset = bin.size();
+        for (const auto &weight : weight_list) append(weight.data(), sizeof(float) * 4u);
+        weights = add_accessor(add_view(offset, bin.size() - offset, 34962), 5126, kept.size(), "VEC4", "");
+    }
+
     // Textures: a PNG each; how its alpha is used.
     std::string images, textures, materials, primitives;
     std::map<int, int> material_of;
@@ -216,15 +249,112 @@ std::string export_glb(const Model &model, const std::string &name, unsigned hid
         const int indices = add_accessor(add_view(at, bin.size() - at, 34963), 5125, list.size(), "SCALAR", "");
         if (!primitives.empty()) primitives += ",";
         primitives += "{\"attributes\":{\"POSITION\":" + std::to_string(position) + ",\"TEXCOORD_0\":" + std::to_string(uv) +
-                      ",\"COLOR_0\":" + std::to_string(colour) + "},\"indices\":" + std::to_string(indices) +
+                      ",\"COLOR_0\":" + std::to_string(colour) +
+                      (rigged ? ",\"JOINTS_0\":" + std::to_string(joints) + ",\"WEIGHTS_0\":" + std::to_string(weights) : std::string()) +
+                      "},\"indices\":" + std::to_string(indices) +
                       ",\"material\":" + std::to_string(material_count++) + "}";
     }
     align();
 
+    // The bones: node 1 + i, placed relative to their parents; the bind pose has no rotations.
+    std::string nodes = "{\"name\":" + json_string(name) + ",\"mesh\":0" + (rigged ? ",\"skin\":0" : "") + "}";
+    std::string scene_nodes = "0", skins, animations;
+    if (rigged) {
+        const Skeleton &skeleton = *model.skeleton;
+        const std::size_t count = skeleton.bones.size();
+        std::vector<std::vector<std::size_t>> children(count);
+        std::string joint_list;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (skeleton.bones[i].parent >= 0) children[skeleton.bones[i].parent].push_back(i);
+            else scene_nodes += "," + std::to_string(1u + i);
+            joint_list += (i != 0u ? "," : "") + std::to_string(1u + i);
+        }
+        offset = bin.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const Bone &bone = skeleton.bones[i];
+            const float *p = bone.position;
+            const float matrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1};  // columns first
+            append(matrix, sizeof matrix);
+            float local[3];
+            for (int a = 0; a < 3; ++a) local[a] = p[a] - (bone.parent >= 0 ? skeleton.bones[bone.parent].position[a] : 0.f);
+            nodes += ",{\"name\":" + json_string(bone.name.empty() ? "bone " + std::to_string(i) : bone.name) +
+                     ",\"translation\":[" + number(local[0]) + "," + number(local[1]) + "," + number(local[2]) + "]";
+            if (!children[i].empty()) {
+                nodes += ",\"children\":[";
+                for (std::size_t c = 0; c < children[i].size(); ++c) nodes += (c != 0u ? "," : "") + std::to_string(1u + children[i][c]);
+                nodes += "]";
+            }
+            nodes += "}";
+        }
+        const int inverse = add_accessor(add_view(offset, bin.size() - offset, 0), 5126, count, "MAT4", "");
+        skins = "\"skins\":[{\"name\":\"skeleton\",\"inverseBindMatrices\":" + std::to_string(inverse) + ",\"joints\":[" +
+                joint_list + "]}],";
+        // Every animation: its keys as they are on the disc, blended linearly.
+        for (const Animation &animation : model.animations) {
+            std::map<std::uint32_t, int> times;  // key count -> accessor
+            std::string channels, samplers;
+            int sampler_count = 0;
+            const auto time_accessor = [&](std::uint32_t keys) {
+                if (const auto known = times.find(keys); known != times.end()) return known->second;
+                const std::size_t at = bin.size();
+                for (std::uint32_t k = 0; k < keys; ++k) {
+                    const float t = static_cast<float>(k) / animation.rate;
+                    append(&t, 4u);
+                }
+                const float last = static_cast<float>(keys - 1u) / animation.rate;
+                return times[keys] = add_accessor(add_view(at, bin.size() - at, 0), 5126, keys, "SCALAR",
+                                                  ",\"min\":[0],\"max\":[" + number(last) + "]");
+            };
+            const auto channel = [&](std::size_t bone, const char *path, std::uint32_t keys, int components, auto &&value) {
+                const int input = time_accessor(keys);
+                const std::size_t at = bin.size();
+                for (std::uint32_t k = 0; k < keys; ++k) {
+                    float out[4];
+                    value(k, out);
+                    append(out, sizeof(float) * components);
+                }
+                const int output = add_accessor(add_view(at, bin.size() - at, 0), 5126, keys, components == 4 ? "VEC4" : "VEC3", "");
+                if (!samplers.empty()) samplers += ",", channels += ",";
+                samplers += "{\"input\":" + std::to_string(input) + ",\"output\":" + std::to_string(output) +
+                            ",\"interpolation\":\"LINEAR\"}";
+                channels += "{\"sampler\":" + std::to_string(sampler_count++) + ",\"target\":{\"node\":" +
+                            std::to_string(1u + bone) + ",\"path\":\"" + path + "\"}}";
+            };
+            for (std::size_t b = 0; b < count && b < animation.tracks.size(); ++b) {
+                const Animation::Track &track = animation.tracks[b];
+                float previous[4] = {0.f, 0.f, 0.f, 1.f};
+                if (!track.rotation.empty())
+                    channel(b, "rotation", static_cast<std::uint32_t>(track.rotation.size()), 4, [&](std::uint32_t k, float *out) {
+                        float move[3], scale[3];
+                        bone_key(skeleton, animation, b, k, out, move, scale);
+                        float length = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+                        if (length <= 0.f) out[3] = length = 1.f;
+                        // Keep each key on the same side as the one before (the shorter way).
+                        const float side = out[0] * previous[0] + out[1] * previous[1] + out[2] * previous[2] + out[3] * previous[3];
+                        for (int c = 0; c < 4; ++c) out[c] = out[c] / length * (side < 0.f ? -1.f : 1.f), previous[c] = out[c];
+                    });
+                if (!track.move.empty())
+                    channel(b, "translation", static_cast<std::uint32_t>(track.move.size()), 3, [&](std::uint32_t k, float *out) {
+                        float rotation[4], scale[3];
+                        bone_key(skeleton, animation, b, k, rotation, out, scale);
+                    });
+                if (!track.scale.empty())
+                    channel(b, "scale", static_cast<std::uint32_t>(track.scale.size()), 3, [&](std::uint32_t k, float *out) {
+                        float rotation[4], move[3];
+                        bone_key(skeleton, animation, b, k, rotation, move, out);
+                    });
+            }
+            if (channels.empty()) continue;
+            if (!animations.empty()) animations += ",";
+            animations += "{\"name\":" + json_string(animation.name) + ",\"channels\":[" + channels + "],\"samplers\":[" + samplers + "]}";
+        }
+    }
+
     std::string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Ocean Crab model viewer\"},\"scene\":0,"
-                       "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":" + json_string(name) + ",\"mesh\":0}],"
+                       "\"scenes\":[{\"nodes\":[" + scene_nodes + "]}],\"nodes\":[" + nodes + "],"
                        "\"meshes\":[{\"name\":" + json_string(name) + ",\"primitives\":[" + primitives + "]}],"
-                       "\"materials\":[" + materials + "],";
+                       "\"materials\":[" + materials + "]," + skins +
+                       (animations.empty() ? std::string() : "\"animations\":[" + animations + "],");
     if (image_count > 0)
         json += "\"images\":[" + images + "],\"textures\":[" + textures + "],\"samplers\":[{\"magFilter\":9729,"
                 "\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}],";
