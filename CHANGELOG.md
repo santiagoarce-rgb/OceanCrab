@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.80.2
+
+Online co-op and the mini games need this same version on every computer.
+
+### Fixed
+- VFPU (the PSP's vector unit): the two instructions that read and write its control registers reached a data register instead, and those registers started at zero instead of the PSP's own start values. Found by checking each of the 744 VFPU instructions the game uses against PPSSPP; in this game the affected code never runs, so nothing visible changes, but the translation is now right for any game.
+- `PSPRECOMP_COUNT_PC` (how often a guest address runs) printed nothing; it now prints its counts when the game closes.
+
 ## 0.80.1
 
 Online co-op and the mini games need this same version on every computer.
