@@ -34,7 +34,10 @@ namespace {
 SDL_Window *g_window{};
 SDL_Renderer *g_renderer{};
 SDL_Texture *g_texture{};
-SDL_GameController *g_pads[2]{};  // in connection order
+// Gamepads in the order they were plugged in ("Controller 1" to "Controller 4" in
+// F1 > Settings > Controls > Devices); a pad unplugged leaves its place empty.
+SDL_GameController *g_pads[ControlsConfiguration::kMaxControllers]{};
+HostInputState g_keyboard_player2{};  // the keyboard, when player 2 has it
 std::thread::id g_window_thread{};
 bool g_closed{};
 bool g_focused{true};
@@ -114,12 +117,36 @@ void open_pad(int device_index) noexcept {
     }
 }
 
+// The device a player picked in F1 > Settings > Controls > Devices. Player 2's
+// counts only in local co-op.
+int chosen_device(int player) noexcept {
+    if (player == 2 && coop_status().role != CoopRole::Local) return ControlsConfiguration::kDeviceAuto;
+    return spongebob_render_configuration().controls.player_device[player == 1 ? 0 : 1];
+}
+
+// Whether player 2 plays with the keyboard (then player 1 has only a gamepad).
+bool keyboard_is_player2() noexcept {
+    return adhoc_seat() == 0 && chosen_device(2) == ControlsConfiguration::kDeviceKeyboard;
+}
+
 // Who plays with what. Alone, player 1 has the first gamepad (and always the
 // keyboard). In local co-op player 2 gets the second gamepad or, when there is
 // only one, that one, leaving the keyboard to player 1. SwapPads exchanges two.
+// A device picked in Devices wins over that; "Auto" players share out the rest.
 SDL_GameController *pad_for_player(int player) noexcept {
-    SDL_GameController *first = g_pads[0] != nullptr ? g_pads[0] : g_pads[1];
-    SDL_GameController *second = g_pads[0] != nullptr ? g_pads[1] : nullptr;
+    const int own = adhoc_seat() == 0 ? chosen_device(player) : ControlsConfiguration::kDeviceAuto;
+    if (own == ControlsConfiguration::kDeviceKeyboard) return nullptr;
+    if (own > 0) return g_pads[own - 1];
+    // The pads left for "Auto": all but the one the other player picked.
+    const int other = adhoc_seat() == 0 ? chosen_device(player == 1 ? 2 : 1) : ControlsConfiguration::kDeviceAuto;
+    SDL_GameController *free_pads[ControlsConfiguration::kMaxControllers]{};
+    int free_count = 0;
+    for (int i = 0; i < ControlsConfiguration::kMaxControllers; ++i)
+        if (g_pads[i] != nullptr && i + 1 != other) free_pads[free_count++] = g_pads[i];
+    SDL_GameController *first = free_pads[0];
+    SDL_GameController *second = free_pads[1];
+    if (other > 0 || other == ControlsConfiguration::kDeviceKeyboard)
+        return first;  // the other player's device is settled: this one takes the first pad left
     if (const int seat = adhoc_seat(); seat != 0) {  // local mini games: a window per player
         if (player != 1) return nullptr;
         if (second == nullptr) return seat == 2 ? first : nullptr;  // one controller: player 1 has the keyboard
@@ -594,20 +621,24 @@ HostInputState display_window_input() {
         SDL_SetRelativeMouseMode(capture ? SDL_TRUE : SDL_FALSE);
     const bool driving = spongebob_player_in_vehicle();
     const ControlsConfiguration &controls = spongebob_render_configuration().controls;
+    // The keyboard and mouse go to player 1, or to player 2 when Devices says so.
+    const bool to_player2 = keyboard_is_player2();
+    HostInputState keyboard_player2{};
+    HostInputState &keys = to_player2 ? keyboard_player2 : input;
     if (focused) {
         // Keyboard bindings (Settings > Controls, [Keyboard] in the .ini).
         for (std::size_t i = 0u; i < kKeyActionCount; ++i) {
             const auto action = static_cast<KeyAction>(i);
             if (key_action_info(action).psp_button != 0u && key_action_down(action))
-                input.buttons |= key_action_info(action).psp_button;
+                keys.buttons |= key_action_info(action).psp_button;
         }
         const std::uint32_t mouse = SDL_GetMouseState(nullptr, nullptr);
-        if ((mouse & SDL_BUTTON_LMASK) != 0) input.buttons |= kPspCircle;
-        if ((mouse & SDL_BUTTON_RMASK) != 0) input.buttons |= kPspRTrigger;
-        if ((mouse & SDL_BUTTON_MMASK) != 0) input.buttons |= kPspLTrigger;
+        if ((mouse & SDL_BUTTON_LMASK) != 0) keys.buttons |= kPspCircle;
+        if ((mouse & SDL_BUTTON_RMASK) != 0) keys.buttons |= kPspRTrigger;
+        if ((mouse & SDL_BUTTON_MMASK) != 0) keys.buttons |= kPspLTrigger;
         if (driving) {
-            input.buttons &= ~(kPspCross | kPspRTrigger);
-            if (key_action_down(KeyAction::Cross)) input.buttons |= kPspRTrigger;
+            keys.buttons &= ~(kPspCross | kPspRTrigger);
+            if (key_action_down(KeyAction::Cross)) keys.buttons |= kPspRTrigger;
         }
         int move_x = 0;
         int move_y = 0;
@@ -620,23 +651,24 @@ HostInputState display_window_input() {
             if (key_action_down(KeyAction::DpadUp)) move_y -= 1;
             if (key_action_down(KeyAction::DpadDown)) move_y += 1;
         }
-        input.accelerate = key_action_down(KeyAction::MoveUp);
-        input.brake = key_action_down(KeyAction::MoveDown);
+        keys.accelerate = key_action_down(KeyAction::MoveUp);
+        keys.brake = key_action_down(KeyAction::MoveDown);
         const int reach = key_action_down(KeyAction::Walk) ? 60 : 127;
-        input.analog_x = static_cast<std::uint8_t>(std::clamp(128 + move_x * reach, 0, 255));
-        input.analog_y = static_cast<std::uint8_t>(std::clamp(128 + move_y * reach, 0, 255));
+        keys.analog_x = static_cast<std::uint8_t>(std::clamp(128 + move_x * reach, 0, 255));
+        keys.analog_y = static_cast<std::uint8_t>(std::clamp(128 + move_y * reach, 0, 255));
         const int sensitivity = static_cast<int>(controls.mouse_sensitivity);
         const auto camera_response = [sensitivity](std::int32_t delta) {
             const double scaled = std::abs(delta) * (sensitivity / 12.0);
             const double magnitude = 127.0 * scaled / (scaled + 12.0);
             return static_cast<int>(std::lround(delta < 0 ? -magnitude : magnitude));
         };
-        input.camera_x = camera_response(mouse_dx);
-        input.camera_y = camera_response(-mouse_dy);
-        if (capture) spongebob_add_mouse_camera_delta(mouse_dx, mouse_dy);
-        if (controls.invert_camera_y) input.camera_y = -input.camera_y;
+        keys.camera_x = camera_response(mouse_dx);
+        keys.camera_y = camera_response(-mouse_dy);
+        if (capture && !to_player2) spongebob_add_mouse_camera_delta(mouse_dx, mouse_dy);
+        if (controls.invert_camera_y) keys.camera_y = -keys.camera_y;
     }
 
+    g_keyboard_player2 = keyboard_player2;
     static int wheel_hold = 0;
     static std::uint32_t wheel_button = 0u;
     if (focused && wheel != 0) {
@@ -688,8 +720,10 @@ HostInputState display_window_input() {
 HostInputState display_window_input_player2() {
     std::lock_guard<std::mutex> guard(g_sdl_mutex);
     HostInputState input{};
+    if (menu_open() || photo_mode_active() || g_window == nullptr || !g_focused) return input;
+    if (keyboard_is_player2()) return g_keyboard_player2;  // filled by display_window_input()
     SDL_GameController *const pad = pad_for_player(2);
-    if (pad == nullptr || menu_open() || photo_mode_active() || g_window == nullptr || !g_focused) return input;
+    if (pad == nullptr) return input;
     input.buttons = pad_buttons(pad);
     input.analog_x = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), false);
     input.analog_y = stick_to_psp(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY), false);
@@ -726,7 +760,7 @@ int display_window_held_pad_button() {
 }
 
 bool display_window_pad_has_gyro() {
-    SDL_GameController *pad = g_pads[0] != nullptr ? g_pads[0] : g_pads[1];
+    SDL_GameController *pad = pad_for_player(1);
     return pad != nullptr && SDL_GameControllerHasSensor(pad, SDL_SENSOR_GYRO) == SDL_TRUE;
 }
 
@@ -734,6 +768,13 @@ int display_window_gamepad_count() {
     // No lock: the F1 menu asks while it is being drawn, with g_sdl_mutex held.
     return static_cast<int>(std::count_if(std::begin(g_pads), std::end(g_pads),
                                           [](const SDL_GameController *pad) { return pad != nullptr; }));
+}
+
+std::string display_window_controller_name(int index) {
+    // No lock, like display_window_gamepad_count: asked while the menu is drawn.
+    if (index < 0 || index >= ControlsConfiguration::kMaxControllers || g_pads[index] == nullptr) return {};
+    const char *name = SDL_GameControllerName(g_pads[index]);
+    return name != nullptr && *name != '\0' ? name : "Gamepad";
 }
 
 }  // namespace spongebob

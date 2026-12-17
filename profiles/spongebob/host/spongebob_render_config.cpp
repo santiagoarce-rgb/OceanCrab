@@ -425,6 +425,18 @@ void apply_controls_key(SpongebobConfiguration &config, const std::string &key,
             warning(config, line, "Controls.CameraSmoothing must be between 0 and 100");
         return;
     }
+    if (key == "player1device" || key == "player2device") {
+        int &device = config.controls.player_device[key[6] == '1' ? 0 : 1];
+        const std::string name = lowercase_copy(trim_copy(value));
+        if (name == "auto") device = ControlsConfiguration::kDeviceAuto;
+        else if (name == "keyboard") device = ControlsConfiguration::kDeviceKeyboard;
+        else if (name.size() == 11u && name.rfind("controller", 0) == 0u && name[10] >= '1' &&
+                 name[10] <= '0' + ControlsConfiguration::kMaxControllers)
+            device = name[10] - '0';
+        else
+            warning(config, line, "Controls.Player1Device/Player2Device expects auto, keyboard or controller1-4");
+        return;
+    }
     if (key == "invertcameray") {
         if (!parse_bool(value, config.controls.invert_camera_y))
             warning(config, line, "Controls.InvertCameraY expects true/false");

@@ -320,12 +320,60 @@ void audio_menu() {
         ImGui::TextDisabled("Playing: %s", level_music_title(playing).c_str());
 }
 
+// Settings > Controls > Devices: what each player plays with ([Controls] Player1Device,
+// Player2Device). Controllers are numbered in the order they were plugged in.
+void devices_section(ControlsConfiguration &controls) {
+    ImGui::SeparatorText("Devices");
+    const auto device_label = [](int device) -> std::string {
+        if (device == ControlsConfiguration::kDeviceAuto) return "Automatic";
+        if (device == ControlsConfiguration::kDeviceKeyboard) return "Keyboard and mouse";
+        const std::string name = display_window_controller_name(device - 1);
+        return "Controller " + std::to_string(device) + (name.empty() ? "  (not connected)" : "  (" + name + ")");
+    };
+    const auto device_key = [](int device) -> std::string {
+        if (device == ControlsConfiguration::kDeviceAuto) return "auto";
+        if (device == ControlsConfiguration::kDeviceKeyboard) return "keyboard";
+        return "controller" + std::to_string(device);
+    };
+    for (int player = 0; player < 2; ++player) {
+        int &device = controls.player_device[player];
+        const char *label = player == 0 ? "Player 1" : "Player 2 (local co-op)";
+        ImGui::SetNextItemWidth(320.0f);
+        if (ImGui::BeginCombo(label, device_label(device).c_str())) {
+            for (int option = ControlsConfiguration::kDeviceAuto; option <= ControlsConfiguration::kMaxControllers; ++option) {
+                // Player 1 always has the keyboard unless player 2 takes it.
+                if (player == 0 && option == ControlsConfiguration::kDeviceKeyboard) {
+                    if (ImGui::Selectable("Keyboard and mouse only", device == option)) {
+                        device = option;
+                        save_spongebob_setting("Controls", "Player1Device", "keyboard");
+                    }
+                    continue;
+                }
+                if (ImGui::Selectable(device_label(option).c_str(), device == option)) {
+                    device = option;
+                    save_spongebob_setting("Controls", player == 0 ? "Player1Device" : "Player2Device",
+                                           device_key(option));
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+    if (controls.player_device[0] > 0 && controls.player_device[0] == controls.player_device[1])
+        ImGui::TextColored(ImVec4(1.f, 0.7f, 0.3f, 1.f), "Both players have the same controller.");
+    if (controls.player_device[1] == ControlsConfiguration::kDeviceKeyboard &&
+        controls.player_device[0] == ControlsConfiguration::kDeviceKeyboard)
+        ImGui::TextColored(ImVec4(1.f, 0.7f, 0.3f, 1.f), "Player 2 has the keyboard: pick a controller for player 1.");
+    ImGui::TextDisabled("Automatic: player 1 has the keyboard and the first controller; in co-op player 2\n"
+                        "has the second one. With player 2 on the keyboard, player 1 plays with a controller.");
+}
+
 void controls_menu() {
     g_controls_drawn = true;
     ControlsConfiguration &controls = spongebob_render_configuration_mutable().controls;
     const auto save_bool = [](const char *key, bool value) {
         save_spongebob_setting("Controls", key, value ? "true" : "false");
     };
+    devices_section(controls);
     ImGui::SeparatorText("Camera");
     if (ImGui::Checkbox("Right stick / mouse turns the camera", &controls.camera_stick)) save_bool("CameraStick", controls.camera_stick);
     ImGui::BeginDisabled(!controls.camera_stick);

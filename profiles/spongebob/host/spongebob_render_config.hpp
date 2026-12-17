@@ -169,6 +169,12 @@ struct ControlsConfiguration {
     bool invert_camera_y{false};
     std::uint32_t ped_camera_up_limit_degrees{45u};
     bool modern_control_scheme{false};
+    // [Controls] Player1Device / Player2Device (F1 > Settings > Controls > Devices):
+    // kDeviceAuto, kDeviceKeyboard, or a controller (1-4, in the order they were plugged in).
+    static constexpr int kDeviceAuto = -1;
+    static constexpr int kDeviceKeyboard = 0;
+    static constexpr int kMaxControllers = 4;
+    int player_device[2]{kDeviceAuto, kDeviceAuto};
     // [Keyboard] action = key[, key]: raw entries, resolved to SDL scancodes by
     // spongebob_keymap.cpp (keys are lowercase action ids).
     std::vector<std::pair<std::string, std::string>> keyboard{};
