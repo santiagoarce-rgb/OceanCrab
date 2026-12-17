@@ -20,6 +20,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_post_process.cpp
     host/spongebob_accessibility.cpp
     host/spongebob_subtitles.cpp
+    host/spongebob_cheats.cpp
     host/spongebob_difficulty.cpp
     host/spongebob_speedrun.cpp
     host/spongebob_achievements.cpp
