@@ -33,6 +33,9 @@ struct DiscFile {
     bool gzip{};
 };
 [[nodiscard]] std::optional<std::string> read_disc_file(const DiscFile &file);
+// A package's entries (its table only), and the packages of a folder, sorted.
+[[nodiscard]] std::vector<DiscFile> package_table(const std::filesystem::path &pkg);
+[[nodiscard]] std::vector<std::filesystem::path> package_files(const std::filesystem::path &folder);
 
 // ---- Sounds
 
@@ -79,7 +82,7 @@ private:
 struct SpriteSheet {
     std::string name;  // "buttons.spx"
     std::string package;
-    std::vector<std::array<float, 4>> sprites;  // u0, v0, u1, v1 (v = 0: the .rtf's first row, the picture's bottom)
+    std::vector<std::array<float, 4>> sprites;  // u0, v0, u1, v1 (v = 0: the top of the upright picture)
 };
 
 struct TextureEntry {

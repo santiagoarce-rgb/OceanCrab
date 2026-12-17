@@ -2,6 +2,7 @@
 //   OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]
 
 #include "archive.hpp"
+#include "texts.hpp"
 #include "media.hpp"
 #include "models.hpp"
 #include "export.hpp"
@@ -152,10 +153,12 @@ ImFont *reading_font = nullptr;  // the History page
 void style(float scale, const fs::path &font) {
     ImGuiIO &io = ImGui::GetIO();
     if (fs::exists(font)) {
-        io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale));
+        // Latin-1 and the punctuation the game's text uses (… ™ “ ” – ’).
+        static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0x2122, 0x2122, 0};
+        io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(18.f * scale), nullptr, ranges);
         title_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(44.f * scale));
         step_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(24.f * scale));
-        reading_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(20.f * scale));
+        reading_font = io.Fonts->AddFontFromFileTTF(font.string().c_str(), std::floor(20.f * scale), nullptr, ranges);
     }
     ImGui::StyleColorsDark();
     ImGuiStyle &s = ImGui::GetStyle();
@@ -223,6 +226,23 @@ private:
     // "Save all": a job of its own; the note says where they went.
     template <typename Save> void save_all(std::size_t count, fs::path folder, Save save);
     void archive_note();
+    // The text browser (texts.hpp) and the museum page that leads to every page about the game.
+    void text_page();
+    void text_lines_tab();
+    void text_scripts_tab();
+    void rich_text(const std::string &text);
+    bool sprite_icon(const std::string &sheet, int index, SDL_Texture *&texture, ImVec2 &uv0, ImVec2 &uv1);
+    void museum_page();
+    std::unique_ptr<TextLibrary> texts_;
+    bool texts_open_{}, museum_open_{}, unused_open_{}, scans_open_{};
+    char text_filter_[96]{};
+    int text_file_{-1}, text_language_{}, text_script_{-1};
+    bool text_voiced_only_{}, text_strings_{}, text_scripts_tab_{}, text_tab_once_{};
+    std::string text_line_file_, text_line_key_;
+    char script_filter_[64]{};
+    std::string script_lines_of_;
+    std::vector<std::string> script_lines_;
+    std::string text_shot_script_;
     std::unique_ptr<SoundLibrary> sounds_;
     bool sounds_open_{};
     char sound_filter_[64]{};
@@ -711,7 +731,7 @@ void Window::media_frame() {
     if (mixer_ && mixer_->open()) {
         if (!music_.empty() && !mixer_->has_music()) mixer_->set_music(music_, music_plays());
         if (shuffle_ && !track_job_.valid() && mixer_->music_ended()) play_track(random_track());
-        mixer_->set_music_volume(music_on_ && movie_ == nullptr && !sounds_open_ ? 0.8f : 0.f);
+        mixer_->set_music_volume(music_on_ && movie_ == nullptr && !sounds_open_ && !sound_playing_ ? 0.8f : 0.f);
     }
     background_movie_frame();
 }
@@ -719,7 +739,7 @@ void Window::media_frame() {
 // The disc's cutscenes, one after another in a random order, silent and 1.25x
 // as fast, behind the main page (PIC1 shows until the first frame).
 void Window::background_movie_frame() {
-    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !models_open_ && !sounds_open_ && !textures_open_ &&
+    const bool wanted = movie_background_ && media_available() && movie_ == nullptr && !models_open_ && !sounds_open_ && !textures_open_ && !texts_open_ &&
                         !movies_.empty() && !movies_.front().movies.empty();
     if (!wanted) {
         stop_background_movie();
@@ -1701,13 +1721,437 @@ void Window::texture_page() {
         if (has_sheets && texture_sprites_)
             for (const SpriteSheet &sheet : entry->sheets)
                 for (const auto &uv : sheet.sprites)
-                    draw->AddRect({a.x + uv[0] * size.x, b.y - uv[3] * size.y}, {a.x + uv[2] * size.x, b.y - uv[1] * size.y},
+                    draw->AddRect({a.x + uv[0] * size.x, a.y + uv[1] * size.y}, {a.x + uv[2] * size.x, a.y + uv[3] * size.y},
                                   IM_COL32(255, 215, 100, 200));
         draw->PopClipRect();
     } else if (!texture_name_.empty()) {
         ImGui::TextDisabled("%s cannot be shown.", texture_name_.c_str());
     }
     ImGui::EndChild();
+    ImGui::End();
+}
+
+// ---- The text browser (texts.hpp)
+
+namespace {
+
+// What a text file holds, for people.
+std::string text_file_title(const std::string &name) {
+    static const std::map<std::string, std::string> titles = {
+        {"cine", "Cutscenes"}, {"credits", "Credits"}, {"global", "Everywhere (hints, pickups)"}, {"hub", "SpongeBob's house"},
+        {"mnu", "Menus"}, {"strmenus", "Menus and mini games"}, {"nam", "Names"}, {"sl01", "Jellyfish Fields"},
+        {"sl02", "Sandy's treedome"}, {"sl03", "Bikini Bottom"}, {"sl04", "Becoming a fry cook"},
+        {"sl05", "Santa! Santa!! SANTA!!!"}, {"sl06", "Mermaidman and Barnacleboy"}, {"sl07", "Rock Bottom"},
+        {"sl08", "Kara-TAY with Sandy"}, {"sl09", "Krusty Krab"}, {"sbb1", "Boss: pretending to be tuff"},
+        {"sbb2", "Boss: Squidward's patty"}, {"sbb3", "Boss: Plankton"}};
+    const auto found = titles.find(name);
+    return found != titles.end() ? found->second + " (" + name + ")" : name;
+}
+
+std::string csv_field(const std::string &text) {
+    std::string out = "\"";
+    for (const char c : text) out += c == '"' ? std::string("\"\"") : std::string(1, c);
+    return out + "\"";
+}
+
+}  // namespace
+
+// The sprite a text names ([[i sheet.spx N]]), from the texture gallery's sheets.
+bool Window::sprite_icon(const std::string &sheet, int index, SDL_Texture *&texture, ImVec2 &uv0, ImVec2 &uv1) {
+    if (textures_ == nullptr || !textures_->ready()) return false;
+    const std::string wanted = lower_text(sheet);
+    for (const TextureEntry &entry : textures_->entries())
+        for (const SpriteSheet &s : entry.sheets) {
+            if (lower_text(s.name) != wanted || index < 0 || static_cast<std::size_t>(index) >= s.sprites.size()) continue;
+            texture = thumbnail(entry);
+            if (texture == nullptr) return false;
+            const auto &uv = s.sprites[static_cast<std::size_t>(index)];
+            uv0 = {uv[0], uv[1]};  // v counts from the top of the upright picture
+            uv1 = {uv[2], uv[3]};
+            return true;
+        }
+    return false;
+}
+
+// A line of the game's text with its markup: {n} breaks the line, {i:NAME} is a button's
+// picture (shown by name), [[i sheet.spx N]] a sprite (drawn).
+void Window::rich_text(const std::string &text) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 3 * scale_));
+    const float avail = ImGui::GetContentRegionAvail().x, space = ImGui::CalcTextSize(" ").x;
+    const float height = ImGui::GetTextLineHeight();
+    float x = 0.f;
+    bool first = true;
+    const auto place = [&](float width) {
+        if (!first && x + space + width <= avail) {
+            ImGui::SameLine(0.f, space);
+            x += space + width;
+        } else {
+            x = width;
+        }
+        first = false;
+    };
+    std::size_t at = 0u;
+    std::string word;
+    const auto flush = [&] {
+        if (word.empty()) return;
+        place(ImGui::CalcTextSize(word.c_str()).x);
+        ImGui::TextUnformatted(word.c_str());
+        word.clear();
+    };
+    while (at < text.size()) {
+        if (text.compare(at, 3u, "{n}") == 0) {
+            flush();
+            if (first) ImGui::Dummy({0.f, height});
+            first = true;
+            at += 3u;
+        } else if (text.compare(at, 3u, "{i:") == 0 && text.find('}', at) != std::string::npos) {
+            flush();
+            const std::size_t end = text.find('}', at);
+            std::string name = text.substr(at + 3u, end - at - 3u);
+            if (const std::size_t cut = name.rfind("NAVHELP_"); cut != std::string::npos) name = name.substr(cut + 8u);
+            name = "[" + name + "]";
+            place(ImGui::CalcTextSize(name.c_str()).x);
+            ImGui::TextColored({1.f, 0.8f, 0.4f, 1.f}, "%s", name.c_str());
+            at = end + 1u;
+        } else if (text.compare(at, 4u, "[[i ") == 0 && text.find("]]", at) != std::string::npos) {
+            flush();
+            const std::size_t end = text.find("]]", at);
+            const std::string inside = text.substr(at + 4u, end - at - 4u);
+            const std::size_t gap = inside.find(' ');
+            SDL_Texture *texture = nullptr;
+            ImVec2 uv0, uv1;
+            const std::string sheet = inside.substr(0u, gap);
+            const int index = gap == std::string::npos ? 0 : std::atoi(inside.c_str() + gap + 1u);
+            if (sprite_icon(sheet, index, texture, uv0, uv1)) {
+                int w = 0, h = 0;
+                SDL_QueryTexture(texture, nullptr, nullptr, &w, &h);
+                const float sw = std::abs(uv1.x - uv0.x) * w, sh = std::abs(uv1.y - uv0.y) * h;
+                const float size = height * 1.6f, width = sh > 0.f ? size * sw / sh : size;
+                place(width);
+                ImGui::Image(reinterpret_cast<ImTextureID>(texture), {width, size}, uv0, uv1);
+                ImGui::SetItemTooltip("%s, sprite %d", sheet.c_str(), index);
+            } else {
+                place(ImGui::CalcTextSize("[icon]").x);
+                ImGui::TextColored({1.f, 0.8f, 0.4f, 1.f}, "[icon]");
+            }
+            at = end + 2u;
+        } else if (text[at] == ' ') {
+            flush();
+            ++at;
+        } else {
+            word += text[at++];
+        }
+    }
+    flush();
+    if (first && text.empty()) ImGui::TextDisabled("(none)");
+    ImGui::PopStyleVar();
+}
+
+void Window::text_page() {
+    if (texts_ == nullptr) texts_ = std::make_unique<TextLibrary>(psp_game() / "USRDIR" / "pkg");
+    if (textures_ == nullptr) textures_ = std::make_unique<TextureLibrary>(psp_game() / "USRDIR" / "pkg");  // for the sprites
+    if (sounds_ == nullptr) sounds_ = std::make_unique<SoundLibrary>(psp_game());  // for the voices
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::Begin("Text", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) {
+        texts_open_ = false;
+        stop_sound();
+    }
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Text and scripts");
+    if (step_font != nullptr) ImGui::PopFont();
+    if (!texts_->ready()) {
+        ImGui::TextDisabled("Reading the disc...");
+        ImGui::End();
+        return;
+    }
+    if (sound_playing_ && mixer_ && mixer_->movie_queued() == 0u) sound_playing_ = false;
+    if (ImGui::BeginTabBar("kind")) {
+        if (ImGui::BeginTabItem("Text", nullptr, text_scripts_tab_ ? 0 : (text_tab_once_ ? ImGuiTabItemFlags_SetSelected : 0))) {
+            text_lines_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Scripts", nullptr, text_scripts_tab_ ? (text_tab_once_ ? ImGuiTabItemFlags_SetSelected : 0) : 0)) {
+            text_scripts_tab();
+            ImGui::EndTabItem();
+        }
+        text_tab_once_ = false;
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+void Window::text_lines_tab() {
+    const std::vector<TextFile> &files = texts_->files();
+    std::size_t total = 0u;
+    for (const TextFile &file : files) total += file.lines.size();
+
+    // What the list shows.
+    const std::string filter = lower_text(text_filter_);
+    std::vector<std::pair<const TextFile *, const TextLine *>> shown;
+    for (std::size_t i = 0u; i < files.size(); ++i) {
+        if (text_file_ >= 0 && static_cast<int>(i) != text_file_) continue;
+        for (const TextLine &line : files[i].lines) {
+            if (text_voiced_only_ && line.voice.empty()) continue;
+            if (!filter.empty()) {
+                bool hit = lower_text(line.key).find(filter) != std::string::npos;
+                for (const std::string &t : line.text) hit = hit || lower_text(t).find(filter) != std::string::npos;
+                if (!hit) continue;
+            }
+            shown.emplace_back(&files[i], &line);
+        }
+    }
+    const auto at = std::find_if(shown.begin(), shown.end(), [&](const auto &p) {
+        return p.first->name == text_line_file_ && p.second->key == text_line_key_;
+    });
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * scale_, 12 * scale_));
+    ImGui::BeginChild("lines", {ImGui::GetContentRegionAvail().x * 0.45f, 0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::SetNextItemWidth(-1);
+    const std::string all = "All the text (" + std::to_string(total) + " lines)";
+    if (ImGui::BeginCombo("##file", text_file_ < 0 ? all.c_str() : text_file_title(files[static_cast<std::size_t>(text_file_)].name).c_str())) {
+        if (ImGui::Selectable(all.c_str(), text_file_ < 0)) text_file_ = -1;
+        for (std::size_t i = 0u; i < files.size(); ++i)
+            if (ImGui::Selectable((text_file_title(files[i].name) + " (" + std::to_string(files[i].lines.size()) + ")").c_str(),
+                                  text_file_ == static_cast<int>(i)))
+                text_file_ = static_cast<int>(i);
+        ImGui::EndCombo();
+    }
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##filter", "Search (any language, or a key)", text_filter_, sizeof(text_filter_));
+    ImGui::SetNextItemWidth(160 * scale_);
+    ImGui::Combo("##language", &text_language_, kTextLanguageNames.data(), static_cast<int>(kTextLanguageNames.size()));
+    ImGui::SameLine();
+    ImGui::Checkbox("With a voice", &text_voiced_only_);
+    ImGui::SetItemTooltip("Only the lines a script plays a recording for.");
+    ImGui::TextDisabled("%zu lines", shown.size());
+    ImGui::SameLine();
+    const fs::path folder = where_.data / "exports" / "text";
+    if (ImGui::SmallButton("Save as CSV")) {
+        const fs::path file = folder / ((text_file_ >= 0 ? files[static_cast<std::size_t>(text_file_)].name : std::string("all")) +
+                                        (filter.empty() ? "" : "-search") + ".csv");
+        std::string csv = "\xEF\xBB\xBF" "file,key";  // a BOM, for spreadsheets
+        for (const char *language : kTextLanguages) csv += std::string(",") + language;
+        csv += ",voice\n";
+        for (const auto &[f, line] : shown) {
+            csv += csv_field(f->name) + "," + csv_field(line->key);
+            for (const std::string &t : line->text) csv += "," + csv_field(t);
+            csv += "," + csv_field(line->voice) + "\n";
+        }
+        if (write_bytes(file, csv.data(), csv.size())) {
+            archive_folder_ = folder;
+            archive_message_ = "Saved " + file.string();
+        }
+    }
+    ImGui::SetItemTooltip("The lines the list shows, in every language, to open in a spreadsheet (in %s).", folder.string().c_str());
+    ImGui::BeginChild("names");
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()));
+    const std::pair<const TextFile *, const TextLine *> *chosen = nullptr;
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const auto &[f, line] = shown[static_cast<std::size_t>(i)];
+            ImGui::PushID(i);
+            const bool picked = f->name == text_line_file_ && line->key == text_line_key_;
+            const std::string &t = line->text[static_cast<std::size_t>(text_language_)];
+            std::string label = t.empty() ? line->key : t;
+            for (std::size_t p; (p = label.find("{n}")) != std::string::npos;) label.replace(p, 3u, " ");
+            if (label.size() > 160u) label = label.substr(0u, 157u) + "...";
+            if (ImGui::Selectable(((line->voice.empty() ? "" : "\xE2\x80\xA2 ") + label).c_str(), picked)) chosen = &shown[static_cast<std::size_t>(i)];
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", line->key.c_str());
+            ImGui::PopID();
+        }
+    if (!shown.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsAnyItemActive()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && at != shown.end() && at + 1 != shown.end()) chosen = &*(at + 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && at != shown.end() && at != shown.begin()) chosen = &*(at - 1);
+    }
+    ImGui::EndChild();
+    ImGui::EndChild();
+    if (chosen != nullptr) {
+        text_line_file_ = chosen->first->name;
+        text_line_key_ = chosen->second->key;
+    }
+
+    ImGui::SameLine();
+    ImGui::BeginChild("line", {0, 0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    const TextLine *line = nullptr;
+    for (const TextFile &f : files)
+        if (f.name == text_line_file_)
+            for (const TextLine &l : f.lines)
+                if (l.key == text_line_key_) line = &l;
+    if (line == nullptr) {
+        ImGui::TextWrapped("Every line of text in the game, in its four languages: the dialogue, the hints, the menus, the "
+                           "credits. Pick one to read it in all of them; the lines with a dot have a voice to hear.");
+    } else {
+        ImGui::TextDisabled("%s  ·  %s", text_file_title(text_line_file_).c_str(), line->key.c_str());
+        // Its voice: the one a script pairs with it, else a sound named like it.
+        const SoundEntry *voice = nullptr;
+        if (sounds_ != nullptr && sounds_->ready()) {
+            const std::string wanted = line->voice.empty() ? voice_key(line->key) : lower_text(line->voice);
+            for (const SoundEntry &e : sounds_->entries()) {
+                if (e.group != "Voices (English)") continue;
+                if (line->voice.empty() ? voice_key(e.name) == wanted : lower_text(e.name) == wanted) voice = &e;
+            }
+        }
+        if (voice != nullptr) {
+            if (ImGui::Button(sound_playing_ && sound_name_ == voice->name ? "Stop" : "Hear it")) {
+                if (sound_playing_ && sound_name_ == voice->name) stop_sound();
+                else play_sound(*voice);
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s.wav, %.1f s", voice->name.c_str(), voice->seconds);
+        }
+        if (!line->scripts.empty()) {
+            std::string list;
+            for (const std::string &s : line->scripts) list += (list.empty() ? "" : ", ") + s;
+            ImGui::TextDisabled("Used by %s", list.c_str());
+        }
+        for (std::size_t i = 0u; i < kTextLanguages.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SeparatorText(kTextLanguageNames[i]);
+            if (reading_font != nullptr) ImGui::PushFont(reading_font);
+            rich_text(line->text[i]);
+            if (reading_font != nullptr) ImGui::PopFont();
+            if (!line->text[i].empty() && ImGui::SmallButton("Copy")) ImGui::SetClipboardText(line->text[i].c_str());
+            ImGui::PopID();
+        }
+    }
+    archive_note();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+}
+
+void Window::text_scripts_tab() {
+    const std::vector<Script> &scripts = texts_->scripts();
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::BeginChild("scripts", {std::max(220 * scale_, view->Size.x * 0.2f), 0}, ImGuiChildFlags_Borders);
+    for (std::size_t i = 0u; i < scripts.size(); ++i) {
+        if (ImGui::Selectable(scripts[i].name.c_str(), text_script_ == static_cast<int>(i))) text_script_ = static_cast<int>(i);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%zu functions, %zu instructions, %zu strings", scripts[i].functions, scripts[i].instructions,
+                              scripts[i].strings.size());
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("script", {0, 0}, ImGuiChildFlags_Borders);
+    if (text_script_ < 0 || static_cast<std::size_t>(text_script_) >= scripts.size()) {
+        ImGui::TextWrapped("The game's Lua scripts: what each level does, its cutscenes, its dialogue and when the voices "
+                           "play. They are compiled, without their names or line numbers, so they show as a listing; "
+                           "the strings they use are a quicker read.");
+        archive_note();
+        ImGui::EndChild();
+        return;
+    }
+    const Script &script = scripts[static_cast<std::size_t>(text_script_)];
+    if (ImGui::RadioButton("Listing", !text_strings_)) text_strings_ = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Strings", text_strings_)) text_strings_ = true;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(220 * scale_);
+    ImGui::InputTextWithHint("##find", "Only lines with...", script_filter_, sizeof(script_filter_));
+    ImGui::SameLine();
+    const fs::path folder = where_.data / "exports" / "scripts";
+    if (ImGui::Button("Save all")) {
+        std::error_code error;
+        fs::create_directories(folder, error);
+        for (const Script &s : scripts) write_bytes(folder / (s.name + ".txt"), s.listing.data(), s.listing.size());
+        archive_folder_ = folder;
+        archive_message_ = "Saved " + std::to_string(scripts.size()) + " listings to " + folder.string();
+    }
+    ImGui::SetItemTooltip("Every script's listing as text, in %s.", folder.string().c_str());
+    archive_note();
+    // The lines, split once per script.
+    if (script_lines_of_ != script.name) {
+        script_lines_.clear();
+        for (std::size_t a = 0u; a < script.listing.size();) {
+            std::size_t b = script.listing.find('\n', a);
+            if (b == std::string::npos) b = script.listing.size();
+            script_lines_.push_back(script.listing.substr(a, b - a));
+            a = b + 1u;
+        }
+        script_lines_of_ = script.name;
+    }
+    const std::vector<std::string> &source = text_strings_ ? script.strings : script_lines_;
+    const std::string filter = lower_text(script_filter_);
+    std::vector<const std::string *> lines;
+    for (const std::string &l : source)
+        if (filter.empty() || lower_text(l).find(filter) != std::string::npos) lines.push_back(&l);
+    ImGui::TextDisabled("%s: %zu functions, %zu instructions, %zu strings", script.name.c_str(), script.functions,
+                        script.instructions, script.strings.size());
+    ImGui::BeginChild("lines", {0, 0}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(lines.size()));
+    while (clipper.Step())
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+            const std::string &l = *lines[static_cast<std::size_t>(i)];
+            if (l.starts_with("function ")) ImGui::TextColored({1.f, 0.8f, 0.4f, 1.f}, "%s", l.c_str());
+            else if (l.starts_with("--")) ImGui::TextDisabled("%s", l.c_str());
+            else ImGui::TextUnformatted(l.c_str());
+        }
+    ImGui::EndChild();
+    ImGui::EndChild();
+}
+
+// ---- The museum: every page about the game itself, in one place.
+
+void Window::museum_page() {
+    background();
+    const ImGuiViewport *view = ImGui::GetMainViewport();
+    ImGui::GetBackgroundDrawList()->AddRectFilled(view->Pos, {view->Pos.x + view->Size.x, view->Pos.y + view->Size.y},
+                                                  IM_COL32(4, 16, 27, 210));
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::SetNextWindowBgAlpha(0.f);
+    ImGui::Begin("Museum", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button("Back") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive())) museum_open_ = false;
+    ImGui::SameLine();
+    if (step_font != nullptr) ImGui::PushFont(step_font);
+    ImGui::TextUnformatted("Museum");
+    if (step_font != nullptr) ImGui::PopFont();
+    ImGui::TextDisabled("Everything on your disc, to look at, listen to, read and keep.");
+    struct Room {
+        const char *name, *about;
+        bool *open;
+        bool shown;
+    };
+    const bool disc = fs::exists(psp_game() / "USRDIR" / "pkg");
+    const Room rooms[] = {
+        {"History", "The game's story on the PSP: how it was made, what it lost, what it kept, and how Ocean Crab came to be.", &history_open_, true},
+        {"Models", "Every 3D model and level, cut ones included, to turn around and export for Blender.", &models_open_, disc},
+        {"Sounds", "A sound test: the music, every line of dialogue in English and German, the sound effects.", &sounds_open_, disc},
+        {"Textures", "Every picture: loading screens, menus, fonts, stickers, the levels' textures.", &textures_open_, disc},
+        {"Text", "Every line of text in four languages, with its voice, and the game's Lua scripts.", &texts_open_, disc},
+        {"Unused", "What the game ships but never shows: cut levels, sounds, pictures, text and the developers' leftovers.", &unused_open_, false},
+        {"Your collection", "Your own scans or photos of the box, the manual and the UMD, kept here.", &scans_open_, false},
+    };
+    const float pad = ImGui::GetStyle().ItemSpacing.x;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const int columns = width > 900 * scale_ ? 3 : 2;
+    const float card_w = (width - pad * static_cast<float>(columns - 1)) / static_cast<float>(columns), card_h = 96 * scale_;
+    int column = 0;
+    for (const Room &room : rooms) {
+        if (!room.shown) continue;
+        if (column > 0) ImGui::SameLine();
+        ImGui::PushID(room.name);
+        const ImVec2 corner = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("room", {card_w, card_h})) *room.open = true;
+        const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(corner, {corner.x + card_w, corner.y + card_h}, hot ? IM_COL32(32, 62, 86, 240) : IM_COL32(18, 40, 58, 230), 10.f * scale_);
+        if (hot) draw->AddRect(corner, {corner.x + card_w, corner.y + card_h}, IM_COL32(255, 215, 100, 255), 10.f * scale_, 0, 2.f);
+        const float inset = 16 * scale_;
+        if (step_font != nullptr) ImGui::PushFont(step_font);
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f}, IM_COL32(255, 255, 255, 255), room.name);
+        const float title_h = ImGui::GetFontSize();
+        if (step_font != nullptr) ImGui::PopFont();
+        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {corner.x + inset, corner.y + inset * 0.7f + title_h + 6 * scale_},
+                      IM_COL32(170, 190, 205, 255), room.about, nullptr, card_w - inset * 2.f);
+        ImGui::PopID();
+        column = (column + 1) % columns;
+    }
     ImGui::End();
 }
 
@@ -2067,6 +2511,10 @@ void Window::frame() {
         sound_page();
         return;
     }
+    if (texts_open_) {
+        text_page();
+        return;
+    }
     stop_sound();
     if (textures_open_) {
         texture_page();
@@ -2074,6 +2522,10 @@ void Window::frame() {
     }
     if (history_open_) {
         history_page();
+        return;
+    }
+    if (museum_open_) {
+        museum_page();
         return;
     }
     background();
@@ -2151,24 +2603,18 @@ void Window::frame() {
             ImGui::SameLine();
             if (ImGui::Button("Movies", button)) open_movies_ = true;
         }
-        if (fs::exists(psp_game() / "USRDIR" / "pkg")) {
-            ImGui::SameLine();
-            if (ImGui::Button("Models", button)) models_open_ = true;
-            ImGui::SetItemTooltip("Every 3D model on your disc, cut ones included.");
-        }
         if (ImGui::Button("History", {button.x, 0})) history_open_ = true;
         ImGui::SetItemTooltip("The story of SpongeBob's Truth or Square on the PSP: how it was made, what it lost, what it kept.");
-        if (fs::exists(psp_game() / "USRDIR" / "pkg")) {
-            ImGui::SameLine();
-            if (ImGui::Button("Sounds", {button.x, 0})) sounds_open_ = true;
-            ImGui::SetItemTooltip("A sound test: every piece of music, voice and sound effect on your disc.");
-            ImGui::SameLine();
-            if (ImGui::Button("Textures", {button.x, 0})) textures_open_ = true;
-            ImGui::SetItemTooltip("Every picture on your disc: loading screens, menus, fonts, stickers and the levels' textures.");
-        }
+        ImGui::SameLine();
+        if (ImGui::Button("Museum", {button.x, 0})) museum_open_ = true;
+        ImGui::SetItemTooltip("Everything on your disc: models, sounds, pictures, text, what was cut, and your own scans.");
         ImGui::TextDisabled("In the game, F1 opens the settings.");
     }
     if (need_ != Need::Nothing && ImGui::SmallButton("Read the game's story meanwhile")) history_open_ = true;
+    if (need_ == Need::Build) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Visit the museum meanwhile")) museum_open_ = true;
+    }
     movies_list();
     if (!message_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.75f, 0.4f, 1.f));
@@ -2206,6 +2652,28 @@ int Window::run() {
     const char *shot_sound = std::getenv("OCEANCRAB_SHOT_SOUNDS");
     const char *shot_texture = std::getenv("OCEANCRAB_SHOT_TEXTURES");
     if (shot_sound != nullptr) sounds_open_ = true;
+    // OCEANCRAB_SHOT_TEXT=<file>:<KEY> | scripts:<name.lua>[:<find>] | museum.
+    if (const char *shot_text = std::getenv("OCEANCRAB_SHOT_TEXT")) {
+        const std::string what = shot_text;
+        if (what == "museum") {
+            museum_open_ = true;
+        } else {
+            texts_open_ = true;
+            text_tab_once_ = true;
+            const std::size_t colon = what.find(':');
+            const std::string head = what.substr(0u, colon), tail = colon == std::string::npos ? "" : what.substr(colon + 1u);
+            if (head == "scripts") {
+                text_scripts_tab_ = true;
+                const std::size_t more = tail.find(':');
+                text_shot_script_ = tail.substr(0u, more);
+                if (more != std::string::npos) std::snprintf(script_filter_, sizeof script_filter_, "%s", tail.c_str() + more + 1u);
+            } else {
+                text_line_file_ = head;
+                text_line_key_ = tail;
+                for (char &ch : text_line_file_) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+        }
+    }
     if (shot_texture != nullptr) {
         textures_open_ = true;
         if (const char *colon = std::strchr(shot_texture, ':')) std::snprintf(texture_filter_, sizeof texture_filter_, "%s", colon + 1);
@@ -2256,6 +2724,11 @@ int Window::run() {
             for (const SoundEntry &entry : sounds_->entries())
                 if (entry.name == shot_sound) play_sound(entry);
             if (sound_name_.empty()) sound_name_ = shot_sound;
+        }
+        if (!text_shot_script_.empty() && texts_ != nullptr && texts_->ready()) {
+            for (std::size_t i = 0u; i < texts_->scripts().size(); ++i)
+                if (texts_->scripts()[i].name == text_shot_script_) text_script_ = static_cast<int>(i);
+            text_shot_script_.clear();
         }
         if (shot_texture != nullptr && textures_ != nullptr && textures_->ready() && texture_name_.empty()) {
             const std::string wanted(shot_texture, std::strcspn(shot_texture, ":"));

@@ -34,6 +34,25 @@ std::uint32_t be32(const std::string &bytes, std::size_t at) {
     return b(0) << 24 | b(1) << 16 | b(2) << 8 | b(3);
 }
 
+// Where the game uses a folder of sound/ or a package.
+std::string place_title(const std::string &code) {
+    static const std::map<std::string, std::string> titles = {
+        {"hub", "SpongeBob's house"},        {"sl01", "Jellyfish Fields"},
+        {"sl02", "Sandy's treedome"},        {"sl03", "Bikini Bottom"},
+        {"sbb1", "Pretending to be tuff"},   {"sl04", "Becoming a fry cook"},
+        {"sl05", "Santa! Santa!! SANTA!!!"}, {"sl06", "Mermaidman and Barnacleboy"},
+        {"sbb2", "Squidward's patty"},       {"sl07", "Rock Bottom"},
+        {"sl08", "Kara-TAY with Sandy"},     {"sl09", "Krusty Krab"},
+        {"sbb3", "Plankton"},                {"common", "Everywhere"},
+        {"chkpls", "Check Please!"},         {"cnc", "Collide & Conch-er"},
+        {"warnp", "Incoming!!"},             {"lvlcmn", "Every level"},
+    };
+    const auto found = titles.find(code);
+    return found != titles.end() ? found->second : std::string{};
+}
+
+}  // namespace
+
 // A package's table, without its data: "pkg\0", count @8, then 0x34-byte entries from 0x30
 // (name[0x20], index | 0x10000 when gzip, size, stored size, offset, 0); see spongebob_pkg.hpp.
 std::vector<DiscFile> package_table(const fs::path &pkg) {
@@ -59,7 +78,7 @@ std::vector<DiscFile> package_table(const fs::path &pkg) {
     return files;
 }
 
-std::vector<fs::path> packages(const fs::path &folder) {
+std::vector<fs::path> package_files(const fs::path &folder) {
     std::vector<fs::path> out;
     std::error_code error;
     for (const auto &entry : fs::directory_iterator(folder, error))
@@ -67,25 +86,6 @@ std::vector<fs::path> packages(const fs::path &folder) {
     std::sort(out.begin(), out.end());
     return out;
 }
-
-// Where the game uses a folder of sound/ or a package.
-std::string place_title(const std::string &code) {
-    static const std::map<std::string, std::string> titles = {
-        {"hub", "SpongeBob's house"},        {"sl01", "Jellyfish Fields"},
-        {"sl02", "Sandy's treedome"},        {"sl03", "Bikini Bottom"},
-        {"sbb1", "Pretending to be tuff"},   {"sl04", "Becoming a fry cook"},
-        {"sl05", "Santa! Santa!! SANTA!!!"}, {"sl06", "Mermaidman and Barnacleboy"},
-        {"sbb2", "Squidward's patty"},       {"sl07", "Rock Bottom"},
-        {"sl08", "Kara-TAY with Sandy"},     {"sl09", "Krusty Krab"},
-        {"sbb3", "Plankton"},                {"common", "Everywhere"},
-        {"chkpls", "Check Please!"},         {"cnc", "Collide & Conch-er"},
-        {"warnp", "Incoming!!"},             {"lvlcmn", "Every level"},
-    };
-    const auto found = titles.find(code);
-    return found != titles.end() ? found->second : std::string{};
-}
-
-}  // namespace
 
 std::optional<std::string> read_disc_file(const DiscFile &file) {
     std::ifstream in(file.path, std::ios::binary);
@@ -185,7 +185,7 @@ void SoundLibrary::scan() {
     std::error_code error;
     for (const auto &entry : fs::directory_iterator(sound, error))
         if (entry.is_directory()) folders.push_back(entry.path());
-    const std::vector<fs::path> pkgs = packages(folder_ / "USRDIR" / "pkg");
+    const std::vector<fs::path> pkgs = package_files(folder_ / "USRDIR" / "pkg");
     const float total = static_cast<float>(folders.size() + pkgs.size() + 1u);
     float done = 0.f;
     for (const fs::path &folder : folders) {
@@ -352,7 +352,7 @@ TextureLibrary::~TextureLibrary() {
 void TextureLibrary::scan() {
     std::map<std::string, TextureEntry> found;
     std::vector<std::pair<std::string, SpriteSheet>> sheets;  // texture name, sheet
-    const std::vector<fs::path> pkgs = packages(folder_);
+    const std::vector<fs::path> pkgs = package_files(folder_);
     for (std::size_t i = 0u; i < pkgs.size(); ++i) {
         if (stop_) return;
         for (const DiscFile &file : package_table(pkgs[i])) {

@@ -57,7 +57,10 @@ FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de
 `OCEANCRAB_MOVIE=<bik>`, `OCEANCRAB_SHOT_MOVIES=1`, con `SDL_AUDIODRIVER=dummy`.
 **Visor de modelos** (`launcher/models.*`, botón Models): todos los `.msh` del disco; `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed]`.
 *Export for Blender* (`launcher/export.*`) escribe `.glb` en `<datos>/exports`; `OCEANCRAB_SHOT_EXPORT=1` exporta lo que muestra
-`OCEANCRAB_SHOT_MODEL`/`_LEVEL`. **Sounds** y **Textures** (`launcher/archive.*`): sound test de los 864 VAG (`sound/` y los `.wav` de los paquetes), WAV a
+`OCEANCRAB_SHOT_MODEL`/`_LEVEL`. **Museum** (botón junto a History; tarjetas a cada página). **Text** (`launcher/texts.*`): `strdb_<idioma>.pkg` (UTF-16, `@CLAVE<tab>texto`)
+y los Lua 5.1 compilados de `scripts.pkg` como listado (desensamblador propio); voz de cada línea por los pares
+`Sound.PlayLocalized("X.wav")` → `Dialogue.Set("<archivo>_<CLAVE>")` de los scripts. `OCEANCRAB_SHOT_TEXT=<archivo>:<CLAVE> | scripts:<x.lua>[:<filtro>] | museum`.
+**Sounds** y **Textures** (`launcher/archive.*`): sound test de los 864 VAG (`sound/` y los `.wav` de los paquetes), WAV a
 `<datos>/exports/sounds`; galería de las `.rtf`/`.bmp` de los paquetes (se guardan de cabeza: se voltean; magenta = transparente;
 rectángulos de las `.spx`), PNG a `<datos>/exports/textures`. `OCEANCRAB_SHOT_SOUNDS=<nombre>`, `OCEANCRAB_SHOT_TEXTURES=<x.rtf>|gallery[:<filtro>]`.
 Página **History** (`launcher/history.*`, texto en capítulos con tablas `@dates`/`@platforms`/
