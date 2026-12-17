@@ -213,6 +213,37 @@ void graphics_menu() {
                           "Lower it on a slower graphics card or processor.");
 
     ImGui::SeparatorText("Screen");
+    {
+        // Widescreen shape ([Widescreen]): the original 16:9, or an ultrawide monitor's.
+        WidescreenConfiguration &wide = config.widescreen;
+        static constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 4> kShapes{
+            {{16u, 9u}, {64u, 27u}, {43u, 18u}, {32u, 9u}}};
+        static constexpr std::array<const char *, 5> kNames{"16:9  (original)", "21:9  (2560x1080)",
+                                                            "21:9  (3440x1440)", "32:9  (super ultrawide)", "Custom"};
+        int shape = 4;
+        if (!wide.enabled) shape = 0;
+        for (std::size_t i = 1; i < kShapes.size(); ++i)
+            if (wide.enabled && wide.aspect_x == kShapes[i].first && wide.aspect_y == kShapes[i].second)
+                shape = static_cast<int>(i);
+        ImGui::SetNextItemWidth(200.0f);
+        if (ImGui::BeginCombo("Screen shape", kNames[static_cast<std::size_t>(shape)])) {
+            for (int i = 0; i < 4; ++i) {
+                if (ImGui::Selectable(kNames[static_cast<std::size_t>(i)], i == shape)) {
+                    wide.enabled = i != 0;
+                    wide.aspect_x = i == 0 ? 0u : kShapes[static_cast<std::size_t>(i)].first;
+                    wide.aspect_y = i == 0 ? 0u : kShapes[static_cast<std::size_t>(i)].second;
+                    save_spongebob_setting("Widescreen", "Enabled", wide.enabled ? "true" : "false");
+                    save_spongebob_setting("Widescreen", "AspectRatio",
+                                           i == 0 ? "auto" : std::to_string(wide.aspect_x) + ":" +
+                                                                 std::to_string(wide.aspect_y));
+                }
+            }
+            ImGui::EndCombo();
+        }
+        restart_marker();
+        ImGui::SetItemTooltip("For ultrawide monitors: the game shows more to the sides instead of\n"
+                              "black bars (more pixels, not a stretch), and the HUD keeps its shape.");
+    }
     bool smooth = display.upscale_filter == DisplayUpscaleFilter::Bilinear;
     if (ImGui::Checkbox("Smooth scaling (bilinear)", &smooth)) {
         display.upscale_filter = smooth ? DisplayUpscaleFilter::Bilinear : DisplayUpscaleFilter::Nearest;

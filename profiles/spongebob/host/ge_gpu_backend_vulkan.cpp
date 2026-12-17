@@ -3018,7 +3018,7 @@ void save_window_shot(const Presenter &p, const void *pixels, const char *path) 
 }
 
 bool create_backend(VulkanState &s, std::string &error) {
-    const InternalResolutionDimensions dims = resolve_internal_resolution(spongebob_render_configuration().rendering);
+    const InternalResolutionDimensions dims = resolve_internal_resolution(spongebob_render_configuration());
     s.target_width = std::max<std::uint32_t>(1u, dims.width);
     s.target_height = std::max<std::uint32_t>(1u, dims.height);
     VkApplicationInfo application{};

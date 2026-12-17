@@ -102,6 +102,13 @@ struct RenderingConfiguration {
     std::uint64_t dump_gpu_frame_vblank{0u};
 };
 
+struct SpongebobConfiguration;
+
+// The internal resolution with the widescreen shape: with [Widescreen] on and a fixed
+// AspectRatio wider than 16:9 (ultrawide 21:9, 32:9), the PSP and 2x-8x sizes keep
+// their height and grow wider, so the extra width is real pixels, not a stretch.
+[[nodiscard]] InternalResolutionDimensions resolve_internal_resolution(const SpongebobConfiguration &configuration) noexcept;
+
 [[nodiscard]] InternalResolutionDimensions resolve_internal_resolution(
     const RenderingConfiguration &configuration) noexcept;
 

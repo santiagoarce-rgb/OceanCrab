@@ -620,6 +620,20 @@ InternalResolutionDimensions resolve_internal_resolution(
     return {480u, 272u};
 }
 
+InternalResolutionDimensions resolve_internal_resolution(const SpongebobConfiguration &configuration) noexcept {
+    InternalResolutionDimensions dims = resolve_internal_resolution(configuration.rendering);
+    const WidescreenConfiguration &wide = configuration.widescreen;
+    const InternalResolutionMode mode = configuration.rendering.internal_resolution_mode;
+    if (!wide.enabled || wide.aspect_x == 0u || wide.aspect_y == 0u ||
+        (mode != InternalResolutionMode::PspNative && mode != InternalResolutionMode::Scale))
+        return dims;
+    const double aspect = static_cast<double>(wide.aspect_x) / static_cast<double>(wide.aspect_y);
+    if (aspect <= static_cast<double>(dims.width) / static_cast<double>(dims.height) + 0.01) return dims;
+    const auto width = static_cast<std::uint32_t>(std::lround(static_cast<double>(dims.height) * aspect / 2.0)) * 2u;
+    dims.width = std::clamp(width, dims.width, 16384u);
+    return dims;
+}
+
 SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem::path &path) {
     SpongebobConfiguration config;
     config.source_path = path;
@@ -756,7 +770,7 @@ void initialize_spongebob_render_configuration(const std::filesystem::path &exec
         set_environment_value("PSPRECOMP_GE_BACKEND", backend_name);
     }
     const InternalResolutionDimensions internal =
-        resolve_internal_resolution(config.rendering);
+        resolve_internal_resolution(config);
     if (std::getenv("PSPRECOMP_INTERNAL_WIDTH") == nullptr)
         set_environment_value("PSPRECOMP_INTERNAL_WIDTH", std::to_string(internal.width));
     if (std::getenv("PSPRECOMP_INTERNAL_HEIGHT") == nullptr)
@@ -908,7 +922,7 @@ float widescreen_stretch_factor(const SpongebobConfiguration &configuration,
 float widescreen_render_stretch() noexcept {
     const SpongebobConfiguration &config = spongebob_render_configuration();
     if (!config.initialized || !config.widescreen.enabled) return 1.0f;
-    const InternalResolutionDimensions target = resolve_internal_resolution(config.rendering);
+    const InternalResolutionDimensions target = resolve_internal_resolution(config);
     return widescreen_stretch_factor(config, target.width, target.height);
 }
 
