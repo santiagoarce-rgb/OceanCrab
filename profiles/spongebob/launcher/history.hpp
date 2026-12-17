@@ -5,7 +5,7 @@
 //
 // A paragraph is plain text, except:
 //   "> ..."   a quotation           "- ..."   a list item
-//   "# ..."   a small heading       "@dates" / "@platforms" / "@scores"   a table
+//   "# ..."   a small heading       "@dates" / "@platforms" / "@scores" / "@making"   a table
 
 #include <vector>
 
@@ -22,7 +22,7 @@ struct HistoryTable {
     std::vector<const char *> header;
     std::vector<std::vector<const char *>> rows;
 };
-// "@dates", "@platforms", "@scores"; null when unknown.
+// "@dates", "@platforms", "@scores", "@making"; null when unknown.
 const HistoryTable *history_table(const char *name);
 
 }  // namespace oceancrab

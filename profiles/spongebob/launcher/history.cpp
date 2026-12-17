@@ -175,6 +175,41 @@ const std::vector<HistoryChapter> &history_chapters() {
              "never had. And the mini games, the PSP's answer to the missing co-op, can now be played together again, "
              "on one computer or over the internet.",
          }},
+        {"How Ocean Crab was made",
+         {
+             "Ocean Crab is not an emulator. An emulator reads the PSP's machine code while the game runs and works "
+             "out, instruction by instruction, what a PSP would do. Ocean Crab does that work once, beforehand: every "
+             "function of the game's program (the EBOOT, about 3.4 MB of MIPS code for the PSP's Allegrex processor) "
+             "is translated into C++ and compiled for your computer, a technique called static recompilation. It is "
+             "built on PSPRecomp, a framework for doing this to PSP games.",
+             "Translating the code is only half of it. The game also expects a PSP around it: a kernel with threads "
+             "and timers, a memory stick, a UMD drive, an audio chip, and the Graphics Engine that draws everything. "
+             "Ocean Crab stands in for each of them in its own code, and turns the Graphics Engine's drawing commands "
+             "into Vulkan, so the same commands that filled a 480x272 screen can fill a 4K one.",
+             "# Three months, more or less",
+             "@making",
+             "Each step went the same way: run the game until it stopped, find out what it was waiting for, and give "
+             "it that. The first frame came the day after the first try; reaching the game itself took almost two more "
+             "months, mostly spent on the videos, the timing of the game's threads and the PSP's vector unit (the "
+             "VFPU), which the game uses for nearly all of its 3D maths and which had to be translated exactly.",
+             "# Your disc, nothing else",
+             "Ocean Crab ships none of the game. The launcher reads your own disc and your own decrypted EBOOT, "
+             "translates and compiles the game on your computer (once, in 5 to 40 minutes), and keeps it there. That "
+             "is also why the museum pages read everything from your copy: the models, sounds, pictures and text are "
+             "yours already.",
+             "# Faithful first",
+             "The rule from the start was to run the game's own code as it is, and to treat every shortcut (a function "
+             "replaced, a result faked) as a debt to pay back. One reward came early: the translated game is "
+             "deterministic. A game recorded button by button plays back exactly the same, which made it possible to "
+             "test a fix at level 9 without playing up to it, and later made online co-op simple: both computers run "
+             "the same game from the start and only send each other the buttons.",
+             "# What the disc told us",
+             "Working that close to the game turned up things no PSP shows. Three levels that were cut but never "
+             "removed (st01, dkf1 and dbb1), and earlier builds of them; an older Rock Bottom; test tracks for "
+             "Collide & Conch-er, which the program still calls \"Command and Concher\" in an error message; the "
+             "levels' Lua scripts, still pairing every recorded line with its subtitle; voice lines and pictures that "
+             "nothing uses. The museum is where they are kept.",
+         }},
         {"Sources",
          {
              "Animation World Network (2009, October 27). SpongeBob's Truth or Square on all major consoles [press release].",
@@ -238,6 +273,21 @@ const HistoryTable *history_table(const char *name) {
              "Mini games, no story co-op", "Single player, touch screen"},
         },
     };
+    static const HistoryTable making = {
+        {"", "When", "What happened"},
+        {
+            {"First try", "September 28, 2026", "The translated game starts its first threads"},
+            {"First frame", "September 29, 2026", "The Graphics Engine's commands draw a picture"},
+            {"Main menu", "October 26-27, 2026", "With the videos worked around"},
+            {"The game", "November 20, 2026", "New Game reaches the first level; the same day, played to the end"},
+            {"Colour and sound", "November 21, 2026", "Lasers, skies, water, the videos' colours and audio"},
+            {"Co-op", "November 22, 2026", "A second SpongeBob, played from another computer"},
+            {"0.10.0", "December 10, 2026", "First release: 60 fps, saves, the launcher, Windows, online co-op"},
+            {"0.17.0", "December 15, 2026", "The lost levels, playable"},
+            {"0.20.1", "December 15, 2026", "This History page"},
+            {"0.50.0", "December 2026", "The Big Preservation: the museum"},
+        },
+    };
     static const HistoryTable scores = {
         {"Platform", "Players' score", "Metacritic", "What reviews say"},
         {
@@ -249,6 +299,7 @@ const HistoryTable *history_table(const char *name) {
     };
     if (std::strcmp(name, "@dates") == 0) return &dates;
     if (std::strcmp(name, "@platforms") == 0) return &platforms;
+    if (std::strcmp(name, "@making") == 0) return &making;
     if (std::strcmp(name, "@scores") == 0) return &scores;
     return nullptr;
 }
