@@ -2,6 +2,8 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_BMP
 #define STBI_NO_STDIO
 #include <stb_image.h>
 
@@ -28,6 +30,55 @@ namespace oceancrab {
 
 namespace fs = std::filesystem;
 
+namespace {
+
+// A JPEG's EXIF orientation (1 upright, 3 upside down, 6 turned right, 8 turned left), as phones save photos.
+int jpeg_orientation(const std::vector<char> &bytes) {
+    const auto byte = [&](std::size_t i) { return i < bytes.size() ? static_cast<unsigned>(static_cast<unsigned char>(bytes[i])) : 0u; };
+    if (byte(0) != 0xFFu || byte(1) != 0xD8u) return 1;
+    for (std::size_t at = 2u; at + 4u < bytes.size();) {
+        if (byte(at) != 0xFFu) return 1;
+        const unsigned marker = byte(at + 1u), length = byte(at + 2u) << 8 | byte(at + 3u);
+        if (marker == 0xDAu) return 1;  // the picture starts: no EXIF before it
+        if (marker == 0xE1u && length > 14u && std::memcmp(bytes.data() + at + 4u, "Exif\0\0", 6u) == 0) {
+            const std::size_t tiff = at + 10u;
+            const bool little = byte(tiff) == 'I';
+            const auto u16 = [&](std::size_t i) { return little ? byte(i) | byte(i + 1u) << 8 : byte(i) << 8 | byte(i + 1u); };
+            const auto u32 = [&](std::size_t i) { return little ? u16(i) | u16(i + 2u) << 16 : u16(i) << 16 | u16(i + 2u); };
+            const std::size_t ifd = tiff + u32(tiff + 4u);
+            const unsigned entries = u16(ifd);
+            for (unsigned i = 0u; i < entries && i < 512u; ++i) {
+                const std::size_t entry = ifd + 2u + i * 12u;
+                if (u16(entry) == 0x0112u) return static_cast<int>(u16(entry + 8u));
+            }
+            return 1;
+        }
+        at += 2u + length;
+    }
+    return 1;
+}
+
+// Turns the picture the way its orientation says.
+void orient(Image &image, int orientation) {
+    if (orientation != 3 && orientation != 6 && orientation != 8) return;
+    const int w = image.width, h = image.height;
+    std::vector<std::uint8_t> out(image.rgba.size());
+    const bool turn = orientation != 3;
+    const int ow = turn ? h : w;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int nx = x, ny = y;
+            if (orientation == 3) nx = w - 1 - x, ny = h - 1 - y;
+            if (orientation == 6) nx = h - 1 - y, ny = x;
+            if (orientation == 8) nx = y, ny = w - 1 - x;
+            std::memcpy(&out[(static_cast<std::size_t>(ny) * ow + nx) * 4u], &image.rgba[(static_cast<std::size_t>(y) * w + x) * 4u], 4u);
+        }
+    image.rgba = std::move(out);
+    if (turn) std::swap(image.width, image.height);
+}
+
+}  // namespace
+
 std::optional<Image> load_png(const fs::path &file) {
     std::ifstream in(file, std::ios::binary);
     if (!in) return std::nullopt;
@@ -38,6 +89,7 @@ std::optional<Image> load_png(const fs::path &file) {
     if (pixels == nullptr) return std::nullopt;
     Image image{width, height, std::vector<std::uint8_t>(pixels, pixels + static_cast<std::size_t>(width) * height * 4u)};
     stbi_image_free(pixels);
+    orient(image, jpeg_orientation(bytes));
     return image;
 }
 

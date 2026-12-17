@@ -27,6 +27,7 @@ struct Image {
     std::vector<std::uint8_t> rgba;
 };
 
+// A PNG, JPEG (turned as its EXIF says) or BMP.
 std::optional<Image> load_png(const std::filesystem::path &file);
 [[nodiscard]] bool media_available();  // built with FFmpeg
 
