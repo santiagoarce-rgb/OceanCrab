@@ -150,6 +150,7 @@ que marcarlos así.
 | `profiles/spongebob/analysis/symbols/` | **Fase 2**: símbolos automáticos (clases RTTI, vtables, Lua, ctors). Regenerar con `tools/symbolize/run.sh` |
 | `tools/symbolize/`, `tools/dump_image.cpp` | Pipeline de simbolización; `tools/ghidra/ImportSymbols.java` los carga en Ghidra |
 | `profiles/spongebob/generated/` | Corpus AOT (ignorado por git) |
+| `docs/CODE_GUIDE.md` | Guía del código para humanos (mantenerla al día al añadir módulos) |
 | `tests/test_main.cpp` | Tests del framework (`psprecomp_tests`, vía ctest) |
 | `profiles/vcs/` | Perfil heredado de VCS (ignorado; no es parte de OceanCrab) |
 
@@ -344,7 +345,7 @@ al último checkpoint, "Level select" carga cualquier nivel; online van como eve
 renderer (no toca la memoria), sin HUD, mundo congelado (online viaja en `kCheatFreeze`), filtros propios y PNG en
 `<datos>/photos` (`PSPRECOMP_PHOTOS`); `PSPRECOMP_PHOTO_TEST=<cuadro>` lo prueba en headless.
 
-**Cheats** (`host/spongebob_cheats.hpp`, aplicados en `cheats_tick`): salud/vidas infinitas, moon jump (J: saltos infinitos; `PSPRECOMP_MOON_JUMP=1`),
+**Cheats** (`host/spongebob_cheats.{hpp,cpp}`, aplicados en `cheats_tick`, que vive en `spongebob_cheats.cpp`): salud/vidas infinitas, moon jump (J: saltos infinitos; `PSPRECOMP_MOON_JUMP=1`),
 llevar al jugador 2 al 1 / al 1 al 2 (F8/F9),
 turbo (Tab, sin pacing), guardar/cargar posición (F5/F7), velocidad de movimiento (suma (k−1)× el
 desplazamiento propio del jugador: `kMaxSpeed` se reescribe cada cuadro desde una constante compartida),

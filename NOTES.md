@@ -1630,3 +1630,13 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
 - **Paquetes de texturas** (`spongebob_texture_pack.*`): hash FNV-1a de tamaño + RGBA nivel 0; probado con las 2410 texturas
   del inicio del hub volcadas, teñidas y al doble: todo reemplazado y alineado. El volcado necesitaba PNG con alfa
   (sin él las sombras salían como cuadros negros).
+
+## 2026-12-17 (4) — 0.80.0: nota del desarrollador y código legible
+
+- History: último capítulo *A note from the developer* (texto del usuario, tal cual).
+- `docs/CODE_GUIDE.md`: guía en lenguaje llano para programadores nuevos (ideas, mapa de `host/`, vida de un cuadro,
+  receta para añadir una función, la regla del lockstep). Mantenerla al día al crear módulos.
+- `cheats_tick` (y con él dificultad, speedrun, logros y vibración) salió de `spongebob_profile.cpp` a
+  `spongebob_cheats.cpp`; lo que comparten está en `spongebob_profile_internal.hpp`. `PSPRECOMP_CHEAT_TEST` da lo mismo.
+- Cada header de `host/` empieza con un comentario de para qué sirve; se borró `ge_present_shader.hpp` (HLSL de DX12 sin uso).
+- Publicada la 0.80.0 (tag `v0.80.0`; CI, AppImage y Windows en verde).
