@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.80.0
+
+Online co-op and the mini games need this same version on every computer.
 
 ### Added
 - *Accessibility* (F1 › Settings › Accessibility, `[Accessibility]`): color blindness filters for protanopia, deuteranopia and tritanopia (`ColorFilter`, `ColorFilterStrength`), which shift the colors you cannot tell apart toward ones you can, and a high-contrast mode (`HighContrast = 0–100`) with stronger colors and dark outlines around shapes. They work with the other effects off; Vulkan window only.
@@ -11,6 +13,11 @@
 - *Texture packs* (F1 › Settings › Graphics › Texture pack, `[Mods]`): PNGs in `<data>/mods/textures` (any subfolder) replace the game's textures of the same name, at any size, with transparency. *Dump textures* writes each texture the game shows to `<data>/mods/dump/<name>.png` to start a pack from; *Reload* applies changes without restarting. Vulkan renderer only.
 - *Screen shape* (F1 › Settings › Graphics › Screen): 21:9 and 32:9 for ultrawide monitors, besides the original 16:9. The game shows more to the sides (the internal resolution grows wider, so it is more pixels and not a stretch) and the HUD keeps its shape. Applies after a restart; `[Widescreen] AspectRatio` still takes any shape.
 - *Subtitles* for voice lines (F1 › Settings › Accessibility, `[Accessibility] Subtitles`, `SubtitleSize`). The disc has text for only 46 of its 295 voice lines (the hub's conversations, which the game already shows), so the lines come from your own files: the first voice writes `en.txt` and `de.txt` in `<data>/subtitles` (`PSPRECOMP_SUBTITLES`) listing every line with a guess of who speaks; fill in the text and it shows up right away, for as long as the line plays. Ocean Crab ships no text of its own.
+- History: a last chapter, *A note from the developer*.
+- [`docs/CODE_GUIDE.md`](docs/CODE_GUIDE.md): a plain-language tour of the code for people who want to read or change it (how the recompiled game runs, what each file does, the life of a frame, how to add a feature). Every header in `profiles/spongebob/host/` now says what it is for.
+
+### Changed
+- The cheats and the modules that run with them each frame moved out of `spongebob_profile.cpp` into `spongebob_cheats.cpp`. No change in behavior.
 
 ### Fixed
 - F1 › Developer › Textures: ticking *Solo*, *Hide* or *Blink* on one row could tick another one too, with a red "conflicting ID" warning.
