@@ -2,6 +2,8 @@
 
 Thanks for helping! This project recompiles a commercial PSP game, so a few rules matter more than usual.
 
+If you are new to the code, read [`docs/CODE_GUIDE.md`](docs/CODE_GUIDE.md) first: it explains the ideas (guest and host, HLE, hooks, lockstep co-op) and where everything lives.
+
 ## Ground rules
 
 1. **Never commit game data.** That includes the EBOOT, ISO/CSO images, extracted assets, frame dumps and the generated AOT corpus (`profiles/*/generated/`, except `generated_units.hpp`). They are git-ignored; keep it that way.

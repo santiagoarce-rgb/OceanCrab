@@ -380,12 +380,14 @@ tests/                       Framework test suite
 packaging/appimage/          AppImage build
 packaging/windows/           Windows installer build (cross-compiled from Linux)
 server/rooms/                Room server for online co-op codes (a Cloudflare Worker)
-docs/                        Architecture, profile guide, configuration reference
+docs/                        Code guide, architecture, profile guide, configuration reference, file formats
 ```
+
+New to the code? Start with [`docs/CODE_GUIDE.md`](docs/CODE_GUIDE.md): a plain-language tour of how the recompiled game runs, where each part lives, and how to add a feature.
 
 ## Contributing
 
-Contributions are welcome, especially **auditing the remaining unlowered VFPU sites** in the generated corpus, CPU performance, the last rendering glitches, and reverse engineering game structures (phase 2). The debugging tools are listed in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md): frame profiler, texture skip/dump, object recording, and **input record/replay** (the game is deterministic, so a recorded play session replays exactly in a headless run, reaching any level). Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. It covers the commit style, the rule about never committing generated code or game data, and how to propose code generator changes.
+Contributions are welcome, especially **auditing the remaining unlowered VFPU sites** in the generated corpus, CPU performance, the last rendering glitches, and reverse engineering game structures (phase 2). The debugging tools are listed in [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md): frame profiler, texture skip/dump, object recording, and **input record/replay** (the game is deterministic, so a recorded play session replays exactly in a headless run, reaching any level). Read [`docs/CODE_GUIDE.md`](docs/CODE_GUIDE.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) first. It covers the commit style, the rule about never committing generated code or game data, and how to propose code generator changes.
 
 General-purpose fixes to the framework are intended to go back upstream to PSPRecomp.
 
