@@ -63,8 +63,9 @@ void photo_end_shot(bool saved);
 // Where photos go: PSPRECOMP_PHOTOS, or <data folder>/photos.
 [[nodiscard]] std::filesystem::path photo_folder();
 
-// A PNG of 8-bit pixels; bgra = blue first. False if the file cannot be written.
+// A PNG of 8-bit pixels; bgra = blue first; alpha = keep the fourth byte (RGBA PNG).
+// False if the file cannot be written.
 bool write_png(const std::filesystem::path &path, const std::uint8_t *pixels, std::uint32_t width,
-               std::uint32_t height, std::uint32_t pitch, bool bgra);
+               std::uint32_t height, std::uint32_t pitch, bool bgra, bool alpha = false);
 
 }  // namespace spongebob

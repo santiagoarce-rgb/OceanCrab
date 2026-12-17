@@ -16,6 +16,7 @@
 #include "spongebob_speedrun.hpp"
 #include "spongebob_achievements.hpp"
 #include "spongebob_gamepad.hpp"
+#include "spongebob_texture_pack.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
@@ -281,6 +282,7 @@ void graphics_menu() {
         save_spongebob_setting("Display", "Fullscreen", fullscreen ? "true" : "false");
     }
 
+    texture_pack_menu();
     ImGui::SeparatorText("Post-processing");
     if (!ge_gpu_backend_presents_directly())
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Needs the Vulkan window (not PSPRECOMP_PRESENT=sdl).");

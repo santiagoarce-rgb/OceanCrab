@@ -233,6 +233,12 @@ struct SpeedrunConfiguration {
     std::string livesplit;  // LiveSplit Server "host:port", "" = off
 };
 
+// [Mods] (spongebob_texture_pack.hpp).
+struct ModsConfiguration {
+    bool texture_pack{true};    // use <data>/mods/textures when it has pictures
+    bool dump_textures{false};  // write each texture to <data>/mods/dump
+};
+
 struct DiscordConfiguration {
     bool rich_presence{true};  // spongebob_discord.hpp
 };
@@ -253,6 +259,7 @@ struct SpongebobConfiguration {
     DifficultyConfiguration difficulty{};
     SpeedrunConfiguration speedrun{};
     GamepadConfiguration gamepad{};
+    ModsConfiguration mods{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};

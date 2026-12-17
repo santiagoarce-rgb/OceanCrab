@@ -24,6 +24,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_speedrun.cpp
     host/spongebob_achievements.cpp
     host/spongebob_gamepad.cpp
+    host/spongebob_texture_pack.cpp
     host/spongebob_user_shader.cpp
     host/spongebob_photo.cpp
     host/spongebob_runtime_log.cpp
@@ -134,6 +135,12 @@ FetchContent_Declare(imgui
     GIT_TAG v1.91.9b
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(imgui)
+# Texture packs read PNGs (spongebob_texture_pack.cpp): stb_image, public domain.
+FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7)
+FetchContent_MakeAvailable(stb)
+target_include_directories(SpongeBobNative SYSTEM PRIVATE ${stb_SOURCE_DIR})
 add_library(spongebob_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp

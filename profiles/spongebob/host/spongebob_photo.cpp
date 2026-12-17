@@ -143,10 +143,10 @@ void chunk(std::vector<std::uint8_t> &out, const char *type, const std::vector<s
 }  // namespace
 
 bool write_png(const fs::path &path, const std::uint8_t *pixels, std::uint32_t width, std::uint32_t height,
-               std::uint32_t pitch, bool bgra) {
-    // Rows of RGB with a filter byte (0) each.
+               std::uint32_t pitch, bool bgra, bool alpha) {
+    // Rows of RGB (or RGBA) with a filter byte (0) each.
     std::vector<std::uint8_t> raw;
-    raw.reserve(static_cast<std::size_t>(width * 3u + 1u) * height);
+    raw.reserve(static_cast<std::size_t>(width * (alpha ? 4u : 3u) + 1u) * height);
     for (std::uint32_t y = 0u; y < height; ++y) {
         raw.push_back(0u);
         const std::uint8_t *row = pixels + static_cast<std::size_t>(y) * pitch;
@@ -155,6 +155,7 @@ bool write_png(const fs::path &path, const std::uint8_t *pixels, std::uint32_t w
             raw.push_back(bgra ? p[2] : p[0]);
             raw.push_back(p[1]);
             raw.push_back(bgra ? p[0] : p[2]);
+            if (alpha) raw.push_back(p[3]);
         }
     }
     std::vector<std::uint8_t> zlib = {0x78u, 0x01u};
@@ -182,7 +183,7 @@ bool write_png(const fs::path &path, const std::uint8_t *pixels, std::uint32_t w
     std::vector<std::uint8_t> header;
     put32(header, width);
     put32(header, height);
-    header.insert(header.end(), {8u, 2u, 0u, 0u, 0u});  // 8 bits, RGB
+    header.insert(header.end(), {8u, alpha ? std::uint8_t{6u} : std::uint8_t{2u}, 0u, 0u, 0u});  // 8 bits, RGB(A)
     chunk(file, "IHDR", header);
     chunk(file, "IDAT", zlib);
     chunk(file, "IEND", {});

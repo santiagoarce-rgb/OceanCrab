@@ -324,6 +324,10 @@ tras un golpe en el mismo nivel; `hasta_nivel9.bin` solo los golpea una vez (2�
 **Gamepad** (`host/spongebob_gamepad.*`, `[Gamepad] cross = a`…, `Rumble`, `Gyro`): remapeo en `pad_buttons`
 (`display_window_sdl.cpp`; -2/-3 = gatillos), vibración desde `gamepad_tick` (lee salud/vidas/enemigos), giroscopio sumado a
 `camera_x/y` (`add_gyro_camera`). En headless no hay controles: vibración y giroscopio sin probar con hardware.
+**Paquetes de texturas** (`host/spongebob_texture_pack.*`, `[Mods] TexturePack/DumpTextures`): en `prepare_texture` del backend
+Vulkan; nombre = FNV-1a de tamaño + píxeles RGBA del nivel 0 (`<16 hex>.png`), `<datos>/mods/textures/**` (`PSPRECOMP_TEXTURE_PACK`),
+volcado a `mods/dump` (`PSPRECOMP_TEXTURE_DUMP`, PNG con alfa: `write_png(..., alpha)`); cambiar de paquete sube la generación y las
+texturas se decodifican otra vez al dibujarse. Sin imágenes en el paquete no se calcula el hash.
 **Experiencia original** (F1 › Settings › Graphics, `apply_original_experience` en `spongebob_menu.cpp`): 1x, nearest, escala entera, sin efectos, 38.5 fps y la rejilla del LCD (`[Display] LcdGrid`, `record_lcd_grid` en `ge_gpu_backend_vulkan.cpp`: se multiplica sobre el swapchain tras el blit, antes del menú). **Oclusión ambiental y rayos de luz** (`AmbientOcclusion`, `LightRays`; `DepthEffects` en `ge_gpu_backend_vulkan.cpp`): se dibujan
 dentro del cuadro, entre el mundo 3D y el HUD (primer draw plano/ortográfico tras los de perspectiva en el target mostrado), desde
 la profundidad: distancia a media resolución (R32F) → AO + rayos (RGBA8) → mezcla `color*ao + luz*rayos`. La dirección de la luz

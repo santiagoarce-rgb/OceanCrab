@@ -7,6 +7,7 @@
 #include "spongebob_photo.hpp"
 #include "spongebob_post_process.hpp"
 #include "spongebob_accessibility.hpp"
+#include "spongebob_texture_pack.hpp"
 #include "spongebob_user_shader.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
@@ -135,6 +136,7 @@ struct Texture {
     bool dirty{};
     std::uint64_t signature_epoch{};
     std::uint64_t last_used_epoch{};
+    std::uint32_t pack_generation{};  // spongebob_texture_pack.hpp: decoded again when it changes
 };
 
 struct Staging {
@@ -1342,8 +1344,15 @@ bool prepare_texture(VulkanState &s, const GeGpuDrawDescriptor &draw, std::uint3
     if (width == 0u) width = draw.texture_width;
     if (height == 0u) height = draw.texture_height;
     if (width == 0u || height == 0u || rgba.empty() || mips == 0u) return false;
+    texture_pack_apply(width, height, mips, rgba);  // the player's own picture, if any (any size)
     const std::uint64_t key = texture_key(draw);
     Texture &texture = s.textures[key];
+    texture.pack_generation = texture_pack_generation();
+    if (texture.gpu.image != VK_NULL_HANDLE && (texture.gpu.width != width || texture.gpu.height != height ||
+                                               texture.mip_levels != mips)) {
+        destroy_image(s, texture.gpu);  // a picture of another size: a new image
+        texture.gpu = GpuImage{};
+    }
     texture.descriptor = draw;
     texture.rgba8 = std::move(rgba);
     texture.mip_levels = mips;
@@ -3653,6 +3662,7 @@ bool ge_gpu_backend_texture_available(const GeGpuDrawDescriptor &draw) noexcept 
     if (find_target(s, draw.texture_address) != nullptr) return true;
     const auto found = s.textures.find(texture_key(draw));
     if (found == s.textures.end() || found->second.gpu.image == VK_NULL_HANDLE) return false;
+    if (found->second.pack_generation != texture_pack_generation()) return false;  // the pack changed
     found->second.last_used_epoch = s.frame_epoch;
     return !found->second.dirty || !found->second.rgba8.empty();
 }
