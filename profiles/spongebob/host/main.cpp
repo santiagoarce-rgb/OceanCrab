@@ -8,6 +8,7 @@
 #include "spongebob_audio_output.hpp"
 #include "spongebob_coop.hpp"
 #include "spongebob_discord.hpp"
+#include "spongebob_game_control.hpp"
 #include "spongebob_profile.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
@@ -213,7 +214,8 @@ int main(int argc, char **argv) {
         spongebob::display_window_shutdown();
         spongebob::shutdown_ge_gpu_backend();
         spongebob::runtime_log_shutdown();
-        if (spongebob::coop_restart_requested()) {  // F1 > Co-op: again, with PSPRECOMP_COOP set
+        // F1 > Co-op (again, with PSPRECOMP_COOP set) or F1 > Game > Restart.
+        if (spongebob::coop_restart_requested() || spongebob::game_control().restart) {
             std::cout.flush();
 #ifdef _WIN32
             // There is no exec: wait for the new copy, as whoever started us does.

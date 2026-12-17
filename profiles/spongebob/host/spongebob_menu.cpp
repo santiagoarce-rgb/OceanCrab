@@ -57,6 +57,7 @@ std::unordered_map<std::uint64_t, GeVulkanUiTexture> g_ui_textures;
 bool g_ready{};
 bool g_open{};
 bool g_quit{};
+bool g_ask_restart{};  // open the "Restart the game?" question on the next frame
 // Settings > Controls: the slot waiting for a key press (-1 = none).
 int g_capture_action = -1;
 std::size_t g_capture_slot = 0u;
@@ -465,6 +466,8 @@ void levels_section() {
     ImGui::EndDisabled();
 }
 
+void restart_button(bool menu_item);  // below, next to the menu bar
+
 void game_menu() {
     GameControl &g = game_control();
     const auto toggle = [](const char *label, std::atomic<bool> &flag) {
@@ -489,6 +492,8 @@ void game_menu() {
         ImGui::TextDisabled("No Memory Stick: this run does not save.");
     else
         ImGui::TextUnformatted((memory_stick_root() / "PSP" / "SAVEDATA").string().c_str());
+    ImGui::SeparatorText("Restart");
+    restart_button(false);
     ImGui::SeparatorText("Pause");
     toggle("Paused", g.paused);
     ImGui::SameLine();
@@ -834,6 +839,34 @@ void cheats_menu() {
     ImGui::EndDisabled();
 }
 
+// F1 > Game > Restart and Ocean Crab > Restart game: asks first (unsaved progress is
+// lost). Not in online co-op: both computers must run the same game from the start.
+void restart_button(bool menu_item) {
+    const bool online = coop_online();
+    ImGui::BeginDisabled(online);
+    const bool pressed = menu_item ? ImGui::MenuItem("Restart game") : ImGui::Button("Restart the game");
+    ImGui::EndDisabled();
+    if (online) ImGui::SetItemTooltip("Not in online co-op: leave the session first.");
+    if (pressed) g_ask_restart = true;
+}
+
+void restart_question() {
+    if (g_ask_restart) {
+        ImGui::OpenPopup("Restart the game?");
+        g_ask_restart = false;
+    }
+    if (!ImGui::BeginPopupModal("Restart the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted("The game starts again from the beginning.\nAnything since your last save is lost.");
+    ImGui::Spacing();
+    if (ImGui::Button("Restart")) {
+        game_control().restart = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void draw_menu_bar() {
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("Ocean Crab")) {
@@ -853,6 +886,7 @@ void draw_menu_bar() {
         ImGui::TextDisabled("  %s", discord_status().c_str());
         ImGui::Separator();
         if (ImGui::MenuItem("Close menu", "F1")) g_open = false;
+        restart_button(true);
         if (ImGui::MenuItem("Quit")) g_quit = true;
         ImGui::EndMenu();
     }
@@ -1096,6 +1130,7 @@ bool menu_build() {
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
     if (g_open) draw_menu_bar();
+    if (g_open) restart_question();
     tools_render(g_open);
     coop_overlay();
     photo_overlay();

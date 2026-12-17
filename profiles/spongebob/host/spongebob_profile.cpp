@@ -2584,7 +2584,17 @@ void register_display_hle(psprecomp::Runtime &rt) {
             rt.stop("window closed");
             return;
         }
-        if (coop_restart_requested()) {
+        // PSPRECOMP_RESTART_AT=<frame>: press F1 > Game > Restart then (headless tests).
+        static const char *restart_at = std::getenv("PSPRECOMP_RESTART_AT");
+        if (restart_at != nullptr && frame_present_count == std::strtoull(restart_at, nullptr, 10)) {
+            game_control().restart = true;
+#ifdef _WIN32
+            _putenv_s("PSPRECOMP_RESTART_AT", "");  // only once: the new copy inherits the environment
+#else
+            unsetenv("PSPRECOMP_RESTART_AT");
+#endif
+        }
+        if (coop_restart_requested() || game_control().restart) {
             rt.stop("starting over");
             return;
         }
