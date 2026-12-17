@@ -252,9 +252,11 @@ void window(bool *open) {
         ImGui::TableSetupColumn("Draws");
         ImGui::TableSetupColumn("Verts", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
+        int row_id = 0;
         for (const auto &[key, entry] : rows) {
             const DrawInfo &d = entry.info;
-            ImGui::PushID(static_cast<int>(key ^ (key >> 32u)));
+            // Row position, not the 64-bit key: folding the key to an int let two textures share an ID.
+            ImGui::PushID(row_id++);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             {
