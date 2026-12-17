@@ -34,6 +34,9 @@ layout(push_constant) uniform Post {
     float tint;        // 0..1
     float warp;        // 0..1: the picture wobbles, as if under water or in a fever
     float pulse;       // 0..1: the corners darken with a heartbeat
+    int color_filter;  // accessibility: 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
+    float color_filter_strength;  // 0..1
+    float high_contrast;          // 0..1: stronger colors and dark outlines
 } pc;
 
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
@@ -63,6 +66,49 @@ float hash(vec2 p) {
     p = fract(p * vec2(443.897, 441.423));
     p += dot(p, p.yx + 19.19);
     return fract((p.x + p.y) * p.x);
+}
+
+// Daltonization: simulate how the viewer sees the color (Machado et al. 2009,
+// severity 1, linear RGB), then move what they lose into channels they see.
+vec3 to_linear(vec3 c) { return pow(c, vec3(2.2)); }
+vec3 to_srgb(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
+
+vec3 daltonize(vec3 color, int kind, float strength) {
+    mat3 sim;
+    if (kind == 1)
+        sim = mat3(0.152286, 0.114503, -0.003882, 1.052583, 0.786281, -0.048116, -0.204868, 0.099216, 1.051998);
+    else if (kind == 2)
+        sim = mat3(0.367322, 0.280085, -0.011820, 0.860646, 0.672501, 0.042940, -0.227968, 0.047413, 0.968881);
+    else
+        sim = mat3(1.255528, -0.078411, 0.004733, -0.076749, 0.930809, 0.691367, -0.178779, 0.147602, 0.303900);
+    vec3 lin = to_linear(color);
+    vec3 error = lin - sim * lin;
+    // Red/green loss goes to blue and brightness; blue loss goes to red and green.
+    vec3 shift = kind == 3 ? vec3(error.b * 0.7, error.b * 0.7, 0.0)
+                           : vec3(0.0, error.r * 0.7, error.r + error.g * 0.7);
+    return clamp(to_srgb(lin + shift * strength), 0.0, 1.0);
+}
+
+// High contrast: dark outlines where the brightness changes sharply (Sobel), and
+// stronger colors.
+vec3 high_contrast(vec3 color, vec2 uv, float amount) {
+    // Sampled two texels apart with bilinear filtering: the fine grain of
+    // textures (carpets, sand) blurs away and only shapes keep an outline.
+    vec2 o = pc.texel * 1.5;
+    float tl = luma(texture(u_frame, uv + vec2(-o.x, -o.y)).rgb);
+    float t = luma(texture(u_frame, uv + vec2(0.0, -o.y)).rgb);
+    float tr = luma(texture(u_frame, uv + vec2(o.x, -o.y)).rgb);
+    float l = luma(texture(u_frame, uv + vec2(-o.x, 0.0)).rgb);
+    float r = luma(texture(u_frame, uv + vec2(o.x, 0.0)).rgb);
+    float bl = luma(texture(u_frame, uv + vec2(-o.x, o.y)).rgb);
+    float b = luma(texture(u_frame, uv + vec2(0.0, o.y)).rgb);
+    float br = luma(texture(u_frame, uv + vec2(o.x, o.y)).rgb);
+    float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
+    float gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);
+    float edge = smoothstep(0.45, 1.0, sqrt(gx * gx + gy * gy));
+    color = (color - 0.5) * (1.0 + 0.35 * amount) + 0.5;
+    color = mix(vec3(luma(color)), color, 1.0 + 0.25 * amount);
+    return clamp(color, 0.0, 1.0) * (1.0 - edge * amount * 0.8);
 }
 
 void main() {
@@ -136,6 +182,9 @@ void main() {
         float line = 0.5 + 0.5 * cos(v_uv.y * 272.0 * 6.2831853);
         color *= 1.0 - pc.scanlines * 0.45 * line;
     }
+    if (pc.high_contrast > 0.0) color = high_contrast(clamp(color, 0.0, 1.0), uv, pc.high_contrast);
+    if (pc.color_filter != 0 && pc.color_filter_strength > 0.0)
+        color = daltonize(clamp(color, 0.0, 1.0), pc.color_filter, pc.color_filter_strength);
     if (pc.grain > 0.0)
         color += (hash(v_uv / pc.texel + fract(pc.time) * 1000.0) - 0.5) * pc.grain * 0.12;
     o_color = vec4(clamp(color, 0.0, 1.0), 1.0);

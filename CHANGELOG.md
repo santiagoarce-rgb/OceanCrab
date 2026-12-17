@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- *Accessibility* (F1 › Settings › Accessibility, `[Accessibility]`): color blindness filters for protanopia, deuteranopia and tritanopia (`ColorFilter`, `ColorFilterStrength`), which shift the colors you cannot tell apart toward ones you can, and a high-contrast mode (`HighContrast = 0–100`) with stronger colors and dark outlines around shapes. They work with the other effects off; Vulkan window only.
+
+### Fixed
+- F1 › Developer › Textures: ticking *Solo*, *Hide* or *Blink* on one row could tick another one too, with a red "conflicting ID" warning.
+
 ## 0.50.0 — The Big Preservation
 
 Online co-op and the mini games need this same version on every computer.

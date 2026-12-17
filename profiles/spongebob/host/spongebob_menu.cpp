@@ -1,5 +1,6 @@
 #include "spongebob_savedata.hpp"
 #include "spongebob_menu.hpp"
+#include "spongebob_accessibility.hpp"
 #include "spongebob_cut_levels.hpp"
 #include "spongebob_level.hpp"
 #include "spongebob_photo.hpp"
@@ -853,6 +854,10 @@ void draw_menu_bar() {
             graphics_menu();
             ImGui::EndMenu();
         }
+        if (ImGui::BeginMenu("Accessibility")) {
+            accessibility_menu();
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Game")) {
@@ -1084,6 +1089,7 @@ bool menu_build() {
             if (g_debug_panel == "graphics") graphics_menu();
             else if (g_debug_panel == "audio") audio_menu();
             else if (g_debug_panel == "controls") controls_menu();
+            else if (g_debug_panel == "accessibility") accessibility_menu();
             else if (g_debug_panel == "game") game_menu();
             else if (g_debug_panel == "coop") {
                 minigames_menu();

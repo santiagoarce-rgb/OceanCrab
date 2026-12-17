@@ -1,5 +1,6 @@
 #include "spongebob_render_config.hpp"
 #include "spongebob_post_process.hpp"
+#include "spongebob_accessibility.hpp"
 #include "spongebob_widescreen.hpp"
 
 #include <algorithm>
@@ -684,6 +685,10 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
         else if (section == "postprocess") {
             if (!apply_post_process_key(config.post, key, value))
                 warning(config, line_number, "bad [PostProcess] key or value '" + key + "'");
+        }
+        else if (section == "accessibility") {
+            if (!apply_accessibility_key(config.accessibility, key, value))
+                warning(config, line_number, "bad [Accessibility] key or value '" + key + "'");
         }
         else if (section == "discord") {
             if (key == "richpresence") {

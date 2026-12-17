@@ -6,6 +6,7 @@
 
 #include "spongebob_photo.hpp"
 #include "spongebob_post_process.hpp"
+#include "spongebob_accessibility.hpp"
 #include "spongebob_user_shader.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_runtime_log.hpp"
@@ -201,6 +202,8 @@ struct PostConstants {
     std::int32_t stage, fxaa, history_valid;
     float warmth;
     float tint[3], tint_amount, warp, pulse;
+    std::int32_t color_filter;  // spongebob_accessibility.hpp
+    float color_filter_strength, high_contrast;
 };
 
 struct PostProcessor {
@@ -2181,7 +2184,11 @@ void post_draw(VulkanState &s, VkCommandBuffer command, PostImage &target, VkDes
 // Run both stages on `source` (in SHADER_READ_ONLY_OPTIMAL). Returns the result,
 // left in TRANSFER_SRC_OPTIMAL, or null if post-processing is unavailable.
 GpuImage *record_post(VulkanState &s, VkCommandBuffer command, std::uint32_t frame, GpuImage &source,
-                      std::uint32_t width, std::uint32_t height, const PostProcessConfiguration &settings) {
+                      std::uint32_t width, std::uint32_t height, const PostProcessConfiguration &effects) {
+    // With the effects off only the accessibility filters run.
+    static const PostProcessConfiguration kNeutral{};
+    const PostProcessConfiguration &settings = effects.enabled ? effects : kNeutral;
+    const AccessibilityConfiguration &access = spongebob_render_configuration().accessibility;
     if (!ensure_post(s, width, height)) return nullptr;
     PostProcessor &post = s.post;
     PostImage &history = post.accum[post.current];
@@ -2230,6 +2237,9 @@ GpuImage *record_post(VulkanState &s, VkCommandBuffer command, std::uint32_t fra
     constants.tint_amount = percent(settings.tint);
     constants.warp = percent(settings.warp);
     constants.pulse = percent(settings.pulse);
+    constants.color_filter = access.color_filter;
+    constants.color_filter_strength = percent(access.color_filter_strength);
+    constants.high_contrast = percent(access.high_contrast);
     constants.time = static_cast<float>(SDL_GetTicks() % 100000u) / 1000.0f;
     // The glow spans about the same share of the screen at any resolution.
     const float lod = std::log2(std::max(1.0f, static_cast<float>(height) / 68.0f));
@@ -4376,7 +4386,8 @@ bool ge_gpu_backend_present_window(void (*overlay)(void *command_buffer), const 
         // Post-processing reads the frame in a shader; the window shows its result.
         GpuImage *shown = source;
         const PostProcessConfiguration &effects = post_process_effective();
-        const bool built_in = post_process_active(effects);
+        const bool built_in = post_process_active(effects) ||
+                              accessibility_filters_active(spongebob_render_configuration().accessibility);
         // The player's own shader (it compiles here when its file changes).
         const std::shared_ptr<const UserShaderProgram> program = user_shader_poll();
         if (built_in || program) {

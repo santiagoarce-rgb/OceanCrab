@@ -18,6 +18,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/display_window_sdl.cpp
     host/spongebob_render_config.cpp
     host/spongebob_post_process.cpp
+    host/spongebob_accessibility.cpp
     host/spongebob_user_shader.cpp
     host/spongebob_photo.cpp
     host/spongebob_runtime_log.cpp

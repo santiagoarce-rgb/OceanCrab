@@ -192,6 +192,13 @@ struct PostProcessConfiguration {
     std::array<std::int32_t, 4> shader_params{50, 50, 50, 50};  // 0-100, oc.params in the shader
 };
 
+// [Accessibility] (F1 > Settings > Accessibility, spongebob_accessibility.hpp).
+struct AccessibilityConfiguration {
+    std::int32_t color_filter{0};            // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
+    std::int32_t color_filter_strength{100}; // 0-100
+    std::int32_t high_contrast{0};           // 0-100: stronger colors and dark outlines
+};
+
 struct DiscordConfiguration {
     bool rich_presence{true};  // spongebob_discord.hpp
 };
@@ -208,6 +215,7 @@ struct SpongebobConfiguration {
     CoopConfiguration coop{};
     DiscordConfiguration discord{};
     PostProcessConfiguration post{};
+    AccessibilityConfiguration accessibility{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};
