@@ -44,6 +44,17 @@ void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) 
     auto &mem = rt.memory();
     const std::uint32_t player = g::find_player(mem);
     const bool online = coop_online();
+    // PSPRECOMP_TURBO=<first>-<last>: hold Tab (turbo) over those frames (headless tests).
+    static const auto turbo_frames = []() -> std::pair<std::uint64_t, std::uint64_t> {
+        const char *text = std::getenv("PSPRECOMP_TURBO");
+        if (text == nullptr) return {1u, 0u};
+        const char *dash = std::strchr(text, '-');
+        return {std::strtoull(text, nullptr, 10), dash != nullptr ? std::strtoull(dash + 1, nullptr, 10) : ~0ull};
+    }();
+    if (turbo_frames.first <= turbo_frames.second) {
+        const std::uint64_t frame = profile_frame_count();
+        c.turbo_held = frame >= turbo_frames.first && frame <= turbo_frames.second;
+    }
     // PSPRECOMP_CHEAT_EVENT=<frame>:<what>[,...]: press a cheat at that frame
     // (headless runs, online too). what = save, load, p2top1, p1top2, camera,
     // lives=<n>, score=<n>, health, moon (the last two turn on), checkpoint,

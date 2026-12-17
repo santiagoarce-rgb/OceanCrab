@@ -4017,6 +4017,23 @@ bool ge_draw_is_distant_detail(const psprecomp::GuestMemory &memory,
     return true;
 }
 
+bool ge_draw_advance(const std::array<std::uint32_t, 256> &commands,
+                     std::uint32_t vertex_address,
+                     std::uint32_t index_address,
+                     std::uint32_t primitive_data,
+                     std::uint32_t &next_vertex_address,
+                     std::uint32_t &next_index_address) {
+    const std::uint32_t count = primitive_data & 0xFFFFu;
+    VertexLayout layout{};
+    std::string error;
+    if (!build_vertex_layout_cached(data24(commands[0x12u]), layout, error)) return false;
+    // What the GE does after a draw: walk past its vertices, or its indices.
+    const std::uint32_t isize = index_size(layout.index_type);
+    next_vertex_address = isize == 0u ? vertex_address + count * layout.stride : vertex_address;
+    next_index_address = isize == 0u ? index_address : index_address + count * isize;
+    return true;
+}
+
 void join_ge_vertex_jobs() { ge_vertex_jobs().join(); }
 
 bool render_ge_primitive(psprecomp::GuestMemory &memory,

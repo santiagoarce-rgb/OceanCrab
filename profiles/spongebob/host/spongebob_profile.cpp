@@ -375,6 +375,25 @@ std::uint32_t object_distance_scale() {
 float scenery_base_far();
 float scenery_written_far();
 
+// Turbo (hold Tab) runs the game as fast as the computer can. Drawing and
+// presenting every frame would take most of that time, so while it is held only
+// about 60 frames a second (of wall time) are drawn and shown; the rest run the
+// game's logic only. True while the current frame's draws are being skipped.
+bool turbo_skipping_frame = false;
+
+// Called after each frame is shown: whether the next one is drawn.
+bool turbo_skip_next_frame() {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point last_drawn{};
+    const bool turbo = cheats().turbo_enabled && cheats().turbo_held && !coop_online();
+    const clock::time_point now = clock::now();
+    if (!turbo || now - last_drawn >= std::chrono::microseconds(16000)) {
+        last_drawn = now;
+        return false;
+    }
+    return true;
+}
+
 bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
     struct JoinVertexJobs { ~JoinVertexJobs() { join_ge_vertex_jobs(); } } join_on_return;
     constexpr std::uint32_t kMaximumCommandsPerRun = 4'000'000u;
@@ -450,6 +469,15 @@ bool execute_ge_list(psprecomp::Runtime &rt, GeListRecord &list) {
             break;
         case kGeCommandPrimitive: {
             ProfileScope prim_scope(frame_profile.ge_prim_ns);
+            if (turbo_skipping_frame) {
+                std::uint32_t next_vertex = 0u, next_index = 0u;
+                if (ge_draw_advance(ge_state.commands, ge_state.vertex_address, ge_state.index_address, data,
+                                    next_vertex, next_index)) {
+                    ge_state.vertex_address = next_vertex;
+                    ge_state.index_address = next_index;
+                    break;
+                }
+            }
             if (ge_state.transform.projection[11] != 0.0f)  // perspective (w = -z)
                 last_perspective_projection = ge_state.transform.projection;
             GeRenderStats stats{};
@@ -1975,6 +2003,12 @@ void present_display_frame(psprecomp::Runtime &rt) {
     ge_diag_frame_tick();
     if (display_state.frame_buffer == 0u) return;
     frame_profile_tick();
+    const bool skipped = turbo_skipping_frame;
+    turbo_skipping_frame = turbo_skip_next_frame();
+    if (skipped) {  // turbo: nothing was drawn, keep showing the last frame
+        if (ge_gpu_backend_active()) (void)ge_gpu_backend_finish_color_frame(virtual_time_us / kVblankPeriodUs);
+        return;
+    }
     if (ge_gpu_backend_active()) {
         const std::uint64_t vblank = virtual_time_us / kVblankPeriodUs;
         {

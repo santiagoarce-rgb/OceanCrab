@@ -90,6 +90,15 @@ bool test_ge_bounding_box(const psprecomp::GuestMemory &memory,
                           GeBoundingBoxResult &result,
                           std::string &error);
 
+// Where the GE's vertex and index pointers end up after a draw, without drawing it
+// (for draws that are skipped). False if the vertex format cannot be read.
+[[nodiscard]] bool ge_draw_advance(const std::array<std::uint32_t, 256> &commands,
+                                   std::uint32_t vertex_address,
+                                   std::uint32_t index_address,
+                                   std::uint32_t primitive_data,
+                                   std::uint32_t &next_vertex_address,
+                                   std::uint32_t &next_index_address);
+
 // Rendering.DistantDetail: true when the draw lies wholly beyond `base_far` (view space)
 // and its bounding sphere would cover fewer than `min_pixels` lines (of 272).
 [[nodiscard]] bool ge_draw_is_distant_detail(const psprecomp::GuestMemory &memory,
