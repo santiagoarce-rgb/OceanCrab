@@ -5,6 +5,7 @@
 #include "texts.hpp"
 #include "collection.hpp"
 #include "unused.hpp"
+#include "extract.hpp"
 #include "media.hpp"
 #include "models.hpp"
 #include "export.hpp"
@@ -114,12 +115,27 @@ int terminal(const Locations &where, int argc, char **argv) {
                     std::cout << "Updated to Ocean Crab " << release.version
                               << (update_kind() == UpdateKind::Installer ? ": follow the installer." : ".") << std::endl;
                 }
+            } else if (option == "--extract" && has_value) {
+                const fs::path out = argv[++i];
+                ExtractWhat what;
+                for (; i + 1 < argc && std::string(argv[i + 1]).starts_with("--") &&
+                       (std::string(argv[i + 1]) == "--models" || std::string(argv[i + 1]) == "--levels" || std::string(argv[i + 1]) == "--raw");
+                     ++i) {
+                    const std::string flag = argv[i + 1];
+                    what.models |= flag == "--models";
+                    what.levels |= flag == "--levels";
+                    what.raw |= flag == "--raw";
+                }
+                if (!fs::is_directory(where.game() / "PSP_GAME" / "USRDIR")) throw std::runtime_error("Give the disc first: --disc <iso>");
+                watch([&] { extract_everything(where.game() / "PSP_GAME", where.eboot(), out, what, progress); });
+                std::cout << progress.text() << std::endl;
             } else if (option == "--play") {
                 if (what_is_missing(where) != Need::Nothing) throw std::runtime_error("The game is not ready: --build");
                 if (!play(where)) throw std::runtime_error("The game stopped: " + (where.data / "game.log").string());
             } else {
                 std::cerr << "OceanCrab [--disc <iso>] [--eboot <decrypted EBOOT>] [--build] [--play]\n"
-                             "          [--check-update] [--update]\n";
+                             "          [--check-update] [--update]\n"
+                             "          [--extract <folder> [--models] [--levels] [--raw]]\n";
                 return option == "--help" ? 0 : 2;
             }
         }

@@ -60,6 +60,8 @@ FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de
 `OCEANCRAB_SHOT_MODEL`/`_LEVEL`. **Museum** (botón junto a History; tarjetas a cada página). **Text** (`launcher/texts.*`): `strdb_<idioma>.pkg` (UTF-16, `@CLAVE<tab>texto`)
 y los Lua 5.1 compilados de `scripts.pkg` como listado (desensamblador propio); voz de cada línea por los pares
 `Sound.PlayLocalized("X.wav")` → `Dialogue.Set("<archivo>_<CLAVE>")` de los scripts. `OCEANCRAB_SHOT_TEXT=<archivo>:<CLAVE> | scripts:<x.lua>[:<filtro>] | museum`.
+**Extraer** (`launcher/extract.*`): `AppRun --extract <carpeta> [--models] [--levels] [--raw]` (~15 s; modelos ~2.5 min);
+formatos documentados en `docs/formats/` (mantenerlos al día al descubrir algo).
 **Unused** (`launcher/unused.*`): nombres que ningún otro archivo (ni el EBOOT) menciona; sonidos sueltos y `.rtf`/`.bmp`
 (los textos no: el EBOOT arma sus nombres), niveles cortados (botón al visor), modelos `!named` y cadenas del EBOOT;
 `OCEANCRAB_SHOT_TEXT=unused[:<pestaña 0-4>]`.
