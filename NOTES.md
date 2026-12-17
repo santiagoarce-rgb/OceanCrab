@@ -1661,3 +1661,28 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
 - **Reiniciar**: `game_control().restart` → `rt.stop("starting over")` en el VBlank → `main.cpp` reejecuta (como el co-op).
 - **Dispositivos**: `[Controls] Player1Device/Player2Device`; `g_pads` pasó de 2 a 4. Teclado al jugador 2 = el bloque del
   teclado escribe en `g_keyboard_player2` y `display_window_input_player2` lo devuelve. Sin probar con controles reales.
+
+## 2026-12-17 (5) — 🔬 estudio del VFPU: fidelidad instrucción por instrucción (pedido del usuario)
+
+- **Inventario** (`.text` completo, `dump_function` + desensamblador VFPU propio en el scratchpad): solo **744** instrucciones
+  VFPU de 14 tipos: `lv.q` 224, `sv.q` 129, `vmov` 83, `vscl`/`vi2s`/`vf2iz` 64 c/u, `mfv` 41, `mtv` 39, `vflush` 10,
+  `lv.s` 10, `vtfm` 8, `vmmov` 6, `vpfxs` 1, `vmmul` 1. Por zonas:
+  - `CPSPGraphics3D::vfunc_19` (`0x089A30C0`): `vmmul.q` (producto de matrices), ~3.3 M llamadas hasta el hub.
+  - `CPSPPolyChopper::vfunc_01`: 8 `vtfm.q` (transformar vértices al recortar polígonos).
+  - `0x089D5DA4–0x089D7xxx`: `vscl.q` → `vf2iz.q` → `vi2s.q` (float → PCM de 16 bits; audio de Bink).
+  - `0x08A0A95C…`: `memcpy` con VFPU (`lv.q`/`sv.q` + `vmmov.t`/`vmov.t` para realinear), `memset` (`0x08A0B0C4`:
+    `vpfxs` xxxx + `vmov.q` para repetir el byte, 7 778 llamadas) y rutinas que guardan/restauran/reinician todo el estado
+    del VFPU (`0x08A0ABD4`, `0x08A0AE00`, `0x08A0AEF4`, `0x08A0AFE8`, `0x08A0B034`, `0x08A0B07C`).
+- **Comparado con PPSSPP** (`Core/MIPS/InterpreterVFPU.cpp`, `MIPSVFPUUtils.cpp`): `ReadVector/WriteVector/ReadMatrix/
+  WriteMatrix` (incluida la matriz transpuesta con desplazamiento), `vmmov`, `vscl`, `vf2iz` (NaN → 0x7FFFFFFF, saturación),
+  `vi2s`, `vmov` con prefijos, `vpfx`, `vflush`, `lv.q/sv.q/lv.s` coinciden.
+- **Diferencias**:
+  1. **`mfvc`/`mtvc` mal traducidos** (bug genérico del codegen): `codegen_main.cpp` emite `d.word & 0x7F` para `Mfv`/`Mtv`, y
+     se pierde el bit 7 que elige un registro de control: `mtv $r8, ctrl11` escribe en el registro de datos 0x0B. Solo lo
+     usan las rutinas de guardar/restaurar estado, que **no corren nunca** (0 llamadas hasta el hub, medido con
+     `PSPRECOMP_COUNT_PC` + `PSPRECOMP_NO_CHAIN`); `mfv $zero, ctrl127` (sincronía) no hace nada en ningún caso.
+  2. `vmmul`/`vtfm`: PPSSPP usa un producto punto con el redondeo del hardware (`vfpu_dot`), pone los NaN en `0x7F800001` y
+     los denormales a cero con signo; nosotros sumamos en orden con floats IEEE. Diferencias en el último bit, deterministas
+     (todo compila con `-ffp-contract=off`).
+- `PSPRECOMP_COUNT_PC` no imprimía nada: nadie llamaba a `report_counted_pcs()` (ahora `main.cpp` al terminar) y con
+  encadenado (`invoke_chained_direct`) no cuenta: usar `PSPRECOMP_NO_CHAIN=1`.

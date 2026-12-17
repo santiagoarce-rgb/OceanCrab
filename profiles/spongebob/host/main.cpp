@@ -201,6 +201,7 @@ int main(int argc, char **argv) {
         if (!spongebob::coop_restart_requested()) runtime.run(elf.runtime_entry(), max_dispatches);
 
         std::cout << "Runtime stopped: " << runtime.stop_reason() << "\n";
+        psprecomp::report_counted_pcs();  // PSPRECOMP_COUNT_PC: how often each address ran
 
         // HLE call census (PSPRECOMP_HLE_HISTOGRAM=1) — tells which imports each
         // subsystem actually reached, and resolves NID names for free.

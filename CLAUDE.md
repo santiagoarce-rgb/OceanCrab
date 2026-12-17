@@ -221,7 +221,7 @@ que marcarlos así.
 **Depuración del runtime / dispatch**
 - `PSPRECOMP_TRACE`, `PSPRECOMP_TRACE_PC=<addr>`, `PSPRECOMP_TRACE_MEM`, `PSPRECOMP_TRACE_ON_ERROR`
 - `PSPRECOMP_STRICT_PC_PROGRESS`, `PSPRECOMP_PROGRESS_EVERY=<n>`
-- `PSPRECOMP_COUNT_PC=<lista de PCs>`, `PSPRECOMP_REPORT_DISPATCH_COUNT`
+- `PSPRECOMP_COUNT_PC=<lista de PCs>` (máx. 8; imprime `[count-pc]` al terminar; con `PSPRECOMP_NO_CHAIN=1` o no ve las llamadas encadenadas), `PSPRECOMP_REPORT_DISPATCH_COUNT`
 - `PSPRECOMP_PROFILE_DISPATCH`, `PSPRECOMP_PROFILE_DISPATCH_START`, `PSPRECOMP_PROFILE_DISPATCH_COUNT`
 - `PSPRECOMP_HLE_HISTOGRAM` — histograma de llamadas HLE por NID.
 - `PSPRECOMP_CHAIN_DEPTH=<n>`, `PSPRECOMP_NO_CHAIN` — límite / desactivar encadenado directo.
