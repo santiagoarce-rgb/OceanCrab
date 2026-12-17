@@ -1,0 +1,10 @@
+# Write a C++ header with a font file's bytes (the subtitles' font).
+if(NOT FONT OR NOT OUT OR NOT NAME)
+    message(FATAL_ERROR "embed_font.cmake requires FONT, OUT and NAME")
+endif()
+file(READ "${FONT}" hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+string(REGEX REPLACE "(0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,)" "\\1\n" bytes "${bytes}")
+get_filename_component(_dir "${OUT}" DIRECTORY)
+file(MAKE_DIRECTORY "${_dir}")
+file(WRITE "${OUT}" "#pragma once\n// Generated from ${FONT} by embed_font.cmake.\nalignas(4) static const unsigned char ${NAME}[] = {\n${bytes}};\n")

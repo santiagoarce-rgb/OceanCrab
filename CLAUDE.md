@@ -307,7 +307,10 @@ no tenga el foco, sin sonido, tarjeta copiada a `<memstick>-player2`, mitad dere
 Navegar en headless: `CHEAT_EVENT=4000:level=20` (menú Mini Games), anfitrión abajo+X, invitado abajo×2+X (ver `NOTES`).
 **Post-procesado** (`host/spongebob_post_process.*`, `[PostProcess]`, F1 › Settings › Graphics): motion blur, bloom, FXAA,
 color, viñeta, scanlines, tinte (`TintColor`), ondulación (`Warp`) y latido (`Pulse`)…, con presets normales y de miedo; solo en la ruta Vulkan.
-**Accesibilidad** (`host/spongebob_accessibility.*`, `[Accessibility]`, F1 › Settings › Accessibility): filtros de daltonismo (Machado 2009 + daltonización) y alto contraste (Sobel + color) en `post.frag`; corren aunque `[PostProcess] Enabled` esté apagado (`record_post` usa ajustes neutros), solo Vulkan.
+**Accesibilidad** (`host/spongebob_accessibility.*`, `[Accessibility]`, F1 › Settings › Accessibility): filtros de daltonismo (Machado 2009 + daltonización) y alto contraste (Sobel + color) en `post.frag`; corren aunque `[PostProcess] Enabled` esté apagado (`record_post` usa ajustes neutros), solo Vulkan. **Subtítulos** (`host/spongebob_subtitles.*`): el disco no trae texto para 249 de 295 voces; se leen de
+`<datos>/subtitles/<en|de>.txt` (`VOZ<tab>texto`, plantilla escrita a la primera voz, recarga al guardar) y salen al abrir
+`sound/<nivel>_<idioma>/<VOZ>.wav` (`cut_level_file` → `subtitles_file_opened`), tanto como dura el VAG. **No escribir
+transcripciones nosotros.** Fuente Roboto de ImGui embebida (`host/embed_font.cmake`). `PSPRECOMP_SUBTITLE_LOG` traza cada voz.
 **Experiencia original** (F1 › Settings › Graphics, `apply_original_experience` en `spongebob_menu.cpp`): 1x, nearest, escala entera, sin efectos, 38.5 fps y la rejilla del LCD (`[Display] LcdGrid`, `record_lcd_grid` en `ge_gpu_backend_vulkan.cpp`: se multiplica sobre el swapchain tras el blit, antes del menú). **Oclusión ambiental y rayos de luz** (`AmbientOcclusion`, `LightRays`; `DepthEffects` en `ge_gpu_backend_vulkan.cpp`): se dibujan
 dentro del cuadro, entre el mundo 3D y el HUD (primer draw plano/ortográfico tras los de perspectiva en el target mostrado), desde
 la profundidad: distancia a media resolución (R32F) → AO + rayos (RGBA8) → mezcla `color*ao + luz*rayos`. La dirección de la luz

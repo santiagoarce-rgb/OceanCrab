@@ -19,6 +19,7 @@ set(SPONGEBOB_HOST_SOURCES
     host/spongebob_render_config.cpp
     host/spongebob_post_process.cpp
     host/spongebob_accessibility.cpp
+    host/spongebob_subtitles.cpp
     host/spongebob_user_shader.cpp
     host/spongebob_photo.cpp
     host/spongebob_runtime_log.cpp
@@ -166,10 +167,22 @@ add_custom_command(
     COMMENT "Compiling Vulkan GE shaders"
     VERBATIM)
 add_custom_target(spongebob_ge_spirv DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
-add_dependencies(SpongeBobNative spongebob_ge_spirv)
+# The subtitles' font: Roboto Medium from Dear ImGui's misc/fonts (Apache License 2.0).
+set(SPONGEBOB_FONT_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/fonts/subtitle_font.hpp)
+add_custom_command(
+    OUTPUT ${SPONGEBOB_FONT_HEADER}
+    COMMAND ${CMAKE_COMMAND} -DFONT=${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf -DOUT=${SPONGEBOB_FONT_HEADER}
+        -DNAME=kSubtitleFont -P ${CMAKE_CURRENT_SOURCE_DIR}/host/embed_font.cmake
+    DEPENDS ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf ${CMAKE_CURRENT_SOURCE_DIR}/host/embed_font.cmake
+    COMMENT "Embedding the subtitle font"
+    VERBATIM)
+add_custom_target(spongebob_subtitle_font DEPENDS ${SPONGEBOB_FONT_HEADER})
+add_dependencies(SpongeBobNative spongebob_ge_spirv spongebob_subtitle_font)
 target_include_directories(SpongeBobNative BEFORE PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/ge_gpu_backend_vulkan.cpp
     PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_GE_SPV_HEADER})
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/host/spongebob_subtitles.cpp
+    PROPERTIES OBJECT_DEPENDS ${SPONGEBOB_FONT_HEADER})
 
 # Online co-op compares both computers' memory: no fused multiply-add in host code that writes it.
 set_source_files_properties(host/spongebob_camera_stick.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")

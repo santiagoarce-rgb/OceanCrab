@@ -1,5 +1,7 @@
 #include "spongebob_accessibility.hpp"
 
+#include "spongebob_subtitles.hpp"
+
 #include <imgui.h>
 
 #include <cstdlib>
@@ -34,6 +36,21 @@ bool apply_accessibility_key(AccessibilityConfiguration &settings, const std::st
     }
     if (key == "colorfilterstrength") return parse_percent(value, settings.color_filter_strength);
     if (key == "highcontrast") return parse_percent(value, settings.high_contrast);
+    if (key == "subtitles") {
+        std::string v = value;
+        for (char &c : v) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        if (v == "1" || v == "true" || v == "on" || v == "yes") settings.subtitles = true;
+        else if (v == "0" || v == "false" || v == "off" || v == "no") settings.subtitles = false;
+        else return false;
+        return true;
+    }
+    if (key == "subtitlesize") {
+        char *end = nullptr;
+        const long number = std::strtol(value.c_str(), &end, 10);
+        if (end == value.c_str() || *end != '\0' || number < 50 || number > 250) return false;
+        settings.subtitle_size = static_cast<std::int32_t>(number);
+        return true;
+    }
     return false;
 }
 
@@ -42,6 +59,7 @@ bool accessibility_filters_active(const AccessibilityConfiguration &settings) no
 }
 
 void accessibility_menu() {
+    subtitles_menu();
     AccessibilityConfiguration &settings = spongebob_render_configuration_mutable().accessibility;
     ImGui::SeparatorText("Color");
     int filter = settings.color_filter;

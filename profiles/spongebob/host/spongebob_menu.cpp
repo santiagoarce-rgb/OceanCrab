@@ -1,6 +1,7 @@
 #include "spongebob_savedata.hpp"
 #include "spongebob_menu.hpp"
 #include "spongebob_accessibility.hpp"
+#include "spongebob_subtitles.hpp"
 #include "spongebob_cut_levels.hpp"
 #include "spongebob_level.hpp"
 #include "spongebob_photo.hpp"
@@ -936,6 +937,7 @@ void menu_start(SDL_Window *window) {
     style.WindowRounding = 6.0f;
     style.FrameRounding = 4.0f;
     style.PopupRounding = 6.0f;
+    subtitles_load_font();
     const RenderingConfiguration &r = spongebob_render_configuration().rendering;
     g_startup = {r.internal_resolution_mode, r.internal_scale, r.msaa, r.anisotropic_filtering};
     game_control().pause_with_menu = spongebob_render_configuration().timing.pause_when_menu_open;
@@ -1071,7 +1073,9 @@ void menu_draw_vulkan(void *command_buffer) {
 }
 
 bool menu_build() {
-    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty() && !photo_mode_active())) return false;
+    if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty() && !photo_mode_active() &&
+                     !subtitles_showing()))
+        return false;
     if (g_vulkan)
         ImGui_ImplVulkan_NewFrame();
     else
@@ -1082,6 +1086,7 @@ bool menu_build() {
     tools_render(g_open);
     coop_overlay();
     photo_overlay();
+    subtitles_overlay();
     if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
         bool keep = true;

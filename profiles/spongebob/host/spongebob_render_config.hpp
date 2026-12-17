@@ -197,6 +197,8 @@ struct AccessibilityConfiguration {
     std::int32_t color_filter{0};            // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     std::int32_t color_filter_strength{100}; // 0-100
     std::int32_t high_contrast{0};           // 0-100: stronger colors and dark outlines
+    bool subtitles{true};                    // spongebob_subtitles.hpp (the player's own files)
+    std::int32_t subtitle_size{100};         // 50-250
 };
 
 struct DiscordConfiguration {
