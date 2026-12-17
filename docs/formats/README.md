@@ -11,18 +11,18 @@ OceanCrab --extract <folder> [--models] [--levels] [--raw]
 ```
 
 `sounds/` (WAV), `textures/` (PNG), `text/` (CSV, four languages), `scripts/` (Lua listings) and `unused.txt`; `--models` and
-`--levels` add glTF (`.glb`, Blender: *File › Import › glTF 2.0*) and `--raw` every package's files as they are stored.
+`--levels` add glTF (`.glb`, Blender: *File › Import › glTF 2.0*; animated models with their skeleton and animations) and `--raw` every package's files as they are stored.
 
 | Page | Files |
 |---|---|
 | [packages.md](packages.md) | `USRDIR/pkg/*.pkg`, and the level manifests `.mnf` |
 | [textures.md](textures.md) | `.rtf` textures, `.spx` sprite sheets, `.bmp` |
-| [models.md](models.md) | `.msh` meshes |
+| [models.md](models.md) | `.msh` meshes, `.ahf` skeletons, `.ang` animations |
 | [levels.md](levels.md) | `.bms` scenes, `.ent` entities, collision `.ocs`/`.ocd` and `.cms`/`.cmh` |
 | [sound.md](sound.md) | `.wav` (PSP VAG ADPCM), `USRDIR/sound/` |
 | [text.md](text.md) | `.str` text databases, `.lua` compiled scripts |
 
-Not documented yet: `.ahf`/`.ang` (skeletons and animations), `.csa`/`.cus`/`.csf` (menu layouts), `.fnt` (font metrics),
+Not documented yet: `.csa`/`.cus`/`.csf` (menu layouts), `.fnt` (font metrics),
 `.pvs`, `.mog`, `.ams`, `.fmk`. The videos (`USRDIR/movies/*.bik`) are Bink 1, which FFmpeg reads.
 
 ## Layout of the disc

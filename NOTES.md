@@ -1590,3 +1590,22 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
   "debug/trucos" (40: `entity:debug_rendbb`, `lua_debug>`, `CLayerDebug`, `CLayerCheat`, `FIXME.BIN`). Curiosidad: "ERROR!Bad
   parameters in Command and Concher function" — nombre previo de *Collide & Conch-er*.
 
+
+## 2026-12-17 (2) — animaciones: `.ahf` y `.ang` (0.50.0)
+
+- **`.ahf`** (esqueleto): `u32 0x01000000`, `u32 huesos`, 0x48 bytes por hueso (posición de reposo en el espacio de la malla
+  @+4, padre @+0x12, hijos @+0x18, nombre @+0x38). Sin rotaciones en reposo. La malla format 6: peso `j` (/128) → `bones[j]`
+  del lote, índice al `.ahf` (comprobado: la pose sale bien).
+- **`.ang`** leído en el motor por `0x08975A74` (animación: flags, huesos, *shift*, keys/s, 30.0) y `0x08976ECC` (pista:
+  `u16 canales, u16 keys` y los bloques según bits 0x200/0x40/0x08/0x400/0x80/0x10/0x800/0x100/0x20). El muestreo
+  (`0x08977C2C`) confirma rotación `s16/4096` (constante `0x0025B7D8` = 1/4096) con lerp por el lado corto, escala `s16/4096`
+  y traslación `s16 / 2^(15-shift)` (shift en `+0x42` de la pista). En el disco solo hay 0x41, 0x145, 0x1C7 y 0xC3. La
+  traslación se **suma** al offset de reposo respecto al padre (las piernas se agachan en `idle`, los brazos se estiran en
+  `spinner_buff`). Las claves están en orden de canal, no intercaladas. Cada animación termina con 2 o 4 bytes de relleno.
+- `sb01` tiene **dos esqueletos**: 89 huesos en los niveles (`dbb1.pkg`..., 47 animaciones `idle01`, `run01`...) y 38 en
+  `lobby.pkg` (70 animaciones `idle`, `run`, `hammer`... de otra versión). Se juntan las animaciones del mismo nombre de
+  archivo de todos los paquetes con el mismo número de huesos.
+- Launcher: `launcher/animation.*`; visor con animación/Play/barra/velocidad (`OCEANCRAB_SHOT_MODEL=sb01.msh,anim=run01@0.15`);
+  el `.glb` lleva skin (4 pesos más grandes, renormalizados) y animaciones (LINEAR, cuaterniones del mismo lado). Validado con
+  `gltf-validator` (0 errores/avisos). 226 modelos con esqueleto, 223 con animaciones; `--extract --models` sigue en ~2.5 min
+  (581 MB).

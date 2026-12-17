@@ -55,7 +55,8 @@ Probar sin tocar los datos del usuario: `OCEANCRAB_DATA=<carpeta>`, `AppRun --di
 **Look del XMB y películas** (`launcher/media.*`): PIC1/ICON0/ICON1.PMF/SND0.AT3 del disco y reproductor de `.bik`; necesita
 FFmpeg (CMake `OCEANCRAB_FFMPEG=AUTO|ON|OFF`; los paquetes llevan uno mínimo de `packaging/ffmpeg/build.sh`). Probar:
 `OCEANCRAB_MOVIE=<bik>`, `OCEANCRAB_SHOT_MOVIES=1`, con `SDL_AUDIODRIVER=dummy`.
-**Visor de modelos** (`launcher/models.*`, botón Models): todos los `.msh` del disco; `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed]`.
+**Visor de modelos** (`launcher/models.*`, botón Models): todos los `.msh` del disco; `OCEANCRAB_SHOT_MODEL=<nombre.msh>[,unnamed][,anim=<nombre>[@<s>]]`.
+Animaciones (`launcher/animation.*`, `.ahf`/`.ang`, `docs/formats/models.md`); `animation.cpp` también entra al juego (lo usa `models.cpp`).
 *Export for Blender* (`launcher/export.*`) escribe `.glb` en `<datos>/exports`; `OCEANCRAB_SHOT_EXPORT=1` exporta lo que muestra
 `OCEANCRAB_SHOT_MODEL`/`_LEVEL`. **Museum** (botón junto a History; tarjetas a cada página). **Text** (`launcher/texts.*`): `strdb_<idioma>.pkg` (UTF-16, `@CLAVE<tab>texto`)
 y los Lua 5.1 compilados de `scripts.pkg` como listado (desensamblador propio); voz de cada línea por los pares
