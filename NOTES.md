@@ -1609,3 +1609,24 @@ Puntos 2 y 3 del plan de preservación. Todo en `launcher/archive.*` (+ páginas
   el `.glb` lleva skin (4 pesos más grandes, renormalizados) y animaciones (LINEAR, cuaterniones del mismo lado). Validado con
   `gltf-validator` (0 errores/avisos). 226 modelos con esqueleto, 223 con animaciones; `--extract --models` sigue en ~2.5 min
   (581 MB).
+
+## 2026-12-17 (3) — accesibilidad, dificultad, speedrun, logros, gamepad, ultrawide y paquetes de texturas (pedido del usuario)
+
+- **Filtros** (`spongebob_accessibility.*`): daltonización (matrices de Machado 2009, lineal) y alto contraste (Sobel a 1.5
+  texels para que el grano de las texturas no salga como puntos) en `post.frag`; corren con `[PostProcess] Enabled=false`.
+- **Subtítulos** (`spongebob_subtitles.*`): cada voz es `sound/<nivel>_<idioma>/<VOZ>.wav`, abierto justo antes de sonar
+  (`cut_level_file`). El disco solo trae texto para 46 de 295 voces (HUB_DD*, que el juego ya muestra): el texto lo escribe el
+  usuario en `<datos>/subtitles/<en|de>.txt` (plantilla generada con quién habla). No escribir transcripciones nosotros.
+  El menú ImGui no se armaba con F1 cerrado salvo overlays: ahora también con subtítulos, timer o aviso de logro.
+- **Ultrawide**: con `[Widescreen]` fijo > 16:9 la resolución interna PSP/escala crece a lo ancho (`resolve_internal_resolution(config)`).
+- **Dificultad** (`spongebob_difficulty.*`): tope de salud 2/1, fácil devuelve un golpe de cada dos, enemigos ×2/×3 al verlos a 2,
+  vidas que no bajan. Apagada en co-op en línea. `hasta_nivel9.bin` nunca recibe daño: fácil y KeepLives sin probar.
+- **Speedrun** (`spongebob_speedrun.*`): split al cambiar `world_level_name()`, final con `gameoutro*` (session+0xCC), cliente de
+  LiveSplit Server probado con un servidor falso. "Sin cargas" casi igual al real: la carga del nivel corre con el modo ya activo.
+- **Logros** (`spongebob_achievements.*`): 16 propios. Los enemigos de la grabación solo bajan de 2 a 1 (nunca 0): derrota =
+  0 o desaparecer tras un golpe en el mismo nivel, sin verificar.
+- **Gamepad** (`spongebob_gamepad.*`): remapeo, vibración (lee memoria) y giroscopio; headless ignora los controles, así que
+  vibración y giroscopio no se probaron con hardware.
+- **Paquetes de texturas** (`spongebob_texture_pack.*`): hash FNV-1a de tamaño + RGBA nivel 0; probado con las 2410 texturas
+  del inicio del hub volcadas, teñidas y al doble: todo reemplazado y alineado. El volcado necesitaba PNG con alfa
+  (sin él las sombras salían como cuadros negros).
