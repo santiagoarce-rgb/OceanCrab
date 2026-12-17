@@ -15,6 +15,7 @@
 #include "spongebob_difficulty.hpp"
 #include "spongebob_speedrun.hpp"
 #include "spongebob_achievements.hpp"
+#include "spongebob_gamepad.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
@@ -368,6 +369,7 @@ void controls_menu() {
     if (ImGui::Checkbox("Invert camera Y", &controls.invert_camera_y)) save_bool("InvertCameraY", controls.invert_camera_y);
     ImGui::EndDisabled();
 
+    gamepad_menu();
     ImGui::SeparatorText("Keyboard");
     ImGui::TextDisabled("Click a key to rebind it; Esc cancels, Backspace clears.");
     ImGui::TextDisabled("Mouse: left = Circle, right = R, middle = L, wheel = D-pad left/right.");

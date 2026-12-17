@@ -1,3 +1,4 @@
+#include "spongebob_gamepad.hpp"
 #include "spongebob_adhoc.hpp"
 #include "spongebob_photo.hpp"
 #include "spongebob_keymap.hpp"
@@ -107,6 +108,8 @@ void open_pad(int device_index) noexcept {
     for (SDL_GameController *&pad : g_pads) {
         if (pad != nullptr) continue;
         pad = SDL_GameControllerOpen(device_index);
+        if (pad != nullptr && SDL_GameControllerHasSensor(pad, SDL_SENSOR_GYRO) == SDL_TRUE)
+            SDL_GameControllerSetSensorEnabled(pad, SDL_SENSOR_GYRO, SDL_TRUE);
         return;
     }
 }
@@ -129,18 +132,35 @@ SDL_GameController *pad_for_player(int player) noexcept {
     return (player == 1) != swap ? first : second;
 }
 
+// [Gamepad] remapping (spongebob_gamepad.hpp): each PSP button's gamepad button.
 std::uint32_t pad_buttons(SDL_GameController *pad) noexcept {
-    static constexpr struct { SDL_GameControllerButton button; std::uint32_t psp; } kMap[] = {
-        {SDL_CONTROLLER_BUTTON_A, kPspCross},           {SDL_CONTROLLER_BUTTON_X, kPspSquare},
-        {SDL_CONTROLLER_BUTTON_Y, kPspTriangle},        {SDL_CONTROLLER_BUTTON_B, kPspCircle},
-        {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kPspLTrigger}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kPspRTrigger},
-        {SDL_CONTROLLER_BUTTON_START, kPspStart},       {SDL_CONTROLLER_BUTTON_BACK, kPspSelect},
-        {SDL_CONTROLLER_BUTTON_DPAD_UP, kPspUp},        {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kPspDown},
-        {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kPspLeft},    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kPspRight}};
+    const GamepadConfiguration &mapping = spongebob_render_configuration().gamepad;
     std::uint32_t buttons = 0u;
-    for (const auto &entry : kMap)
-        if (SDL_GameControllerGetButton(pad, entry.button) != 0) buttons |= entry.psp;
+    for (std::size_t i = 0; i < kGamepadButtonCount; ++i) {
+        const std::int32_t source = mapping.buttons[i];
+        bool held = false;
+        if (source == -2) held = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8192;
+        else if (source == -3) held = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8192;
+        else if (source >= 0) held = SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(source)) != 0;
+        if (held) buttons |= gamepad_psp_button_mask(i);
+    }
     return buttons;
+}
+
+// Gyro aiming: the controller's turn rate (rad/s) as camera stick axes. At 100 %
+// the camera turns as much as the controller (127 = one turn a second).
+void add_gyro_camera(SDL_GameController *pad, HostInputState &input) noexcept {
+    const GamepadConfiguration &settings = spongebob_render_configuration().gamepad;
+    if (!settings.gyro || SDL_GameControllerIsSensorEnabled(pad, SDL_SENSOR_GYRO) == SDL_FALSE) return;
+    float rate[3]{};
+    if (SDL_GameControllerGetSensorData(pad, SDL_SENSOR_GYRO, rate, 3) != 0) return;
+    const float scale = 127.0f / 6.2831853f * static_cast<float>(settings.gyro_speed) / 100.0f;
+    const auto dead = [](float v) { return std::abs(v) < 0.03f ? 0.0f : v; };  // sensor noise at rest
+    const int x = static_cast<int>(-dead(rate[1]) * scale);  // turning the controller left turns the camera left
+    int y = static_cast<int>(dead(rate[0]) * scale);
+    if (settings.gyro_invert_y) y = -y;
+    input.camera_x = std::clamp(input.camera_x + x, -127, 127);
+    input.camera_y = std::clamp(input.camera_y + y, -127, 127);
 }
 
 void toggle_fullscreen() noexcept {
@@ -636,7 +656,11 @@ HostInputState display_window_input() {
     };
     const std::int16_t left_trigger = axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     const std::int16_t right_trigger = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-    if (!driving) {
+    // The triggers also press L and R, unless a remapped button uses them.
+    const auto &mapped = spongebob_render_configuration().gamepad.buttons;
+    const bool triggers_free = std::find(mapped.begin(), mapped.end(), -2) == mapped.end() &&
+                               std::find(mapped.begin(), mapped.end(), -3) == mapped.end();
+    if (!driving && triggers_free) {
         if (left_trigger > 8192) input.buttons |= kPspLTrigger;
         if (right_trigger > 8192) input.buttons |= kPspRTrigger;
     }
@@ -657,6 +681,7 @@ HostInputState display_window_input() {
         input.camera_x = std::clamp(camera_x, -127, 127);
         input.camera_y = std::clamp(camera_y, -127, 127);
     }
+    add_gyro_camera(pad, input);
     return publish();
 }
 
@@ -678,7 +703,31 @@ HostInputState display_window_input_player2() {
         if (controls.invert_camera_y) camera_y = -camera_y;
         input.camera_y = std::clamp(camera_y, -127, 127);
     }
+    add_gyro_camera(pad, input);
     return input;
+}
+
+void display_window_rumble(int player, std::uint16_t low, std::uint16_t high, std::uint32_t milliseconds) {
+    const std::unique_lock<std::mutex> guard(g_sdl_mutex, std::try_to_lock);
+    if (!guard.owns_lock()) return;  // the window is busy: skip this one
+    if (SDL_GameController *pad = pad_for_player(player); pad != nullptr)
+        SDL_GameControllerRumble(pad, low, high, milliseconds);
+}
+
+int display_window_held_pad_button() {
+    for (SDL_GameController *pad : g_pads) {
+        if (pad == nullptr) continue;
+        for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b)
+            if (SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(b)) != 0) return b;
+        if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16384) return -2;
+        if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16384) return -3;
+    }
+    return -1;
+}
+
+bool display_window_pad_has_gyro() {
+    SDL_GameController *pad = g_pads[0] != nullptr ? g_pads[0] : g_pads[1];
+    return pad != nullptr && SDL_GameControllerHasSensor(pad, SDL_SENSOR_GYRO) == SDL_TRUE;
 }
 
 int display_window_gamepad_count() {

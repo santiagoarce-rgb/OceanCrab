@@ -3,6 +3,7 @@
 #include "spongebob_accessibility.hpp"
 #include "spongebob_difficulty.hpp"
 #include "spongebob_speedrun.hpp"
+#include "spongebob_gamepad.hpp"
 #include "spongebob_widescreen.hpp"
 
 #include <algorithm>
@@ -701,6 +702,10 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
         else if (section == "postprocess") {
             if (!apply_post_process_key(config.post, key, value))
                 warning(config, line_number, "bad [PostProcess] key or value '" + key + "'");
+        }
+        else if (section == "gamepad") {
+            if (!apply_gamepad_key(config.gamepad, key, value))
+                warning(config, line_number, "bad [Gamepad] key or value '" + key + "'");
         }
         else if (section == "speedrun") {
             if (!apply_speedrun_key(config.speedrun, key, value))

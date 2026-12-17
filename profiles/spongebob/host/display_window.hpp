@@ -40,5 +40,12 @@ struct HostInputState {
 // Local co-op: player 2's gamepad (neutral without one, or while F1 is open).
 [[nodiscard]] HostInputState display_window_input_player2();
 [[nodiscard]] int display_window_gamepad_count();  // game thread only
+// Rumble on that player's gamepad (strengths 0-65535); no-op without one or rumble.
+void display_window_rumble(int player, std::uint16_t low, std::uint16_t high, std::uint32_t milliseconds);
+// The first gamepad button held on any pad (SDL_GameControllerButton, -2/-3 for the
+// left/right trigger), or -1. For remapping in the F1 menu (no lock: menu thread).
+[[nodiscard]] int display_window_held_pad_button();
+// Whether player 1's gamepad has a gyroscope.
+[[nodiscard]] bool display_window_pad_has_gyro();
 
 }

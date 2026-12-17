@@ -321,6 +321,9 @@ LiveSplit Server (`starttimer`/`split`/`reset`/`setgametime`). Solo lee memoria.
 **Logros** (`host/spongebob_achievements.*`, F1 › Game): 16 propios, `achievements_tick` desde `cheats_tick`, guardados en
 `<datos>/achievements.txt` (`PSPRECOMP_ACHIEVEMENTS`, `PSPRECOMP_ACHIEVEMENTS_LOG`). Enemigo derrotado = vida a 0 o desaparece
 tras un golpe en el mismo nivel; `hasta_nivel9.bin` solo los golpea una vez (2→1): sin verificar.
+**Gamepad** (`host/spongebob_gamepad.*`, `[Gamepad] cross = a`…, `Rumble`, `Gyro`): remapeo en `pad_buttons`
+(`display_window_sdl.cpp`; -2/-3 = gatillos), vibración desde `gamepad_tick` (lee salud/vidas/enemigos), giroscopio sumado a
+`camera_x/y` (`add_gyro_camera`). En headless no hay controles: vibración y giroscopio sin probar con hardware.
 **Experiencia original** (F1 › Settings › Graphics, `apply_original_experience` en `spongebob_menu.cpp`): 1x, nearest, escala entera, sin efectos, 38.5 fps y la rejilla del LCD (`[Display] LcdGrid`, `record_lcd_grid` en `ge_gpu_backend_vulkan.cpp`: se multiplica sobre el swapchain tras el blit, antes del menú). **Oclusión ambiental y rayos de luz** (`AmbientOcclusion`, `LightRays`; `DepthEffects` en `ge_gpu_backend_vulkan.cpp`): se dibujan
 dentro del cuadro, entre el mundo 3D y el HUD (primer draw plano/ortográfico tras los de perspectiva en el target mostrado), desde
 la profundidad: distancia a media resolución (R32F) → AO + rayos (RGBA8) → mezcla `color*ao + luz*rayos`. La dirección de la luz

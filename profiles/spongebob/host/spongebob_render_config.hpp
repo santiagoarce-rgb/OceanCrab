@@ -146,6 +146,17 @@ struct WidescreenConfiguration {
 
 inline constexpr float kGameNativeAspectRatio = 16.0f / 9.0f;
 
+// [Gamepad] (spongebob_gamepad.hpp). Buttons hold SDL_GameControllerButton values
+// (-1 = none, -2 left trigger, -3 right trigger), in kGamepadButtonCount order:
+// cross, circle, square, triangle, L, R, start, select, up, down, left, right.
+struct GamepadConfiguration {
+    std::array<std::int32_t, 12> buttons{0, 1, 2, 3, 9, 10, 6, 4, 11, 12, 13, 14};
+    std::int32_t rumble{60};      // 0-100
+    bool gyro{false};
+    std::int32_t gyro_speed{100}; // 10-300
+    bool gyro_invert_y{false};
+};
+
 struct ControlsConfiguration {
     bool camera_stick{true};
     std::uint32_t camera_stick_speed{50u};  // % of the fastest turn (one turn a second)
@@ -241,6 +252,7 @@ struct SpongebobConfiguration {
     AccessibilityConfiguration accessibility{};
     DifficultyConfiguration difficulty{};
     SpeedrunConfiguration speedrun{};
+    GamepadConfiguration gamepad{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};
