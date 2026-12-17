@@ -1,4 +1,9 @@
 #pragma once
+// GE (the PSP's Graphics Engine) emulation: walks the display lists the game
+// sends to the GE, keeps the GE's state (matrices, lights, texture and blend
+// registers), decodes vertices and textures and hands each draw to the GPU
+// backend (ge_gpu_backend.hpp). The biggest file of the host; see
+// docs/CODE_GUIDE.md for how a frame goes through it.
 
 #include "psprecomp/guest_memory.hpp"
 

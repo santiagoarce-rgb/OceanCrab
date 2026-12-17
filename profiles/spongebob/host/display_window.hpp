@@ -1,4 +1,8 @@
 #pragma once
+// The game's window (SDL2): opening it, reading the keyboard, mouse and gamepads
+// into a PSP pad sample each frame (HostInputState), presenting frames and the
+// small services other modules need from the window (rumble, fullscreen,
+// screenshots). The code is in display_window_sdl.cpp.
 #include "psprecomp/runtime.hpp"
 
 #include <cstddef>

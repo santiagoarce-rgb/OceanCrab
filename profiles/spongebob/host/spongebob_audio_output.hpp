@@ -1,4 +1,6 @@
 #pragma once
+// Audio output: where every PSP audio call (sceAudioOutput*, the SAS mixer,
+// Bink cutscenes) ends up. Applies the volume settings and feeds the mixer.
 
 #include <cstdint>
 #include <span>

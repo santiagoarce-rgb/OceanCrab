@@ -1,4 +1,6 @@
 #pragma once
+// Frame pacing helpers: an accurate sleep (precise_sleep_until) and whether the
+// frame limit is off (turbo, "no limit" in F1 > Game).
 
 #include <chrono>
 

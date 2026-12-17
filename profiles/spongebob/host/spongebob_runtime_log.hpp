@@ -1,4 +1,6 @@
 #pragma once
+// game.log: a copy of the console output in the data folder, so a player can
+// send it after a crash.
 
 #include <filesystem>
 #include <string>

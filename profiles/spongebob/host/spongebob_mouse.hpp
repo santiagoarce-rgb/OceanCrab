@@ -1,4 +1,6 @@
 #pragma once
+// Mouse camera: turns mouse movement into the game camera's turn and pitch,
+// with smoothing, and the mouse's share of the vehicle camera.
 
 namespace spongebob {
 

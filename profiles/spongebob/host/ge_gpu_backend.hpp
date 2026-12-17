@@ -1,4 +1,9 @@
 #pragma once
+// The interface between the GE emulation (ge_renderer.cpp, which reads the
+// game's display lists) and the GPU code that draws them. A GeGpuDrawDescriptor
+// describes one draw call as the PSP's GE would do it (vertices, texture, blend,
+// depth); the backend turns it into Vulkan work (ge_gpu_backend_vulkan.cpp).
+// DirectX 12 and the software path are leftovers of the VCS host this grew from.
 
 #include <array>
 #include <cstddef>

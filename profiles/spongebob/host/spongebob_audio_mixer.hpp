@@ -1,4 +1,6 @@
 #pragma once
+// Mixes the game's audio channels (SAS voices, sceAudio outputs, the cutscenes'
+// sound) into one stereo stream for the computer's sound card.
 
 #include "spongebob_audio_resampler.hpp"
 

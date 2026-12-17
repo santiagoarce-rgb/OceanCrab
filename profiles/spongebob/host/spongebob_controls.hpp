@@ -1,4 +1,7 @@
 #pragma once
+// Bits of the controls that touch the game's own code: the right-stick camera
+// (the stick's axes, read by the camera hook in spongebob_camera_stick.cpp) and
+// the accelerate / brake inputs while SpongeBob drives a vehicle.
 
 #include <cstdint>
 

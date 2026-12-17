@@ -1,4 +1,6 @@
 #pragma once
+// Converts audio from the game's sample rates (often 22050 or 48000 Hz) to the
+// 44100 Hz the output uses, by linear interpolation, one block at a time.
 
 #include <algorithm>
 #include <cstddef>

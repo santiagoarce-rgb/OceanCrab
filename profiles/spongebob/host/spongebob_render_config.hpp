@@ -1,4 +1,8 @@
 #pragma once
+// Settings: every [Section] of SpongebobNative.ini as a struct, read once at
+// start (load_spongebob_render_configuration) and changed live by the F1 menu,
+// which writes single keys back with save_spongebob_setting(). Each feature's
+// own keys are parsed in its module (apply_*_key) and called from the .cpp.
 
 #include "spongebob_appearance.hpp"
 
