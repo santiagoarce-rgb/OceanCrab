@@ -14,6 +14,7 @@
 #include "spongebob_cheats.hpp"
 #include "spongebob_difficulty.hpp"
 #include "spongebob_speedrun.hpp"
+#include "spongebob_achievements.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
@@ -498,6 +499,7 @@ void game_menu() {
     levels_section();
     difficulty_menu();
     speedrun_menu();
+    achievements_menu();
     ImGui::SeparatorText("Photo mode");
     if (ImGui::Button(photo_mode_active() ? "Leave photo mode (F2)" : "Photo mode (F2)")) {
         photo_mode_toggle();
@@ -1109,7 +1111,8 @@ void menu_draw_vulkan(void *command_buffer) {
 
 bool menu_build() {
     if (!g_ready || (!g_open && !tools_overlay_visible() && coop_message().empty() && !photo_mode_active() &&
-                     !subtitles_showing() && !speedrun_overlay_visible()))
+                     !subtitles_showing() && !speedrun_overlay_visible() &&
+                     !achievements_banner_visible()))
         return false;
     if (g_vulkan)
         ImGui_ImplVulkan_NewFrame();
@@ -1123,6 +1126,7 @@ bool menu_build() {
     photo_overlay();
     subtitles_overlay();
     speedrun_overlay();
+    achievements_overlay();
     if (g_open && !g_debug_panel.empty()) {
         ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Once);
         bool keep = true;

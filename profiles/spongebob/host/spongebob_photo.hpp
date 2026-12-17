@@ -30,6 +30,8 @@
 namespace spongebob {
 
 [[nodiscard]] bool photo_mode_active() noexcept;
+// Photos saved since the game started.
+[[nodiscard]] std::uint32_t photo_saved_count() noexcept;
 void photo_mode_toggle();
 // Whether this computer asks to freeze the world (photo mode on, with Freeze).
 [[nodiscard]] bool photo_wants_freeze() noexcept;

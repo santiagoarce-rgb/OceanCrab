@@ -353,6 +353,10 @@ void photo_set_world_frozen(psprecomp::Runtime &rt, bool frozen, std::uint32_t a
     }
 }
 
+namespace {
+std::atomic<std::uint32_t> g_photos_saved{0u};  // this run (achievements)
+}  // namespace
+
 std::string photo_begin_shot() {
     Photo &p = photo();
     if (!p.shot_requested.exchange(false)) return {};
@@ -371,7 +375,10 @@ void photo_end_shot(bool saved) {
     if (!p.shooting) return;
     p.shooting = false;
     p.message = saved ? "Saved " + fs::path(p.shot_path).filename().string() : "Could not save the photo.";
+    if (saved) g_photos_saved.fetch_add(1u);
 }
+
+std::uint32_t photo_saved_count() noexcept { return g_photos_saved.load(); }
 
 void photo_overlay() {
     Photo &p = photo();

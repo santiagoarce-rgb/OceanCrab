@@ -1,6 +1,7 @@
 #include "spongebob_speedrun.hpp"
 
 #include "game/spongebob_player.hpp"
+#include "spongebob_achievements.hpp"
 #include "spongebob_level.hpp"
 #include "spongebob_render_config.hpp"
 #include "spongebob_world.hpp"
@@ -189,6 +190,7 @@ void speedrun_tick(psprecomp::GuestMemory &mem) {
         g_no_loads = 0.0;
         g_level.clear();
         g_livesplit.send("reset");
+        achievements_note_speedrun(false);
         std::cerr << "[speedrun] reset\n";
     }
     if (!driving) return;
@@ -208,6 +210,7 @@ void speedrun_tick(psprecomp::GuestMemory &mem) {
             g_level_started = 0.0;
             g_splits.clear();
             g_livesplit.send("starttimer");
+            achievements_note_speedrun(true);
             std::cerr << "[speedrun] start in " << level << "\n";
         }
         break;
