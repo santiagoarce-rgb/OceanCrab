@@ -12,6 +12,7 @@
 #include "spongebob_render_config.hpp"
 #include "ge_gpu_backend.hpp"
 #include "spongebob_cheats.hpp"
+#include "spongebob_difficulty.hpp"
 #include "spongebob_audio_output.hpp"
 #include "spongebob_keymap.hpp"
 #include "spongebob_game_control.hpp"
@@ -494,6 +495,7 @@ void game_menu() {
         return changed;
     };
     levels_section();
+    difficulty_menu();
     ImGui::SeparatorText("Photo mode");
     if (ImGui::Button(photo_mode_active() ? "Leave photo mode (F2)" : "Photo mode (F2)")) {
         photo_mode_toggle();

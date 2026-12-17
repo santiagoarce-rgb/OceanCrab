@@ -311,6 +311,10 @@ color, viñeta, scanlines, tinte (`TintColor`), ondulación (`Warp`) y latido (`
 `<datos>/subtitles/<en|de>.txt` (`VOZ<tab>texto`, plantilla escrita a la primera voz, recarga al guardar) y salen al abrir
 `sound/<nivel>_<idioma>/<VOZ>.wav` (`cut_level_file` → `subtitles_file_opened`), tanto como dura el VAG. **No escribir
 transcripciones nosotros.** Fuente Roboto de ImGui embebida (`host/embed_font.cmake`). `PSPRECOMP_SUBTITLE_LOG` traza cada voz.
+**Dificultad** (`host/spongebob_difficulty.*`, `[Difficulty]`, F1 › Game): `difficulty_tick` desde `cheats_tick`; salud del
+jugador (tope 2/1, fácil devuelve un golpe de cada dos), vida de enemigos ×2/×3 la primera vez que se ven a 2, vidas que no
+bajan. Apagada en co-op en línea (escribe memoria). `PSPRECOMP_DIFFICULTY_LOG`. `hasta_nivel9.bin` no recibe golpes: fácil y
+KeepLives están sin probar en headless.
 **Experiencia original** (F1 › Settings › Graphics, `apply_original_experience` en `spongebob_menu.cpp`): 1x, nearest, escala entera, sin efectos, 38.5 fps y la rejilla del LCD (`[Display] LcdGrid`, `record_lcd_grid` en `ge_gpu_backend_vulkan.cpp`: se multiplica sobre el swapchain tras el blit, antes del menú). **Oclusión ambiental y rayos de luz** (`AmbientOcclusion`, `LightRays`; `DepthEffects` en `ge_gpu_backend_vulkan.cpp`): se dibujan
 dentro del cuadro, entre el mundo 3D y el HUD (primer draw plano/ortográfico tras los de perspectiva en el target mostrado), desde
 la profundidad: distancia a media resolución (R32F) → AO + rayos (RGBA8) → mezcla `color*ao + luz*rayos`. La dirección de la luz

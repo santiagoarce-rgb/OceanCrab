@@ -12,6 +12,7 @@
 #include "game/spongebob_player.hpp"
 #include "game/spongebob_enemy.hpp"
 #include "spongebob_cheats.hpp"
+#include "spongebob_difficulty.hpp"
 #include "spongebob_game_control.hpp"
 #include "spongebob_world.hpp"
 #include "spongebob_stats.hpp"
@@ -2642,6 +2643,8 @@ void cheats_tick(psprecomp::Runtime &rt, const psprecomp::AllegrexContext &ctx) 
             std::cerr << "[cheats] player " << who + 1u << ": position loaded\n";
         }
     }
+
+    difficulty_tick(mem, entity, progress, online);
 
     // The whole game: lives, enemies, the camera, one player to the other.
     const bool infinite_lives = ((sent[0].flags | sent[1].flags) & kCheatInfiniteLives) != 0u;

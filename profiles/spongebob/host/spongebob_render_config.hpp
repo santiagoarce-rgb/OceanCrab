@@ -208,6 +208,13 @@ struct AccessibilityConfiguration {
     std::int32_t subtitle_size{100};         // 50-250
 };
 
+// [Difficulty] (F1 > Game > Difficulty, spongebob_difficulty.hpp).
+struct DifficultyConfiguration {
+    std::int32_t damage{1};   // 0 easy, 1 normal, 2 hard, 3 very hard
+    std::int32_t enemies{0};  // 0 normal, 1 tough, 2 very tough
+    bool keep_lives{false};
+};
+
 struct DiscordConfiguration {
     bool rich_presence{true};  // spongebob_discord.hpp
 };
@@ -225,6 +232,7 @@ struct SpongebobConfiguration {
     DiscordConfiguration discord{};
     PostProcessConfiguration post{};
     AccessibilityConfiguration accessibility{};
+    DifficultyConfiguration difficulty{};
     std::filesystem::path source_path{};
     std::filesystem::path executable_directory{};
     bool initialized{true};
