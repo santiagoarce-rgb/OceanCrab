@@ -336,6 +336,9 @@ void fixed_match(BitWriter &out, std::uint32_t length, std::uint32_t distance) {
     out.bits(distance - kDistanceBase[d], kDistanceExtra[d]);
 }
 
+
+}  // namespace
+
 std::string deflate_fixed(const std::string &in) {
     constexpr std::size_t kWindow = 32768u, kHashSize = 1u << 15, kMaxChain = 64u;
     std::string out;
@@ -386,8 +389,6 @@ std::string deflate_fixed(const std::string &in) {
     writer.flush();
     return out;
 }
-
-}  // namespace
 
 PkgFile pkg_pack(std::string name, const std::string &contents) {
     std::string out("\x1F\x8B\x08\0\0\0\0\0\0\x0B", 10u);

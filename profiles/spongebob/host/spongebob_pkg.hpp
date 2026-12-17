@@ -35,6 +35,9 @@ struct PkgFile {
 // package into memory, so stored blocks would not fit for big packages).
 [[nodiscard]] PkgFile pkg_pack(std::string name, const std::string &contents);
 
+// Raw deflate (RFC 1951) of `in`: one fixed-Huffman block with LZ77 matches.
+[[nodiscard]] std::string deflate_fixed(const std::string &in);
+
 void put_le32(std::string &out, std::uint32_t value);
 void put_le16(std::string &out, std::uint16_t value);
 void put_float(std::string &out, float value);

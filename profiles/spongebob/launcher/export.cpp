@@ -1,5 +1,7 @@
 #include "export.hpp"
 
+#include "spongebob_pkg.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -51,8 +53,7 @@ std::string number(float value) {
 
 }  // namespace
 
-// A PNG of RGBA pixels (R in the low byte), deflate with stored blocks: the
-// textures are small, and Blender does not mind.
+// A PNG of RGBA pixels (R in the low byte), compressed with the packages' own deflate.
 std::vector<std::uint8_t> encode_png(const ModelTexture &texture) {
     const std::uint32_t width = static_cast<std::uint32_t>(texture.width), height = static_cast<std::uint32_t>(texture.height);
     std::vector<std::uint8_t> raw;
@@ -65,17 +66,8 @@ std::vector<std::uint8_t> encode_png(const ModelTexture &texture) {
         }
     }
     std::vector<std::uint8_t> zlib{0x78, 0x01};
-    for (std::size_t at = 0; at < raw.size() || at == 0;) {
-        const std::size_t length = std::min<std::size_t>(65535u, raw.size() - at);
-        zlib.push_back(at + length >= raw.size() ? 1u : 0u);
-        zlib.push_back(static_cast<std::uint8_t>(length));
-        zlib.push_back(static_cast<std::uint8_t>(length >> 8u));
-        zlib.push_back(static_cast<std::uint8_t>(~length));
-        zlib.push_back(static_cast<std::uint8_t>(~length >> 8u));
-        zlib.insert(zlib.end(), raw.begin() + static_cast<std::ptrdiff_t>(at), raw.begin() + static_cast<std::ptrdiff_t>(at + length));
-        at += length;
-        if (length == 0u) break;
-    }
+    const std::string packed = spongebob::deflate_fixed(std::string(raw.begin(), raw.end()));
+    zlib.insert(zlib.end(), packed.begin(), packed.end());
     std::uint32_t a = 1u, b = 0u;
     for (const std::uint8_t byte : raw) {
         a = (a + byte) % 65521u;

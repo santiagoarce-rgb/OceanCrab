@@ -15,7 +15,7 @@ namespace oceancrab {
 
 // Writes `model` to `file`, leaving out the groups in `hidden` (Model::Strip::group,
 // one bit each). Returns "" or what went wrong.
-// A PNG of the texture's RGBA (stored deflate: big, but any program reads it).
+// A PNG of the texture's RGBA.
 std::vector<std::uint8_t> encode_png(const ModelTexture &texture);
 
 std::string export_glb(const Model &model, const std::string &name, unsigned hidden, const std::filesystem::path &file);
