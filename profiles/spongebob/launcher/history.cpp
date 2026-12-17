@@ -240,6 +240,29 @@ const std::vector<HistoryChapter> &history_chapters() {
              "TV Tropes (2026). SpongeBob's Truth or Square (Video Game); YMMV / SpongeBob's Truth or Square.",
              "Wikipedia (2026). SpongeBob's Truth or Square; SpongeBob's Truth or Square (video game).",
          }},
+        {"A note from the developer",
+         {
+             "Hi! I'm the developer behind Ocean Crab. I hope you really enjoy this recomp: it took quite a few "
+             "months of work.",
+             "It came from a few wishes. I wanted to bring the co-op advertised on the back of the box, which never "
+             "made it into the game. I wanted to play it with my girlfriend, and show her the places I explored as a "
+             "kid with this game. And I chose the PSP version for its strange, dreamy look, which still gets me every "
+             "time I see it.",
+             "Please forgive the use of AI. I'm not a programmer: I have almost no C++ or programming skills, and "
+             "most of my time goes to university and my degree, which is far from programming.",
+             "# Thank you",
+             "Many thanks to the projects that inspired and helped this one:",
+             "- PSPRecomp, the framework Ocean Crab is built on",
+             "- The LCS and VCS recomps, whose host layer (Vulkan, SDL2, SAS audio) Ocean Crab grew from",
+             "- Yakumo, a reference for PSP static recompilation",
+             "- Harbour Masters (Ship of Harkinian), Dusklight, Crests of Courage and Anchor, for the menu and co-op ideas",
+             "- sm64coopdx, for showing what online co-op can bring to a single-player game",
+             "- Dear ImGui, which draws the F1 menu",
+             "- PPSSPP, which dumps the decrypted EBOOT and showed what the PSP can look like on a computer",
+             "- The Heavy Iron Modding community and everyone who documented this game before",
+             "And to my girlfriend, who made the logo.",
+             "Enjoy!",
+         }},
     };
     return chapters;
 }
