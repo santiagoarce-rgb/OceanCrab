@@ -175,16 +175,23 @@ std::optional<Model> decode_model(const std::string &msh, std::string &error) {
     }
     std::size_t vertices = records + (materials - 1u) * 0x3Cu + 0x28u;
     std::uint32_t stride = 0u;
+    struct Batch {
+        std::uint16_t first, count, bones[8];
+    };
+    std::vector<Batch> batches;
     if (model.skinned) {
-        // Each record's batches, in order: strips of their own.
+        // Each record's batches, in order: strips of their own, their vertices
+        // weighted between up to 8 bones (the GE's bone matrices).
         for (std::uint32_t i = 0u; i < materials; ++i)
             for (std::uint16_t b = 0u; b < list[i].count; ++b, vertices += 24u) {
-                std::uint16_t first = 0u, count = 0u;
-                if (!read(msh, vertices, first) || !read(msh, vertices + 2u, count)) {
+                Batch batch{};
+                if (!read(msh, vertices, batch.first) || !read(msh, vertices + 2u, batch.count) ||
+                    !read(msh, vertices + 8u, batch.bones)) {
                     error = "unknown layout (bone batches)";
                     return std::nullopt;
                 }
-                model.strips.push_back({first, count, static_cast<int>(i)});
+                model.strips.push_back({batch.first, batch.count, static_cast<int>(i)});
+                batches.push_back(batch);
             }
         stride = 16u;
     } else {
@@ -220,6 +227,17 @@ std::optional<Model> decode_model(const std::string &msh, std::string &error) {
         v.y = p[1] / 32768.f * scale[1];
         v.z = p[2] / 32768.f * scale[2];
         model.vertices.push_back(v);
+    }
+    if (model.skinned) {
+        model.skin.assign(vertex_count, Model::Skin{});
+        for (const Batch &batch : batches)
+            for (std::uint32_t k = batch.first; k < std::min<std::uint32_t>(vertex_count, batch.first + batch.count); ++k) {
+                const std::size_t at = vertices + static_cast<std::size_t>(k) * stride;
+                for (int j = 0; j < 5; ++j) {
+                    model.skin[k].weights[j] = static_cast<std::uint8_t>(msh[at + j]);
+                    model.skin[k].bones[j] = static_cast<std::uint8_t>(std::min<std::uint16_t>(batch.bones[j], 255u));
+                }
+            }
     }
     for (Model::Strip &strip : model.strips) {
         strip.first = std::min(strip.first, vertex_count);
@@ -277,6 +295,7 @@ void ModelLibrary::scan() {
             else if (extension == "rtf") textures_[low].push_back(package);
             else if (extension == "ent" || extension == "bms" || extension == "mnf" || extension == "lua" || extension == "ahf")
                 mentions = true;
+            if (extension == "ahf" || extension == "ang") rigs_[low].push_back(package);
         }
         if (!mentions) continue;
         // The files that place or list models: whatever they name is used.
@@ -356,10 +375,56 @@ std::optional<Model> ModelLibrary::load(const ModelEntry &entry, std::size_t whi
             loaded[name] = index;
             strip.texture = index;
         }
+        if (model->skinned) load_rig(*model, entry.name.substr(0u, entry.name.size() - 4u), own);
         return model;
     }
     error = "not found on the disc";
     return std::nullopt;
+}
+
+void ModelLibrary::load_rig(Model &model, const std::string &stem, const std::vector<PkgFile> &own) const {
+    const auto find = [&](const std::string &name, const std::string &package) -> std::optional<std::string> {
+        if (package == model.package) {
+            for (const PkgFile &file : own)
+                if (lower(file.name) == name) return spongebob::pkg_unpack(file);
+            return std::nullopt;
+        }
+        return file_in(folder_ / package, name);
+    };
+    // The skeleton: the model's own package first.
+    std::vector<std::string> order{model.package};
+    if (const auto known = rigs_.find(stem + ".ahf"); known != rigs_.end())
+        order.insert(order.end(), known->second.begin(), known->second.end());
+    std::size_t highest = 0u;
+    for (const Model::Skin &skin : model.skin)
+        for (int j = 0; j < 5; ++j)
+            if (skin.weights[j] != 0u) highest = std::max<std::size_t>(highest, skin.bones[j]);
+    for (const std::string &package : order) {
+        const std::optional<std::string> ahf = find(stem + ".ahf", package);
+        if (!ahf) continue;
+        std::optional<Skeleton> skeleton = decode_skeleton(*ahf);
+        if (skeleton && skeleton->bones.size() > highest) {
+            model.skeleton = std::move(skeleton);
+            break;
+        }
+    }
+    if (!model.skeleton) return;
+    // Animations: every package's .ang of that name (each level keeps only what it needs).
+    std::vector<std::string> sources{model.package};
+    if (const auto known = rigs_.find(stem + ".ang"); known != rigs_.end())
+        sources.insert(sources.end(), known->second.begin(), known->second.end());
+    std::set<std::string> seen;
+    for (const std::string &package : sources) {
+        if (!seen.insert(package).second) continue;
+        const std::optional<std::string> ang = find(stem + ".ang", package);
+        if (!ang) continue;
+        for (Animation &animation : decode_animations(*ang, model.skeleton->bones.size()))
+            if (std::none_of(model.animations.begin(), model.animations.end(),
+                             [&](const Animation &known) { return known.name == animation.name; }))
+                model.animations.push_back(std::move(animation));
+    }
+    std::sort(model.animations.begin(), model.animations.end(),
+              [](const Animation &a, const Animation &b) { return a.name < b.name; });
 }
 
 namespace {
@@ -605,7 +670,29 @@ std::optional<Model> ModelLibrary::load_level(const LevelEntry &level, std::stri
 
 // A z-buffered rasterizer: perspective, texture (nearest, wrapping, alpha
 // tested), vertex colour and one light from the camera.
-void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba) {
+void pose_model(const Model &model, const std::vector<Joint> &skin, std::vector<Model::Vertex> &out) {
+    out = model.vertices;
+    if (model.skin.size() != model.vertices.size()) return;
+    for (std::size_t i = 0u; i < out.size(); ++i) {
+        const Model::Vertex &v = model.vertices[i];
+        const Model::Skin &s = model.skin[i];
+        float p[3]{}, total = 0.f;
+        for (int j = 0; j < 5; ++j) {
+            if (s.weights[j] == 0u || s.bones[j] >= skin.size()) continue;
+            const Joint &m = skin[s.bones[j]];
+            const float w = s.weights[j] / 128.f;
+            for (int r = 0; r < 3; ++r) p[r] += w * (m[r * 4] * v.x + m[r * 4 + 1] * v.y + m[r * 4 + 2] * v.z + m[r * 4 + 3]);
+            total += w;
+        }
+        if (total <= 0.f) continue;
+        out[i].x = p[0] / total, out[i].y = p[1] / total, out[i].z = p[2] / total;
+    }
+}
+
+void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba,
+                  const std::vector<Model::Vertex> *posed) {
+    const std::vector<Model::Vertex> &vertices =
+        posed != nullptr && posed->size() == model.vertices.size() ? *posed : model.vertices;
     rgba.assign(static_cast<std::size_t>(width) * height * 4u, 0u);
     std::vector<float> depth(static_cast<std::size_t>(width) * height, 1e30f);
     for (int y = 0; y < height; ++y)  // background: a soft vertical gradient
@@ -635,9 +722,9 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
         std::uint32_t colour;
         bool ok;
     };
-    std::vector<Projected> points(model.vertices.size());
-    for (std::size_t i = 0u; i < model.vertices.size(); ++i) {
-        const Model::Vertex &v = model.vertices[i];
+    std::vector<Projected> points(vertices.size());
+    for (std::size_t i = 0u; i < vertices.size(); ++i) {
+        const Model::Vertex &v = vertices[i];
         float x = v.x - centre[0], y = v.y - centre[1], z = v.z - centre[2];
         const float x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
         const float y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
@@ -669,7 +756,7 @@ void render_model(const Model &model, const ModelView &view, int width, int heig
             const std::uint32_t i0 = strip.first + k, i1 = strip.first + k + 1u, i2 = strip.first + k + 2u;
             const Projected &a = points[i0], &b = points[i1], &c = points[i2];
             if (!a.ok || !b.ok || !c.ok) continue;
-            const Model::Vertex &va = model.vertices[i0], &vb = model.vertices[i1], &vc = model.vertices[i2];
+            const Model::Vertex &va = vertices[i0], &vb = vertices[i1], &vc = vertices[i2];
             if (strip.group != 3 && std::max({va.y, vb.y, vc.y}) > cut) continue;  // the cut-away
             if ((va.x == vb.x && va.y == vb.y && va.z == vb.z) || (vb.x == vc.x && vb.y == vc.y && vb.z == vc.z) ||
                 (va.x == vc.x && va.y == vc.y && va.z == vc.z))

@@ -20,6 +20,8 @@
 // format (1 = 565, otherwise RGBA 8888); palette, then the texels, swizzled
 // in 16-byte x 8-row blocks.
 
+#include "animation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -30,6 +32,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace spongebob {
+struct PkgFile;
+}
 
 namespace oceancrab {
 
@@ -79,6 +85,16 @@ struct Model {
     std::vector<std::string> missing;        // textures not on the disc
     float min[3]{}, max[3]{};
     bool skinned = false;
+    // Skinned: each vertex's bones (into the skeleton) and weights (/128), and,
+    // when the disc has them, the skeleton (<name>.ahf) and its animations
+    // (<name>.ang, from every package that has one).
+    struct Skin {
+        std::uint8_t bones[5];
+        std::uint8_t weights[5];
+    };
+    std::vector<Skin> skin;
+    std::optional<Skeleton> skeleton;
+    std::vector<Animation> animations;
     std::string package;
     // Levels: what went in.
     std::size_t pieces = 0, objects = 0, enemies = 0, skipped = 0;
@@ -102,12 +118,14 @@ public:
 
 private:
     void scan();
+    void load_rig(Model &model, const std::string &stem, const std::vector<spongebob::PkgFile> &own) const;
 
     std::filesystem::path folder_, eboot_;
     std::vector<ModelEntry> entries_;
     std::vector<LevelEntry> levels_;
     std::map<std::string, std::vector<std::string>> meshes_;  // .msh -> packages
     std::map<std::string, std::vector<std::string>> textures_;  // .rtf -> packages
+    std::map<std::string, std::vector<std::string>> rigs_;      // .ahf / .ang -> packages
     std::atomic<bool> ready_{false};
     std::atomic<bool> stop_{false};
     std::atomic<float> progress_{0.f};
@@ -128,7 +146,11 @@ struct ModelView {
     bool stand = false;    // a level: the camera looks down on it, as on a model
     float cut = 1.f;       // levels: leave out what is above this share of the height (roofs)
 };
-// Draws `model` into `rgba` (width x height, RGBA bytes).
-void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba);
+// Draws `model` into `rgba` (width x height, RGBA bytes); `posed`: its vertices
+// somewhere else than where the model has them (an animation).
+void render_model(const Model &model, const ModelView &view, int width, int height, std::vector<std::uint8_t> &rgba,
+                  const std::vector<Model::Vertex> *posed = nullptr);
+// A skinned model's vertices with its bones at `skin` (pose_skeleton).
+void pose_model(const Model &model, const std::vector<Joint> &skin, std::vector<Model::Vertex> &out);
 
 }  // namespace oceancrab

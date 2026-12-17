@@ -317,7 +317,8 @@ private:
     void models_tab();
     void levels_tab();
     void show_level(const LevelEntry &level);
-    void view_canvas(const Model &model, ModelView &view);
+    void view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed = nullptr);
+    void animation_controls();
     // Export for Blender (export.hpp): to <data>/exports.
     void export_model(const Model &model, const std::string &name, unsigned hidden);
     void export_note();
@@ -405,6 +406,13 @@ private:
     int model_texture_size_[2]{};
     std::vector<std::uint8_t> model_pixels_;
     bool model_dirty_{true};
+    int model_animation_ = -1;  // into model_->animations, -1 = the bind pose
+    float model_animation_time_{};
+    bool model_animation_playing_{true};
+    float model_animation_speed_{1.f};
+    std::vector<Joint> model_joints_;
+    std::vector<Model::Vertex> model_posed_;
+    std::pair<int, float> model_posed_for_{-2, 0.f};
     // The levels tab.
     struct LevelLoad {
         std::optional<Model> model;
@@ -1067,6 +1075,74 @@ void Window::show_model(const ModelEntry &entry, std::size_t package) {
     model_view_ = ModelView{model_view_.yaw, model_view_.pitch, 1.f, {0.f, 0.f}, model_view_.textured,
                             model_view_.lighting, model_view_.wireframe};
     model_dirty_ = true;
+    // Animated: start on its idle one, if it has one.
+    model_animation_ = -1;
+    model_animation_time_ = 0.f;
+    model_animation_playing_ = true;
+    model_posed_.clear();
+    if (model_ && model_->skeleton && !model_->animations.empty()) {
+        model_animation_ = 0;
+        for (std::size_t i = model_->animations.size(); i-- > 0u;)
+            if (model_->animations[i].name.starts_with("idle")) model_animation_ = static_cast<int>(i);
+    }
+}
+
+// A skinned model's animations: which one, play / pause, where in it.
+void Window::animation_controls() {
+    if (!model_ || !model_->skeleton) return;
+    const std::vector<Animation> &list = model_->animations;
+    if (model_animation_ >= static_cast<int>(list.size())) model_animation_ = -1;
+    const Animation *animation = model_animation_ >= 0 ? &list[model_animation_] : nullptr;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Animation");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(170 * scale_);
+    const std::string current = animation != nullptr ? animation->name : std::string("Bind pose");
+    bool changed = false;
+    if (ImGui::BeginCombo("##animation", current.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable("Bind pose", animation == nullptr)) model_animation_ = -1, changed = true;
+        for (std::size_t i = 0u; i < list.size(); ++i) {
+            char label[96];
+            std::snprintf(label, sizeof label, "%s  (%.1f s)", list[i].name.c_str(), list[i].seconds());
+            if (ImGui::Selectable(label, static_cast<int>(i) == model_animation_)) model_animation_ = static_cast<int>(i), changed = true;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("%zu animations (%s.ang, from every package that has it); %zu bones (.ahf).", list.size(),
+                          model_name_.substr(0u, model_name_.size() - 4u).c_str(), model_->skeleton->bones.size());
+    if (changed) {
+        model_animation_time_ = 0.f;
+        model_animation_playing_ = true;
+        animation = model_animation_ >= 0 ? &list[model_animation_] : nullptr;
+    }
+    if (animation != nullptr) {
+        ImGui::SameLine();
+        if (ImGui::Button(model_animation_playing_ ? "Pause" : "Play", {60 * scale_, 0})) model_animation_playing_ ^= true;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - 100 * scale_));
+        const float length = std::max(animation->seconds(), 1.f / animation->rate);
+        if (ImGui::SliderFloat("##time", &model_animation_time_, 0.f, length, "%.2f s")) model_animation_playing_ = false;
+        ImGui::SetItemTooltip("%u keys at %.1f per second%s", animation->keys, animation->rate, animation->loops ? ", loops" : "");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80 * scale_);
+        ImGui::SliderFloat("##speed", &model_animation_speed_, 0.1f, 2.f, "%.1fx");
+        ImGui::SetItemTooltip("Speed");
+        if (model_animation_playing_) {
+            // Ones that do not loop wait a moment at their end before starting again.
+            model_animation_time_ += ImGui::GetIO().DeltaTime * model_animation_speed_;
+            const float wait = animation->loops ? 0.f : 0.6f;
+            if (model_animation_time_ > length + wait) model_animation_time_ = animation->loops ? std::fmod(model_animation_time_, length) : 0.f;
+        }
+    } else if (list.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(no animations on the disc)");
+    }
+    const float time = std::min(model_animation_time_, animation != nullptr ? animation->seconds() : 0.f);
+    if (!model_posed_.empty() && model_posed_for_ == std::pair{model_animation_, time}) return;
+    model_posed_for_ = {model_animation_, time};
+    pose_skeleton(*model_->skeleton, animation, time, model_joints_);
+    pose_model(*model_, model_joints_, model_posed_);
+    model_dirty_ = true;
 }
 
 // The models and levels on the disc: a list on the left, the picked one on the
@@ -1180,7 +1256,7 @@ void Window::models_tab() {
         std::size_t triangles = 0u;
         for (const Model::Strip &strip : model_->strips) triangles += strip.count > 2u ? strip.count - 2u : 0u;
         ImGui::TextDisabled("%s   %zu vertices, %zu triangles%s", model_name_.c_str(), model_->vertices.size(), triangles,
-                            model_->skinned ? ", skinned (bind pose)" : "");
+                            !model_->skinned ? "" : model_->skeleton ? ", skinned" : ", skinned (no skeleton on the disc)");
         // The same name in several packages: each may be a different build of the model.
         const auto entry = std::find_if(models_->entries().begin(), models_->entries().end(),
                                         [&](const ModelEntry &e) { return e.name == model_name_; });
@@ -1209,13 +1285,15 @@ void Window::models_tab() {
         std::string textures;
         for (const std::string &name : model_->texture_names)
             if (!name.empty() && textures.find(name) == std::string::npos) textures += (textures.empty() ? "" : ", ") + name;
-        ImGui::TextDisabled("Textures: %s", textures.empty() ? "none" : textures.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("  Textures: %s", textures.empty() ? "none" : textures.c_str());
         if (!model_->missing.empty()) {
             std::string missing;
             for (const std::string &name : model_->missing) missing += (missing.empty() ? "" : ", ") + name;
             ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "Not on the disc: %s", missing.c_str());
         }
-        view_canvas(*model_, model_view_);
+        animation_controls();
+        view_canvas(*model_, model_view_, model_posed_.empty() ? nullptr : &model_posed_);
     } else if (!model_error_.empty()) {
         ImGui::TextColored({1.f, 0.6f, 0.4f, 1.f}, "%s: %s", model_name_.c_str(), model_error_.c_str());
     } else {
@@ -1226,7 +1304,7 @@ void Window::models_tab() {
 
 // The picture of `model`, filling what is left of the window: drag to turn,
 // right-drag to move, wheel to zoom.
-void Window::view_canvas(const Model &model, ModelView &view) {
+void Window::view_canvas(const Model &model, ModelView &view, const std::vector<Model::Vertex> *posed) {
     const ImVec2 area = ImGui::GetContentRegionAvail();
     const int width = std::max(16, static_cast<int>(area.x)), height = std::max(16, static_cast<int>(area.y));
     // Drag to turn, right-drag to move, wheel to zoom.
@@ -1255,7 +1333,7 @@ void Window::view_canvas(const Model &model, ModelView &view) {
         model_dirty_ = true;
     }
     if (model_dirty_ && model_texture_ != nullptr) {
-        render_model(model, view, width, height, model_pixels_);
+        render_model(model, view, width, height, model_pixels_, posed);
         SDL_UpdateTexture(model_texture_, nullptr, model_pixels_.data(), width * 4);
         model_dirty_ = false;
     }
@@ -3197,6 +3275,16 @@ int Window::run() {
             for (const ModelEntry &entry : models_->entries())
                 if (entry.name == wanted) show_model(entry);
             if (model_name_.empty()) model_name_ = wanted;
+            // ",anim=<name>[@<seconds>]": that animation, stopped there.
+            if (const char *anim = std::strstr(shot_model, ",anim="); anim != nullptr && model_) {
+                const std::string spec(anim + 6, std::strcspn(anim + 6, ","));
+                const std::string name = spec.substr(0u, spec.find('@'));
+                for (std::size_t i = 0u; i < model_->animations.size(); ++i)
+                    if (model_->animations[i].name == name) model_animation_ = static_cast<int>(i);
+                if (name == "bind") model_animation_ = -1;
+                model_animation_playing_ = false;
+                model_animation_time_ = spec.find('@') != std::string::npos ? std::strtof(spec.c_str() + spec.find('@') + 1, nullptr) : 0.f;
+            }
         }
         if (shot_sound != nullptr && sounds_ != nullptr && sounds_->ready() && sound_name_.empty()) {
             for (const SoundEntry &entry : sounds_->entries())
