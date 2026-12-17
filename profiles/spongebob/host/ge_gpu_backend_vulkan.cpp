@@ -3026,6 +3026,92 @@ void save_window_shot(const Presenter &p, const void *pixels, const char *path) 
     std::cerr << "[window] shot -> " << path << "\n";
 }
 
+// The MSAA sample count for the settings ([Rendering] MSAA), as far as the GPU
+// supports it, and whether the depth images can then be read by shaders.
+void choose_samples(VulkanState &s) {
+    VkPhysicalDeviceProperties device_properties{};
+    vkGetPhysicalDeviceProperties(s.physical, &device_properties);
+    const VkSampleCountFlags supported = device_properties.limits.framebufferColorSampleCounts &
+                                         device_properties.limits.framebufferDepthSampleCounts;
+    const std::uint32_t requested = spongebob_render_configuration().rendering.msaa;
+    s.samples = VK_SAMPLE_COUNT_1_BIT;
+    for (std::uint32_t count = 16u; count > 1u; count >>= 1u)
+        if (count <= requested && (supported & count) != 0u) {
+            s.samples = static_cast<VkSampleCountFlagBits>(count);
+            break;
+        }
+    if (requested > 1u)
+        std::cerr << "[vulkan] MSAA " << static_cast<std::uint32_t>(s.samples) << "x (asked for " << requested
+                  << "x)\n";
+    VkFormatProperties depth_format{};
+    vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_D32_SFLOAT, &depth_format);
+    s.depth_sampleable = (device_properties.limits.sampledImageDepthSampleCounts & s.samples) != 0u &&
+                         (depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0u;
+}
+
+// The render pass every game draw uses (its MSAA comes from s.samples).
+bool create_target_pass(VulkanState &s, std::string &error) {
+    // With MSAA, attachments 0 and 1 are multisampled and 2 is the
+    // single-sample color they resolve to (written whole at the end of each pass).
+    const bool msaa = s.samples != VK_SAMPLE_COUNT_1_BIT;
+    VkAttachmentDescription attachments[3]{};
+    attachments[0].format = VK_FORMAT_R8G8B8A8_UNORM;
+    attachments[0].samples = s.samples;
+    attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[1].format = VK_FORMAT_D32_SFLOAT;
+    attachments[1].samples = s.samples;
+    attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[2].format = VK_FORMAT_R8G8B8A8_UNORM;
+    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[2].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[2].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[2].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference color_ref{0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference depth_ref{1u, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference resolve_ref{2u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1u;
+    subpass.pColorAttachments = &color_ref;
+    subpass.pDepthStencilAttachment = &depth_ref;
+    if (msaa) subpass.pResolveAttachments = &resolve_ref;
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0u;
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    dependency.dstStageMask = dependency.srcStageMask;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    VkRenderPassCreateInfo pass_info{};
+    pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    pass_info.attachmentCount = msaa ? 3u : 2u;
+    pass_info.pAttachments = attachments;
+    pass_info.subpassCount = 1u;
+    pass_info.pSubpasses = &subpass;
+    pass_info.dependencyCount = 1u;
+    pass_info.pDependencies = &dependency;
+    if (vkCreateRenderPass(s.device, &pass_info, nullptr, &s.render_pass) != VK_SUCCESS) {
+        error = "vkCreateRenderPass failed";
+        return false;
+    }
+    return true;
+}
+
 bool create_backend(VulkanState &s, std::string &error) {
     const InternalResolutionDimensions dims = resolve_internal_resolution(spongebob_render_configuration());
     s.target_width = std::max<std::uint32_t>(1u, dims.width);
@@ -3182,24 +3268,7 @@ bool create_backend(VulkanState &s, std::string &error) {
         s.sampler_anisotropy = true;
         s.max_sampler_anisotropy = std::max(1.0f, device_properties.limits.maxSamplerAnisotropy);
     }
-    {
-        const VkSampleCountFlags supported = device_properties.limits.framebufferColorSampleCounts &
-                                             device_properties.limits.framebufferDepthSampleCounts;
-        const std::uint32_t requested = spongebob_render_configuration().rendering.msaa;
-        s.samples = VK_SAMPLE_COUNT_1_BIT;
-        for (std::uint32_t count = 16u; count > 1u; count >>= 1u)
-            if (count <= requested && (supported & count) != 0u) {
-                s.samples = static_cast<VkSampleCountFlagBits>(count);
-                break;
-            }
-        if (requested > 1u)
-            std::cerr << "[vulkan] MSAA " << static_cast<std::uint32_t>(s.samples) << "x (asked for " << requested
-                      << "x)\n";
-        VkFormatProperties depth_format{};
-        vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_D32_SFLOAT, &depth_format);
-        s.depth_sampleable = (device_properties.limits.sampledImageDepthSampleCounts & s.samples) != 0u &&
-                             (depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0u;
-    }
+    choose_samples(s);
     VkDeviceCreateInfo device_info{};
     device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     device_info.queueCreateInfoCount = 1u;
@@ -3252,64 +3321,7 @@ bool create_backend(VulkanState &s, std::string &error) {
     }
     s.report.command_pool_created = true;
 
-    // With MSAA, attachments 0 and 1 are multisampled and 2 is the
-    // single-sample color they resolve to (written whole at the end of each pass).
-    const bool msaa = s.samples != VK_SAMPLE_COUNT_1_BIT;
-    VkAttachmentDescription attachments[3]{};
-    attachments[0].format = VK_FORMAT_R8G8B8A8_UNORM;
-    attachments[0].samples = s.samples;
-    attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments[1].format = VK_FORMAT_D32_SFLOAT;
-    attachments[1].samples = s.samples;
-    attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    attachments[2].format = VK_FORMAT_R8G8B8A8_UNORM;
-    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
-    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachments[2].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[2].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    attachments[2].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments[2].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    VkAttachmentReference color_ref{0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    VkAttachmentReference depth_ref{1u, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
-    VkAttachmentReference resolve_ref{2u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    VkSubpassDescription subpass{};
-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1u;
-    subpass.pColorAttachments = &color_ref;
-    subpass.pDepthStencilAttachment = &depth_ref;
-    if (msaa) subpass.pResolveAttachments = &resolve_ref;
-    VkSubpassDependency dependency{};
-    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-    dependency.dstSubpass = 0u;
-    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-    dependency.dstStageMask = dependency.srcStageMask;
-    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
-    VkRenderPassCreateInfo pass_info{};
-    pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    pass_info.attachmentCount = msaa ? 3u : 2u;
-    pass_info.pAttachments = attachments;
-    pass_info.subpassCount = 1u;
-    pass_info.pSubpasses = &subpass;
-    pass_info.dependencyCount = 1u;
-    pass_info.pDependencies = &dependency;
-    if (vkCreateRenderPass(s.device, &pass_info, nullptr, &s.render_pass) != VK_SUCCESS) {
-        error = "vkCreateRenderPass failed";
-        return false;
-    }
+    if (!create_target_pass(s, error)) return false;
     s.report.render_pass_created = true;
 
     VkDescriptorSetLayoutBinding bindings[2]{};
@@ -3928,6 +3940,81 @@ bool compose_split(VulkanState &s, Target &display) {
     transition_image(s.command, s.split.image, s.split.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                      VK_IMAGE_ASPECT_COLOR_BIT, 1u);
     return true;
+}
+
+void ge_gpu_backend_apply_live_settings() noexcept {
+    VulkanState &s = state();
+    std::lock_guard<std::recursive_mutex> guard(s.mutex);
+    if (!s.enabled || s.device == VK_NULL_HANDLE) return;
+    const InternalResolutionDimensions dims = resolve_internal_resolution(spongebob_render_configuration());
+    const std::uint32_t width = std::max<std::uint32_t>(1u, dims.width);
+    const std::uint32_t height = std::max<std::uint32_t>(1u, dims.height);
+    // MSAA: asked for again only when the setting moves.
+    static std::uint32_t msaa_asked = spongebob_render_configuration().rendering.msaa;
+    const VkSampleCountFlagBits old_samples = s.samples;
+    if (spongebob_render_configuration().rendering.msaa != msaa_asked) {
+        msaa_asked = spongebob_render_configuration().rendering.msaa;
+        choose_samples(s);
+    }
+    const bool samples_changed = s.samples != old_samples;
+    if (width == s.target_width && height == s.target_height && !samples_changed) return;
+
+    // Nothing may still be using what is about to go.
+    vkDeviceWaitIdle(s.device);
+    for (std::uint32_t slot = 0u; slot < VulkanState::kFrameSlots; ++slot) {
+        if (s.slot_pending[slot]) vkResetFences(s.device, 1u, &s.fences[slot]);
+        for (Staging &staging : s.slot_staging[slot]) {
+            vkDestroyBuffer(s.device, staging.buffer, nullptr);
+            vkFreeMemory(s.device, staging.memory, nullptr);
+        }
+        s.slot_staging[slot].clear();
+        s.slot_pending[slot] = false;
+        s.slot_timed[slot] = false;
+    }
+    s.frame_view = {};
+    s.vertices.clear();
+    s.indices.clear();
+    s.batches.clear();
+
+    // The game's render targets are made again, at the new size, when next drawn to.
+    for (auto &entry : s.targets) destroy_target(s, entry.second);
+    s.targets.clear();
+    s.current_target = nullptr;
+    s.pass_open = false;
+    destroy_image(s, s.split), s.split = GpuImage{};
+    destroy_depth_effects(s);  // made again when next used (its shaders depend on MSAA)
+
+    // The readback buffer holds one frame per slot at the target size.
+    if (s.readback_mapped) vkUnmapMemory(s.device, s.readback_memory);
+    if (s.readback) vkDestroyBuffer(s.device, s.readback, nullptr);
+    if (s.readback_memory) vkFreeMemory(s.device, s.readback_memory, nullptr);
+    s.readback_mapped = nullptr;
+    s.readback = VK_NULL_HANDLE;
+    s.readback_memory = VK_NULL_HANDLE;
+    s.target_width = width;
+    s.target_height = height;
+    s.readback_slot_bytes = static_cast<VkDeviceSize>(width) * height * 4u;
+    std::string error;
+    if (!create_readback_buffer(s, s.readback_slot_bytes * VulkanState::kFrameSlots, error)) {
+        std::cerr << "[vulkan] live settings: " << error << "\n";
+        s.enabled = false;
+        return;
+    }
+    if (samples_changed) {
+        for (auto &entry : s.pipelines) vkDestroyPipeline(s.device, entry.second, nullptr);
+        s.pipelines.clear();
+        if (s.render_pass) vkDestroyRenderPass(s.device, s.render_pass, nullptr);
+        s.render_pass = VK_NULL_HANDLE;
+        if (!create_target_pass(s, error)) {
+            std::cerr << "[vulkan] live settings: " << error << "\n";
+            s.enabled = false;
+            return;
+        }
+    }
+    s.report.offscreen_width = width;
+    s.report.offscreen_height = height;
+    std::cerr << "[vulkan] now rendering at " << width << "x" << height << ", MSAA "
+              << static_cast<std::uint32_t>(s.samples) << "x\n";
 }
 
 bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept {

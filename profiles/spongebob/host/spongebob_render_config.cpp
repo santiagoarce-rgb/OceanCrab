@@ -638,6 +638,94 @@ InternalResolutionDimensions resolve_internal_resolution(const SpongebobConfigur
     return dims;
 }
 
+// One key of one [section] (both lowercase) into the configuration.
+void apply_key(SpongebobConfiguration &config, const std::string &section, const std::string &key,
+               const std::string &value, std::size_t line_number) {
+    if (section == "display")
+        apply_display_key(config, key, value, line_number);
+    else if (section == "rendering")
+        apply_rendering_key(config, key, value, line_number);
+    else if (section == "audio")
+        apply_audio_key(config, key, value, line_number);
+    else if (section == "timing")
+        apply_timing_key(config, key, value, line_number);
+    else if (section == "diagnostics" || section == "logging")
+        apply_diagnostics_key(config, key, value, line_number);
+    else if (section == "widescreen")
+        apply_widescreen_key(config, key, value, line_number);
+    else if (section == "controls")
+        apply_controls_key(config, key, value, line_number);
+    else if (section == "keyboard")
+        config.controls.keyboard.emplace_back(key, value);
+    else if (section == "appearance") {
+        // Player1Skin = RRGGBB, ... (F1 > Character)
+        static constexpr std::array<const char *, kBodyPartCount> kParts = {"skin", "spots", "pants", "tie", "eyes"};
+        for (std::size_t player = 0u; player < 2u; ++player)
+            for (std::size_t part = 0u; part < kBodyPartCount; ++part) {
+                if (key != "player" + std::to_string(player + 1u) + kParts[part]) continue;
+                char *end = nullptr;
+                const std::string digits = !value.empty() && value.front() == '#' ? value.substr(1u) : value;
+                const unsigned long color = std::strtoul(digits.c_str(), &end, 16);
+                if (digits.size() == 6u && *end == '\0')
+                    config.appearance.players[player][part] = static_cast<std::uint32_t>(color);
+                else warning(config, line_number, "Appearance colors look like FFF36B");
+            }
+    }
+    else if (section == "postprocess") {
+        if (!apply_post_process_key(config.post, key, value))
+            warning(config, line_number, "bad [PostProcess] key or value '" + key + "'");
+    }
+    else if (section == "mods") {
+        if (!apply_mods_key(config.mods, key, value))
+            warning(config, line_number, "bad [Mods] key or value '" + key + "'");
+    }
+    else if (section == "gamepad") {
+        if (!apply_gamepad_key(config.gamepad, key, value))
+            warning(config, line_number, "bad [Gamepad] key or value '" + key + "'");
+    }
+    else if (section == "speedrun") {
+        if (!apply_speedrun_key(config.speedrun, key, value))
+            warning(config, line_number, "bad [Speedrun] key or value '" + key + "'");
+    }
+    else if (section == "difficulty") {
+        if (!apply_difficulty_key(config.difficulty, key, value))
+            warning(config, line_number, "bad [Difficulty] key or value '" + key + "'");
+    }
+    else if (section == "accessibility") {
+        if (!apply_accessibility_key(config.accessibility, key, value))
+            warning(config, line_number, "bad [Accessibility] key or value '" + key + "'");
+    }
+    else if (section == "discord") {
+        if (key == "richpresence") {
+            if (!parse_bool(value, config.discord.rich_presence))
+                warning(config, line_number, "Discord.RichPresence expects true/false");
+        } else warning(config, line_number, "unknown [Discord] key '" + key + "'");
+    }
+    else if (section == "coop") {
+        if (key == "name") config.coop.name = value.substr(0u, 15u);
+        else if (key == "address") config.coop.address = value;
+        else if (key == "roomserver") config.coop.room_server = value;
+        else if (key == "local") config.coop.local = value == "1" || value == "true";
+        else if (key == "swappads") config.coop.swap_pads = value == "1" || value == "true";
+        else if (key == "camera") config.coop.split_screen = lowercase_copy(trim_copy(value)) != "shared";
+        else if (key == "port" && !parse_u32(value, 1u, 65535u, config.coop.port))
+            warning(config, line_number, "Coop.Port must be between 1 and 65535");
+    }
+    else if (section == "project2dfx" || section == "project 2dfx" ||
+             section == "lodlights" || section == "lod lights" ||
+             section == "trafficlights" || section == "traffic lights" ||
+             section == "blinkinglights" || section == "blinking lights" ||
+             section == "skygfx" || section == "heliheight" ||
+             section == "heli height" || section == "drawdistance" ||
+             section == "draw distance" || section == "simulatehdr" ||
+             section == "simulate hdr") {
+    }
+    else if (section.empty())
+        warning(config, line_number, "key outside a section");
+    else
+        warning(config, line_number, "unknown section [" + section + "]");
+}
+
 SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem::path &path) {
     SpongebobConfiguration config;
     config.source_path = path;
@@ -670,89 +758,7 @@ SpongebobConfiguration load_spongebob_render_configuration(const std::filesystem
         }
         const std::string key = lowercase_copy(trim_copy(line.substr(0u, separator)));
         const std::string value = strip_inline_comment(line.substr(separator + 1u));
-        if (section == "display")
-            apply_display_key(config, key, value, line_number);
-        else if (section == "rendering")
-            apply_rendering_key(config, key, value, line_number);
-        else if (section == "audio")
-            apply_audio_key(config, key, value, line_number);
-        else if (section == "timing")
-            apply_timing_key(config, key, value, line_number);
-        else if (section == "diagnostics" || section == "logging")
-            apply_diagnostics_key(config, key, value, line_number);
-        else if (section == "widescreen")
-            apply_widescreen_key(config, key, value, line_number);
-        else if (section == "controls")
-            apply_controls_key(config, key, value, line_number);
-        else if (section == "keyboard")
-            config.controls.keyboard.emplace_back(key, value);
-        else if (section == "appearance") {
-            // Player1Skin = RRGGBB, ... (F1 > Character)
-            static constexpr std::array<const char *, kBodyPartCount> kParts = {"skin", "spots", "pants", "tie", "eyes"};
-            for (std::size_t player = 0u; player < 2u; ++player)
-                for (std::size_t part = 0u; part < kBodyPartCount; ++part) {
-                    if (key != "player" + std::to_string(player + 1u) + kParts[part]) continue;
-                    char *end = nullptr;
-                    const std::string digits = !value.empty() && value.front() == '#' ? value.substr(1u) : value;
-                    const unsigned long color = std::strtoul(digits.c_str(), &end, 16);
-                    if (digits.size() == 6u && *end == '\0')
-                        config.appearance.players[player][part] = static_cast<std::uint32_t>(color);
-                    else warning(config, line_number, "Appearance colors look like FFF36B");
-                }
-        }
-        else if (section == "postprocess") {
-            if (!apply_post_process_key(config.post, key, value))
-                warning(config, line_number, "bad [PostProcess] key or value '" + key + "'");
-        }
-        else if (section == "mods") {
-            if (!apply_mods_key(config.mods, key, value))
-                warning(config, line_number, "bad [Mods] key or value '" + key + "'");
-        }
-        else if (section == "gamepad") {
-            if (!apply_gamepad_key(config.gamepad, key, value))
-                warning(config, line_number, "bad [Gamepad] key or value '" + key + "'");
-        }
-        else if (section == "speedrun") {
-            if (!apply_speedrun_key(config.speedrun, key, value))
-                warning(config, line_number, "bad [Speedrun] key or value '" + key + "'");
-        }
-        else if (section == "difficulty") {
-            if (!apply_difficulty_key(config.difficulty, key, value))
-                warning(config, line_number, "bad [Difficulty] key or value '" + key + "'");
-        }
-        else if (section == "accessibility") {
-            if (!apply_accessibility_key(config.accessibility, key, value))
-                warning(config, line_number, "bad [Accessibility] key or value '" + key + "'");
-        }
-        else if (section == "discord") {
-            if (key == "richpresence") {
-                if (!parse_bool(value, config.discord.rich_presence))
-                    warning(config, line_number, "Discord.RichPresence expects true/false");
-            } else warning(config, line_number, "unknown [Discord] key '" + key + "'");
-        }
-        else if (section == "coop") {
-            if (key == "name") config.coop.name = value.substr(0u, 15u);
-            else if (key == "address") config.coop.address = value;
-            else if (key == "roomserver") config.coop.room_server = value;
-            else if (key == "local") config.coop.local = value == "1" || value == "true";
-            else if (key == "swappads") config.coop.swap_pads = value == "1" || value == "true";
-            else if (key == "camera") config.coop.split_screen = lowercase_copy(trim_copy(value)) != "shared";
-            else if (key == "port" && !parse_u32(value, 1u, 65535u, config.coop.port))
-                warning(config, line_number, "Coop.Port must be between 1 and 65535");
-        }
-        else if (section == "project2dfx" || section == "project 2dfx" ||
-                 section == "lodlights" || section == "lod lights" ||
-                 section == "trafficlights" || section == "traffic lights" ||
-                 section == "blinkinglights" || section == "blinking lights" ||
-                 section == "skygfx" || section == "heliheight" ||
-                 section == "heli height" || section == "drawdistance" ||
-                 section == "draw distance" || section == "simulatehdr" ||
-                 section == "simulate hdr") {
-        }
-        else if (section.empty())
-            warning(config, line_number, "key outside a section");
-        else
-            warning(config, line_number, "unknown section [" + section + "]");
+        apply_key(config, section, key, value, line_number);
     }
     return config;
 }
@@ -822,6 +828,11 @@ const SpongebobConfiguration &spongebob_render_configuration() {
 
 SpongebobConfiguration &spongebob_render_configuration_mutable() {
     return global_configuration();
+}
+
+void apply_spongebob_setting(const std::string &section, const std::string &key, const std::string &value) {
+    apply_key(global_configuration(), lowercase_copy(trim_copy(section)), lowercase_copy(trim_copy(key)),
+              strip_inline_comment(value), 0u);
 }
 
 bool save_spongebob_setting(const std::string &section, const std::string &key,

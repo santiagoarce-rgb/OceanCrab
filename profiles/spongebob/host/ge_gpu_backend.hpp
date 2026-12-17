@@ -417,6 +417,11 @@ void ge_gpu_backend_set_display_framebuffer(std::uint32_t address,
 void ge_gpu_backend_display_logical_size(std::uint32_t &width, std::uint32_t &height) noexcept;
 
 [[nodiscard]] bool ge_gpu_backend_finish_color_frame(std::uint64_t vblank) noexcept;
+// Between frames: if the internal resolution, screen shape or MSAA in the settings
+// differ from what the renderer runs at, rebuild what depends on them (the game's
+// render targets, the readback buffer and, for MSAA, the render pass and
+// pipelines). This is what lets F1 > Graphics change them without a restart.
+void ge_gpu_backend_apply_live_settings() noexcept;
 
 [[nodiscard]] bool ge_gpu_backend_copy_game_frame_rgba(
     std::span<std::byte> destination) noexcept;

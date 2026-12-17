@@ -281,6 +281,8 @@ void initialize_spongebob_render_configuration(const std::filesystem::path &exec
 // persist one key with save_spongebob_setting(), which rewrites only that line
 // of the .ini (creating the file, section or key as needed; comments are kept).
 [[nodiscard]] SpongebobConfiguration &spongebob_render_configuration_mutable();
+// Change one setting in memory as if it were read from the .ini (not saved).
+void apply_spongebob_setting(const std::string &section, const std::string &key, const std::string &value);
 bool save_spongebob_setting(const std::string &section, const std::string &key,
                             const std::string &value);
 [[nodiscard]] const char *display_resolution_mode_name(DisplayResolutionMode mode) noexcept;

@@ -2968,6 +2968,32 @@ void spongebob_profile_tick(psprecomp::Runtime &rt) {
 
     // Present the current display framebuffer to the host window.
     present_display_frame(rt);
+    // PSPRECOMP_SETTING_AT=<frame>:<Section>.<Key>=<value>[,...]: change settings at
+    // that frame, as the F1 menu would (headless tests of live settings).
+    static const auto scripted_settings = [] {
+        struct Change { std::uint64_t frame; std::string section, key, value; };
+        std::vector<Change> out;
+        const char *text = std::getenv("PSPRECOMP_SETTING_AT");
+        std::string all = text != nullptr ? text : "";
+        for (std::size_t at = 0u; at < all.size();) {
+            const std::size_t end = std::min(all.find(',', at), all.size());
+            const std::string item = all.substr(at, end - at);
+            at = end + 1u;
+            const std::size_t colon = item.find(':'), dot = item.find('.'), equals = item.find('=');
+            if (colon == std::string::npos || dot == std::string::npos || equals == std::string::npos) continue;
+            out.push_back({std::strtoull(item.c_str(), nullptr, 10), item.substr(colon + 1u, dot - colon - 1u),
+                           item.substr(dot + 1u, equals - dot - 1u), item.substr(equals + 1u)});
+        }
+        return out;
+    }();
+    for (const auto &change : scripted_settings)
+        if (change.frame == frame_present_count) {
+            apply_spongebob_setting(change.section, change.key, change.value);
+            std::cerr << "[settings] frame " << frame_present_count << ": " << change.section << "." << change.key
+                      << " = " << change.value << "\n";
+        }
+    // F1 > Graphics: resolution, screen shape and MSAA apply between frames.
+    if (ge_gpu_backend_active()) ge_gpu_backend_apply_live_settings();
 }
 
 } // namespace spongebob

@@ -57,7 +57,6 @@ std::unordered_map<std::uint64_t, GeVulkanUiTexture> g_ui_textures;
 bool g_ready{};
 bool g_open{};
 bool g_quit{};
-bool g_restart_needed{};
 // Settings > Controls: the slot waiting for a key press (-1 = none).
 int g_capture_action = -1;
 std::size_t g_capture_slot = 0u;
@@ -66,29 +65,11 @@ bool g_controls_drawn = false;  // the panel was visible this frame
 // PSPRECOMP_MENU_OPEN=<panel>: that panel is also shown as a window (headless screenshots).
 std::string g_debug_panel;
 
-// The values the running renderer was created with; changing them needs a restart.
-struct StartupRendering {
-    InternalResolutionMode mode{};
-    std::uint32_t scale{};
-    std::uint32_t msaa{};
-    std::uint32_t anisotropy{};
-} g_startup{};
 
 void apply_texture_filter() {
     if (g_game_texture == nullptr) return;
     const bool nearest = spongebob_render_configuration().display.upscale_filter == DisplayUpscaleFilter::Nearest;
     SDL_SetTextureScaleMode(g_game_texture, nearest ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
-}
-
-void refresh_restart_flag() {
-    const RenderingConfiguration &r = spongebob_render_configuration().rendering;
-    g_restart_needed = r.internal_resolution_mode != g_startup.mode || r.internal_scale != g_startup.scale ||
-                       r.msaa != g_startup.msaa || r.anisotropic_filtering != g_startup.anisotropy;
-}
-
-void restart_marker() {
-    ImGui::SameLine();
-    ImGui::TextDisabled("(restart)");
 }
 
 // A combo over discrete values; returns true when the selection changed.
@@ -155,8 +136,6 @@ void graphics_menu() {
     ImGui::TextWrapped("Play it as the PSP showed it: 480x272 with sharp pixels and the screen's grid, the original "
                        "38.5 fps and draw distance, no effects.");
     if (ImGui::Button("Use the original experience")) apply_original_experience(config);
-    ImGui::SameLine();
-    ImGui::TextDisabled("(restart for the resolution)");
 
     ImGui::SeparatorText("Rendering");
     if (!ge_gpu_backend_device_name().empty()) ImGui::TextDisabled("GPU: %s", ge_gpu_backend_device_name().c_str());
@@ -173,19 +152,16 @@ void graphics_menu() {
         save_spongebob_setting("Rendering", "InternalResolutionMode", scale == 1u ? "PSP" : "Scale");
         save_spongebob_setting("Rendering", "InternalScale", std::to_string(scale));
     }
-    restart_marker();
     ImGui::SetNextItemWidth(200.0f);
     if (value_combo("Anti-aliasing (MSAA)", rendering.msaa, std::array<std::uint32_t, 4>{1u, 2u, 4u, 8u},
                     std::array<const char *, 4>{"Off", "2x", "4x", "8x"}))
         save_spongebob_setting("Rendering", "MSAA", std::to_string(rendering.msaa));
-    restart_marker();
     ImGui::SetNextItemWidth(200.0f);
     if (value_combo("Anisotropic filtering", rendering.anisotropic_filtering,
                     std::array<std::uint32_t, 5>{1u, 2u, 4u, 8u, 16u},
                     std::array<const char *, 5>{"Off", "2x", "4x", "8x", "16x"}))
         save_spongebob_setting("Rendering", "AnisotropicFiltering",
                                std::to_string(rendering.anisotropic_filtering));
-    restart_marker();
 
     ImGui::SeparatorText("Draw distance");
     ImGui::SetNextItemWidth(200.0f);
@@ -245,9 +221,9 @@ void graphics_menu() {
             }
             ImGui::EndCombo();
         }
-        restart_marker();
         ImGui::SetItemTooltip("For ultrawide monitors: the game shows more to the sides instead of\n"
-                              "black bars (more pixels, not a stretch), and the HUD keeps its shape.");
+                              "black bars (more pixels, not a stretch), and the HUD keeps its shape.\n"
+                              "The game leaves out scenery past 21:9, so wider screens are not offered.");
     }
     bool smooth = display.upscale_filter == DisplayUpscaleFilter::Bilinear;
     if (ImGui::Checkbox("Smooth scaling (bilinear)", &smooth)) {
@@ -290,11 +266,6 @@ void graphics_menu() {
     ImGui::Spacing();
     user_shader_editor();
 
-    refresh_restart_flag();
-    if (g_restart_needed) {
-        ImGui::Separator();
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Saved. Restart the game to apply the marked options.");
-    }
 }
 
 // A percent slider saved to the .ini on release.
@@ -979,8 +950,6 @@ void menu_start(SDL_Window *window) {
     style.FrameRounding = 4.0f;
     style.PopupRounding = 6.0f;
     subtitles_load_font();
-    const RenderingConfiguration &r = spongebob_render_configuration().rendering;
-    g_startup = {r.internal_resolution_mode, r.internal_scale, r.msaa, r.anisotropic_filtering};
     game_control().pause_with_menu = spongebob_render_configuration().timing.pause_when_menu_open;
     if (const char *speed = std::getenv("PSPRECOMP_GAME_SPEED"))  // percent, e.g. 50
         game_control().speed_percent = static_cast<std::uint32_t>(std::max(10, std::atoi(speed)));
